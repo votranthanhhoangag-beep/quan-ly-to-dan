@@ -14,7 +14,7 @@ export const normalizeVi = (value: string) => value
 
 type VoiceField = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
 type VoiceFocusTarget = VoiceField | HTMLElement;
-let selectedRowEl: HTMLTableRowElement | null = null;
+let selectedRowEl: HTMLElement | null = null;
 
 const isVoiceField = (element: HTMLElement): element is VoiceField =>
   element instanceof HTMLInputElement ||
@@ -235,7 +235,7 @@ const moveToField = (transcript: string) => {
 const findVisibleRow = (query: string) => {
   const normalizedQuery = normalizeVi(query);
   if (!normalizedQuery) return { row: null, ambiguous: false };
-  const rows = Array.from(document.querySelectorAll<HTMLTableRowElement>('tbody tr'))
+  const rows = Array.from(document.querySelectorAll<HTMLElement>('tbody tr, [data-voice-row="true"]'))
     .filter(isVisible);
   const matches = rows.map(row => {
     const text = normalizeVi(row.innerText || row.textContent || '');
@@ -250,7 +250,7 @@ const findVisibleRow = (query: string) => {
     : { row: null, ambiguous: true };
 };
 
-const selectTableRow = (row: HTMLTableRowElement, label: string) => {
+const selectTableRow = (row: HTMLElement, label: string) => {
   if (selectedRowEl && selectedRowEl !== row) {
     selectedRowEl.removeAttribute('data-voice-selected-row');
   }
@@ -260,7 +260,7 @@ const selectTableRow = (row: HTMLTableRowElement, label: string) => {
   return `Đã chọn dòng ${label}.`;
 };
 
-const clickRowAction = (row: HTMLTableRowElement, action: 'sua' | 'xoa') => {
+const clickRowAction = (row: HTMLElement, action: 'sua' | 'xoa' | 'hoan-thanh') => {
   const buttons = Array.from(row.querySelectorAll<HTMLElement>(
     'button, [role="button"], a[role="button"]'
   )).filter(element => isVisible(element) &&
@@ -273,13 +273,17 @@ const clickRowAction = (row: HTMLTableRowElement, action: 'sua' | 'xoa') => {
       element.getAttribute('title') || '',
       element.getAttribute('data-voice-label') || ''
     ].join(' '));
-    return action === 'sua'
-      ? /\bsua\b/u.test(label) || /\bedit\b/u.test(label)
-      : /\bxoa\b/u.test(label) || /\bdelete\b/u.test(label);
+    if (action === 'sua') return /\bsua\b/u.test(label) || /\bedit\b/u.test(label);
+    if (action === 'xoa') return /\bxoa\b/u.test(label) || /\bdelete\b/u.test(label);
+    return label.includes('hoan thanh hd') || label.includes('xem doi soat');
   });
-  if (!button) return `Không tìm thấy nút ${action === 'sua' ? 'Sửa' : 'Xóa'} trong dòng đã chọn.`;
+  if (!button) {
+    const actionLabel = action === 'sua' ? 'Sửa' : action === 'xoa' ? 'Xóa' : 'Hoàn thành HĐ';
+    return `Không tìm thấy nút ${actionLabel} trong dòng đã chọn.`;
+  }
   button.click();
-  return `Đã ${action === 'sua' ? 'bấm Sửa' : 'bấm Xóa'} dòng đã chọn.`;
+  const resultLabel = action === 'sua' ? 'bấm Sửa' : action === 'xoa' ? 'bấm Xóa' : 'mở đối soát';
+  return `Đã ${resultLabel} dòng đã chọn.`;
 };
 
 export const executeTableRowCommand = (transcript: string): string | null => {
@@ -316,6 +320,19 @@ export const executeTableRowCommand = (transcript: string): string | null => {
     }
     selectTableRow(row, requested);
     return clickRowAction(row, 'sua');
+  }
+
+  const completionAction = /^(?:hoan thanh hop dong|hoan thanh hd|chot hop dong)(?: ma)?\s+(.+)$/u.exec(command);
+  if (completionAction) {
+    const requested = completionAction[1];
+    const { row, ambiguous } = findVisibleRow(requested);
+    if (!row) {
+      return ambiguous
+        ? `Có nhiều dòng khớp với “${requested}”. Hãy nói rõ mã hoặc tên hợp đồng.`
+        : `Không tìm thấy hợp đồng “${requested}” đang hiển thị.`;
+    }
+    selectTableRow(row, requested);
+    return clickRowAction(row, 'hoan-thanh');
   }
 
   if (command === 'sua') {

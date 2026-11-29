@@ -210,6 +210,19 @@ export interface ReceivedGoodsLog {
   note?: string;
 }
 
+export interface ContractSettlement {
+  contractValue: number;
+  acceptedQuantity: number;
+  acceptedGoodsValue: number;
+  vatAmount: number;
+  depositAmount: number;
+  settlementAmount: number;
+  totalReceived: number;
+  discrepancy: number;
+  settledAt: string;
+  note: string;
+}
+
 export interface ContractItem {
   id: number | string;
   stt: number;
@@ -271,6 +284,7 @@ export interface ContractItem {
     unit: string;
   }>;
   accompanyingMaterialsIssuedDate?: string;
+  completionSettlement?: ContractSettlement;
   contractImage?: string;
   note?: string;
 }
@@ -459,6 +473,10 @@ interface AppContextType {
 
   addContract: (item: ContractItem) => Promise<unknown> | void;
   updateContract: (item: ContractItem) => Promise<unknown> | void;
+  completeParentContract: (
+    id: number | string,
+    settlement: ContractSettlement
+  ) => Promise<unknown> | void;
   deleteContract: (
     id: number | string,
     contractCode?: string,
@@ -1086,30 +1104,62 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
   const updateContract = async (item: ContractItem) => {
     const existing = contracts.find(contract => String(contract.id) === String(item.id));
+    const updatedItem = existing?.completionSettlement && !item.completionSettlement
+      ? { ...item, completionSettlement: existing.completionSettlement }
+      : item;
     const { receivedGoodsLogs: previousReceipts, ...previousContract } = existing || {} as ContractItem;
-    const { receivedGoodsLogs: nextReceipts, ...nextContract } = item;
+    const { receivedGoodsLogs: nextReceipts, ...nextContract } = updatedItem;
     const onlyReceivedGoodsChanged = Boolean(existing) &&
       JSON.stringify(previousContract) === JSON.stringify(nextContract) &&
       JSON.stringify(previousReceipts) !== JSON.stringify(nextReceipts);
     if (!canWrite(onlyReceivedGoodsChanged ? 'manage_knitting_receipts' : 'manage_contracts')) return;
-    const next = contracts.map(c => String(c.id) === String(item.id) ? item : c);
+    const next = contracts.map(c => String(c.id) === String(updatedItem.id) ? updatedItem : c);
     setContracts(next);
     if (existing && user) {
       logAction(
         user,
         'UPDATE',
-        getContractModule(item),
+        getContractModule(updatedItem),
         onlyReceivedGoodsChanged
-          ? `Cập nhật nhận hàng/công nợ tổ đan ${item.contractNo}`
-          : `Cập nhật hợp đồng ${item.contractNo}; thay đổi: ${changedFields(existing, item, {
+          ? `Cập nhật nhận hàng/công nợ tổ đan ${updatedItem.contractNo}`
+          : `Cập nhật hợp đồng ${updatedItem.contractNo}; thay đổi: ${changedFields(existing, updatedItem, {
             quantity: 'số lượng', unitPrice: 'đơn giá', totalAmount: 'thành tiền',
             requiredDeposit: 'tiền cọc', dueDate: 'hạn giao', depositDate: 'ngày nhận cọc',
             companyName: 'công ty', craftGroupLeader: 'tổ đan', accompanyingMaterials: 'nguyên phụ liệu'
           }).join(', ') || 'không đổi trường theo dõi'}`,
-        item.id
+        updatedItem.id
       );
     }
     return await persistDirectly('contracts', next);
+  };
+  const completeParentContract = async (
+    id: number | string,
+    settlement: ContractSettlement
+  ) => {
+    if (!canWrite('manage_contracts')) return;
+    const existing = contracts.find(contract => String(contract.id) === String(id));
+    if (!existing || existing.contractType === 'SUB') {
+      throw new Error('Không tìm thấy hợp đồng Công ty để chốt đối soát.');
+    }
+    if (existing.completionSettlement) {
+      throw new Error('Hợp đồng này đã được chốt đối soát.');
+    }
+
+    const completedContract = { ...existing, completionSettlement: settlement };
+    const next = contracts.map(contract =>
+      String(contract.id) === String(id) ? completedContract : contract
+    );
+    const saved = await persistDirectly('contracts', next);
+    if (user) {
+      logAction(
+        user,
+        'UPDATE',
+        'HĐ Cty',
+        `Chốt hoàn thành hợp đồng ${existing.contractNo}; thực nhận ${settlement.totalReceived}`,
+        existing.id
+      );
+    }
+    return saved;
   };
   const deleteContract = async (
     id: number | string,
@@ -1203,7 +1253,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updateInventoryLog: updateSlip,   // CHÍNH XÁC: Liên kết updateInventoryLog
         deleteInventoryLog: deleteSlip,   // CHÍNH XÁC: Liên kết deleteInventoryLog
         addExpense, updateExpense, deleteExpense, saveExpenseAllocation, addMileageLog, updateMileageLog, deleteMileageLog, addDepositSlip,
-        addContract, updateContract, deleteContract, addKnittingExportSlip, updateKnittingExportSlip,
+        addContract, updateContract, completeParentContract, deleteContract, addKnittingExportSlip, updateKnittingExportSlip,
         deleteKnittingExportSlip, addDefectiveGoodsImportSlip, updateDefectiveGoodsImportSlip,
         deleteDefectiveGoodsImportSlip, saveSystemConfiguration, deleteSystemConfiguration
       }}

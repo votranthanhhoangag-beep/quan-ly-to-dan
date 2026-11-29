@@ -1,5 +1,5 @@
 import { Fragment, useMemo, useState } from 'react';
-import { useApp, type ContractItem, type DefectiveGoodsImportSlip, type ExpenseItem, type KnittingExportSlip, type SlipItem } from '../context/AppContext';
+import { useApp, type ContractItem, type ContractSettlement, type DefectiveGoodsImportSlip, type ExpenseItem, type KnittingExportSlip, type SlipItem } from '../context/AppContext';
 import ExpenseAllocationManager from './ExpenseAllocationManager';
 
 type ReportTab = 'revenue' | 'expenses' | 'vat';
@@ -21,6 +21,11 @@ interface RevenueContractRow {
   amount: number;
   latestExportDate: string;
   exports: Array<{ slip: KnittingExportSlip; quantity: number; amount: number }>;
+}
+
+interface SettlementRevenueRow {
+  contract: ContractItem;
+  settlement: ContractSettlement;
 }
 
 interface ExpenseLine {
@@ -130,6 +135,21 @@ const getRevenueRows = (
     }];
   })
   .sort((first, second) => second.latestExportDate.localeCompare(first.latestExportDate));
+
+const getSettlementRows = (
+  contracts: ContractItem[],
+  month: string
+): SettlementRevenueRow[] => contracts
+  .filter(contract => contract.contractType !== 'SUB')
+  .flatMap(contract => {
+    const settlement = contract.completionSettlement;
+    if (!settlement || !isInMonth(settlement.settledAt, month) || settlement.settlementAmount <= 0) return [];
+    return [{ contract, settlement }];
+  })
+  .sort((first, second) =>
+    second.settlement.settledAt.localeCompare(first.settlement.settledAt) ||
+    String(first.contract.contractNo || '').localeCompare(String(second.contract.contractNo || ''), 'vi', { numeric: true })
+  );
 
 const getExpenseLines = (
   contracts: ContractItem[],
@@ -283,6 +303,14 @@ export default function TaxExpenseManager() {
     () => getRevenueRows(contracts, knittingExportSlips, month),
     [contracts, knittingExportSlips, month]
   );
+  const settlementRows = useMemo(
+    () => getSettlementRows(contracts, month),
+    [contracts, month]
+  );
+  const settlementByContract = useMemo(
+    () => new Map(settlementRows.map(row => [String(row.contract.id), row.settlement])),
+    [settlementRows]
+  );
   const vatOutputRows = revenueRows.map(row => {
     const vatRatePercent = Math.min(100, Math.max(0, Number(row.contract.vatRatePercent) || 0));
     const vatAmount = row.grossAmount * vatRatePercent / 100;
@@ -355,10 +383,15 @@ export default function TaxExpenseManager() {
   const totalRevenue = revenueRows.reduce((sum, row) => sum + row.amount, 0);
   const totalGrossRevenue = revenueRows.reduce((sum, row) => sum + row.grossAmount, 0);
   const totalDeposits = revenueRows.reduce((sum, row) => sum + row.depositAmount, 0);
+  const totalSettlementReceived = settlementRows.reduce((sum, row) =>
+    sum + row.settlement.settlementAmount, 0);
+  const totalSettlementForRevenueRows = revenueRows.reduce((sum, row) =>
+    sum + (settlementByContract.get(String(row.contract.id))?.settlementAmount || 0), 0);
   const totalExpenses = expenseGroups.reduce((sum, group) => sum + group.amount, 0);
   const profit = totalRevenue - totalExpenses;
   const contractSummaries = Array.from(new Set([
     ...revenueRows.map(row => String(row.contract.id)),
+    ...settlementRows.map(row => String(row.contract.id)),
     ...expenseGroups.flatMap(group => group.contractId ? [group.contractId] : [])
   ])).flatMap(contractId => {
     const contract = contracts.find(item => String(item.id) === contractId);
@@ -369,6 +402,7 @@ export default function TaxExpenseManager() {
     return [{
       contract,
       revenue,
+      settlement: settlementByContract.get(contractId),
       costs,
       costTotal,
       profit: (revenue?.amount || 0) - costTotal
@@ -421,13 +455,13 @@ export default function TaxExpenseManager() {
           <table style={{ borderCollapse: 'collapse' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
             <thead>
               <tr style={{ backgroundColor: '#dbeafe', color: '#1e3a8a' }}>
-                {['SỐ HĐ', 'CHI PHÍ', 'DIỄN GIẢI', 'TIỀN CỌC', 'SỐ TIỀN', 'LỢI NHUẬN', 'GHI CHÚ'].map(label => (
+                {['SỐ HĐ', 'CHI PHÍ', 'DIỄN GIẢI', 'TIỀN CỌC', 'SỐ TIỀN', 'LỢI NHUẬN', 'TẤT TOÁN THỰC NHẬN', 'GHI CHÚ'].map(label => (
                   <th className="whitespace-nowrap" key={label} style={{ ...cellStyle, fontWeight: 800 }}>{label}</th>
                 ))}
               </tr>
             </thead>
             <tbody>
-              {contractSummaries.map(({ contract, revenue, costs, costTotal, profit: contractProfit }) => (
+              {contractSummaries.map(({ contract, revenue, settlement, costs, costTotal, profit: contractProfit }) => (
                 <Fragment key={`contract-${String(contract.id)}`}>
                   <tr style={{ backgroundColor: '#f8fafc', fontWeight: 800 }}>
                     <td className="whitespace-nowrap" style={cellStyle}>{contract.contractNo || '—'}<br /><small>{contract.productCode || ''}</small></td>
@@ -436,7 +470,8 @@ export default function TaxExpenseManager() {
                     <td className="whitespace-nowrap" style={cellStyle}>{formatCurrency(revenue?.depositAmount || getReceivedDeposit(contract))}</td>
                     <td className="whitespace-nowrap" style={cellStyle}>{formatCurrency(revenue?.grossAmount || 0)}</td>
                     <td className="whitespace-nowrap" style={{ ...cellStyle, color: contractProfit >= 0 ? '#166534' : '#b91c1c' }}>{formatCurrency(contractProfit)}</td>
-                    <td className="whitespace-nowrap" style={cellStyle}>{contract.note?.trim() || (revenue ? `Xuất đạt gần nhất ngày ${revenue.latestExportDate}` : 'Chưa phát sinh doanh thu trong kỳ')}</td>
+                    <td className="whitespace-nowrap" style={{ ...cellStyle, color: settlement ? '#166534' : '#64748b', fontWeight: settlement ? 800 : 400 }}>{formatCurrency(settlement?.settlementAmount || 0)}</td>
+                    <td className="whitespace-nowrap" style={cellStyle}>{contract.note?.trim() || (settlement ? `Đã tất toán ngày ${settlement.settledAt}` : revenue ? `Xuất đạt gần nhất ngày ${revenue.latestExportDate}` : 'Chưa phát sinh doanh thu trong kỳ')}</td>
                   </tr>
                   {costs.map(group => (
                     <tr key={`cost-${String(contract.id)}-${group.category}-${group.name}`}>
@@ -445,6 +480,7 @@ export default function TaxExpenseManager() {
                       <td className="whitespace-nowrap" style={cellStyle}>{contract.productCode || '—'}</td>
                       <td className="whitespace-nowrap" style={cellStyle}>—</td>
                       <td className="whitespace-nowrap" style={{ ...cellStyle, color: '#9a3412', fontWeight: 700 }}>{formatCurrency(group.amount)}</td>
+                      <td className="whitespace-nowrap" style={cellStyle}>—</td>
                       <td className="whitespace-nowrap" style={cellStyle}>—</td>
                       <td className="whitespace-nowrap" style={{ ...cellStyle, whiteSpace: 'pre-wrap' }}>{Array.from(group.notes).join('\n') || '—'}</td>
                     </tr>
@@ -460,6 +496,7 @@ export default function TaxExpenseManager() {
                     <td className="whitespace-nowrap" style={cellStyle}>—</td>
                     <td className="whitespace-nowrap" style={{ ...cellStyle, color: '#9a3412' }}>{formatCurrency(sharedExpenseGroups.reduce((sum, group) => sum + group.amount, 0))}</td>
                     <td className="whitespace-nowrap" style={cellStyle}>—</td>
+                    <td className="whitespace-nowrap" style={cellStyle}>—</td>
                     <td className="whitespace-nowrap" style={cellStyle}>Không phân bổ vào lợi nhuận hợp đồng</td>
                   </tr>
                   {sharedExpenseGroups.map(group => (
@@ -470,13 +507,14 @@ export default function TaxExpenseManager() {
                       <td className="whitespace-nowrap" style={cellStyle}>—</td>
                       <td className="whitespace-nowrap" style={{ ...cellStyle, color: '#9a3412', fontWeight: 700 }}>{formatCurrency(group.amount)}</td>
                       <td className="whitespace-nowrap" style={cellStyle}>—</td>
+                      <td className="whitespace-nowrap" style={cellStyle}>—</td>
                       <td className="whitespace-nowrap" style={{ ...cellStyle, whiteSpace: 'pre-wrap' }}>{Array.from(group.notes).join('\n') || '—'}</td>
                     </tr>
                   ))}
                 </>
               )}
               {contractSummaries.length === 0 && sharedExpenseGroups.length === 0 && (
-                <tr><td className="whitespace-nowrap" colSpan={7} style={{ ...cellStyle, padding: '20px', textAlign: 'center', color: '#64748b' }}>Không có doanh thu hoặc chi phí trong kỳ này.</td></tr>
+                <tr><td className="whitespace-nowrap" colSpan={8} style={{ ...cellStyle, padding: '20px', textAlign: 'center', color: '#64748b' }}>Không có doanh thu, tất toán hoặc chi phí trong kỳ này.</td></tr>
               )}
             </tbody>
             {(contractSummaries.length > 0 || sharedExpenseGroups.length > 0) && (
@@ -488,7 +526,8 @@ export default function TaxExpenseManager() {
                   <td className="whitespace-nowrap" style={cellStyle}>{formatCurrency(totalDeposits)}</td>
                   <td className="whitespace-nowrap" style={cellStyle}>{formatCurrency(totalGrossRevenue)}</td>
                   <td className="whitespace-nowrap" style={{ ...cellStyle, color: profit >= 0 ? '#166534' : '#b91c1c' }}>{formatCurrency(profit)}</td>
-                  <td className="whitespace-nowrap" style={cellStyle}>Doanh thu thực nhận: {formatCurrency(totalRevenue)} − Chi phí: {formatCurrency(totalExpenses)}</td>
+                  <td className="whitespace-nowrap" style={{ ...cellStyle, color: '#166534' }}>{formatCurrency(totalSettlementReceived)}</td>
+                  <td className="whitespace-nowrap" style={cellStyle}>Doanh thu xuất đạt: {formatCurrency(totalRevenue)} − Chi phí: {formatCurrency(totalExpenses)}</td>
                 </tr>
               </tfoot>
             )}
@@ -525,6 +564,10 @@ export default function TaxExpenseManager() {
               <div style={{ color: '#1d4ed8', fontSize: '12px', fontWeight: 800 }}>HỢP ĐỒNG CÓ XUẤT ĐẠT TRONG KỲ</div>
               <strong style={{ display: 'block', marginTop: '6px', color: '#1d4ed8', fontSize: '22px' }}>{formatNumber(revenueRows.length)}</strong>
             </article>
+            <article style={{ ...cardStyle, backgroundColor: '#f0fdf4', borderColor: '#bbf7d0' }}>
+              <div style={{ color: '#166534', fontSize: '12px', fontWeight: 800 }}>TIỀN TẤT TOÁN THỰC NHẬN TRONG KỲ</div>
+              <strong style={{ display: 'block', marginTop: '6px', color: '#166534', fontSize: '22px' }}>{formatCurrency(totalSettlementReceived)}</strong>
+            </article>
           </div>
 
           <article style={cardStyle}>
@@ -532,7 +575,7 @@ export default function TaxExpenseManager() {
             <div className="w-full max-w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll" style={{ overflowX: 'auto' }}>
               <table style={{ borderCollapse: 'collapse' }} className="min-w-[800px] w-max divide-y divide-gray-200 text-sm">
                 <thead><tr style={{ backgroundColor: '#f1f5f9' }}>
-                  {['Hợp đồng Công ty B', 'Công ty / Đối tác', 'Mã hàng', 'Ngày xuất đạt gần nhất', 'Số lượng đạt trong kỳ', 'Đơn giá', 'Tổng doanh thu xuất đạt', 'Tiền cọc', 'Doanh thu thực nhận'].map(label => <th className="whitespace-nowrap" key={label} style={cellStyle}>{label}</th>)}
+                  {['Hợp đồng Công ty B', 'Công ty / Đối tác', 'Mã hàng', 'Ngày xuất đạt gần nhất', 'Số lượng đạt trong kỳ', 'Đơn giá', 'Tổng doanh thu xuất đạt', 'Tiền cọc', 'Doanh thu thực nhận', 'Tiền tất toán thực nhận'].map(label => <th className="whitespace-nowrap" key={label} style={cellStyle}>{label}</th>)}
                 </tr></thead>
                 <tbody>
                   {revenueRows.map(({ contract, quantity, unitPrice, grossAmount, depositAmount, amount, latestExportDate }) => (
@@ -546,15 +589,19 @@ export default function TaxExpenseManager() {
                       <td className="whitespace-nowrap" style={cellStyle}>{formatCurrency(grossAmount)}</td>
                       <td className="whitespace-nowrap" style={cellStyle}>{formatCurrency(depositAmount)}</td>
                       <td className="whitespace-nowrap" style={{ ...cellStyle, color: '#166534', fontWeight: 800 }}>{formatCurrency(amount)}</td>
+                      <td className="whitespace-nowrap" style={{ ...cellStyle, color: '#166534', fontWeight: settlementByContract.has(String(contract.id)) ? 800 : 400 }}>
+                        {formatCurrency(settlementByContract.get(String(contract.id))?.settlementAmount || 0)}
+                      </td>
                     </tr>
                   ))}
-                  {revenueRows.length === 0 && <tr><td className="whitespace-nowrap" colSpan={9} style={{ ...cellStyle, padding: '20px', textAlign: 'center', color: '#64748b' }}>Chưa có phiếu xuất hàng đạt trong kỳ này.</td></tr>}
+                  {revenueRows.length === 0 && <tr><td className="whitespace-nowrap" colSpan={10} style={{ ...cellStyle, padding: '20px', textAlign: 'center', color: '#64748b' }}>Chưa có phiếu xuất hàng đạt trong kỳ này.</td></tr>}
                 </tbody>
                 {revenueRows.length > 0 && <tfoot><tr style={{ backgroundColor: '#f0fdf4', fontWeight: 800 }}>
                   <td className="whitespace-nowrap" colSpan={6} style={{ ...cellStyle, textAlign: 'right' }}>Tổng</td>
                   <td className="whitespace-nowrap" style={cellStyle}>{formatCurrency(totalGrossRevenue)}</td>
                   <td className="whitespace-nowrap" style={cellStyle}>{formatCurrency(totalDeposits)}</td>
                   <td className="whitespace-nowrap" style={{ ...cellStyle, color: '#166534' }}>{formatCurrency(totalRevenue)}</td>
+                  <td className="whitespace-nowrap" style={{ ...cellStyle, color: '#166534' }}>{formatCurrency(totalSettlementForRevenueRows)}</td>
                 </tr></tfoot>}
               </table>
             </div>
@@ -582,6 +629,53 @@ export default function TaxExpenseManager() {
                   )))}
                   {revenueRows.length === 0 && <tr><td className="whitespace-nowrap" colSpan={8} style={{ ...cellStyle, padding: '20px', textAlign: 'center', color: '#64748b' }}>Chưa có chi tiết doanh thu trong kỳ này.</td></tr>}
                 </tbody>
+              </table>
+            </div>
+          </article>
+
+          <article style={cardStyle}>
+            <h3 style={{ margin: '0 0 5px', color: '#1e293b', fontSize: '16px' }}>Chi tiết tiền tất toán HĐ CTY trong kỳ</h3>
+            <p style={{ margin: '0 0 12px', color: '#64748b', fontSize: '12px' }}>
+              Chỉ cộng khoản tất toán vào tổng thực thu tại đây; tiền cọc đã nhận được giữ riêng, không cộng lặp.
+            </p>
+            <div className="w-full max-w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll" style={{ overflowX: 'auto' }}>
+              <table style={{ borderCollapse: 'collapse' }} className="min-w-[1000px] w-max divide-y divide-gray-200 text-sm">
+                <thead><tr style={{ backgroundColor: '#f1f5f9' }}>
+                  {['Ngày tất toán', 'Số HĐ CTY', 'Công ty', 'Mã hàng', 'Tiền cọc đã nhận', 'Tiền tất toán thực nhận', 'Tổng tiền thực nhận', 'Giá trị hàng Đạt (gồm VAT)', 'Chênh lệch đối soát', 'Ghi chú'].map(label => (
+                    <th className="whitespace-nowrap" key={label} style={cellStyle}>{label}</th>
+                  ))}
+                </tr></thead>
+                <tbody>
+                  {settlementRows.map(({ contract, settlement }) => (
+                    <tr key={`settlement-${String(contract.id)}`}>
+                      <td className="whitespace-nowrap" style={cellStyle}>{settlement.settledAt}</td>
+                      <td className="whitespace-nowrap" style={cellStyle}>{contract.contractNo || '—'}</td>
+                      <td className="whitespace-nowrap" style={cellStyle}>{contract.companyName || contract.company || contract.partner || '—'}</td>
+                      <td className="whitespace-nowrap" style={cellStyle}>{contract.productCode || '—'}</td>
+                      <td className="whitespace-nowrap" style={cellStyle}>{formatCurrency(settlement.depositAmount)}</td>
+                      <td className="whitespace-nowrap" style={{ ...cellStyle, color: '#166534', fontWeight: 800 }}>{formatCurrency(settlement.settlementAmount)}</td>
+                      <td className="whitespace-nowrap" style={cellStyle}>{formatCurrency(settlement.totalReceived)}</td>
+                      <td className="whitespace-nowrap" style={cellStyle}>{formatCurrency(settlement.acceptedGoodsValue)}</td>
+                      <td className="whitespace-nowrap" style={{ ...cellStyle, color: settlement.discrepancy < 0 ? '#b91c1c' : '#166534', fontWeight: 800 }}>{formatCurrency(settlement.discrepancy)}</td>
+                      <td className="whitespace-nowrap" style={{ ...cellStyle, whiteSpace: 'pre-wrap' }}>{settlement.note || '—'}</td>
+                    </tr>
+                  ))}
+                  {settlementRows.length === 0 && (
+                    <tr>
+                      <td className="whitespace-nowrap" colSpan={10} style={{ ...cellStyle, padding: '20px', textAlign: 'center', color: '#64748b' }}>
+                        Chưa có khoản tất toán hợp đồng trong kỳ này.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+                {settlementRows.length > 0 && (
+                  <tfoot><tr style={{ backgroundColor: '#f0fdf4', fontWeight: 800 }}>
+                    <td className="whitespace-nowrap" colSpan={4} style={{ ...cellStyle, textAlign: 'right' }}>Tổng tiền tất toán</td>
+                    <td className="whitespace-nowrap" style={cellStyle}>—</td>
+                    <td className="whitespace-nowrap" style={{ ...cellStyle, color: '#166534' }}>{formatCurrency(totalSettlementReceived)}</td>
+                    <td className="whitespace-nowrap" colSpan={4} style={cellStyle}>Tiền cọc được giữ riêng, không cộng vào tổng này.</td>
+                  </tr></tfoot>
+                )}
               </table>
             </div>
           </article>

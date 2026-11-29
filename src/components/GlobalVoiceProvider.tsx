@@ -78,7 +78,7 @@ const runAllVoiceTasks = (transcript: string): string | Promise<string> => {
       ? `Đã chuyển đến ${destination.label}.`
       : `Tài khoản hiện không có quyền mở ${destination.label}.`;
   }
-  return `Chưa nhận ra lệnh “${transcript}”. Hãy thử “Điền số lượng 300” hoặc “Chọn tổ đan [tên]”.`;
+  return `Chưa nhận ra lệnh “${transcript}”. Hãy thử “Điền số lượng 300”, “Chọn tổ đan [tên]” hoặc “Hoàn thành hợp đồng [số HĐ]”.`;
 };
 
 export function GlobalVoiceProvider({ children }: { children: ReactNode }) {

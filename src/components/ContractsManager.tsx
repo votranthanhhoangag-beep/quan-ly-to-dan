@@ -1,5 +1,5 @@
 import React, { useCallback, useEffectEvent, useMemo, useState, useEffect, useRef } from 'react';
-import { useApp, type CategoryItem, type ContractItem } from '../context/AppContext';
+import { useApp, type CategoryItem, type ContractItem, type ContractSettlement } from '../context/AppContext';
 import { filterPhoneDigits, isValidVietnamMobileNumber } from '../utils/vietnamPhone';
 import { getHighestMaterialUnitPrice, getLatestMaterialUnitPrice, matchesMaterialIdentity, matchesMaterialNameSearch } from '../utils/materialSearch';
 import { usePersistentFormDraft } from '../hooks/usePersistentFormDraft';
@@ -17,6 +17,43 @@ const parseDecimalInput = (value: unknown): number => {
   const normalized = String(value ?? '').trim().replace(',', '.');
   const parsed = Number(normalized);
   return Number.isFinite(parsed) ? parsed : 0;
+};
+
+const getReceivedDeposit = (contract: ContractItem) => {
+  const depositLogs = Array.isArray(contract.depositLogs) ? contract.depositLogs : [];
+  const loggedDeposits = depositLogs.reduce((sum, log) => sum + (Number(log.amount) || 0), 0);
+  const initialDeposit = contract.initialRequiredDeposit !== undefined
+    ? Number(contract.initialRequiredDeposit) || 0
+    : Math.max(0, (Number(contract.requiredDeposit) || 0) - loggedDeposits);
+  return Math.max(Number(contract.requiredDeposit) || 0, initialDeposit + loggedDeposits);
+};
+
+const calculateParentSettlement = (
+  contract: ContractItem,
+  acceptedQuantity: number,
+  settlementAmount: number
+) => {
+  const unitPrice = Number(contract.unitPrice) || 0;
+  const taxRate = Math.min(100, Math.max(0, Number(contract.vatRatePercent) || 0));
+  const baseContractValue = Number(contract.totalAmount) || (Number(contract.quantity) || 0) * unitPrice;
+  const contractValue = Math.round(baseContractValue + baseContractValue * taxRate / 100);
+  const acceptedBaseValue = Math.max(0, acceptedQuantity) * unitPrice;
+  const vatAmount = Math.round(acceptedBaseValue * taxRate / 100);
+  const acceptedGoodsValue = Math.round(acceptedBaseValue) + vatAmount;
+  const depositAmount = getReceivedDeposit(contract);
+  const roundedSettlementAmount = Math.max(0, Math.round(settlementAmount));
+  const totalReceived = depositAmount + roundedSettlementAmount;
+
+  return {
+    contractValue,
+    acceptedQuantity,
+    acceptedGoodsValue,
+    vatAmount,
+    depositAmount,
+    settlementAmount: roundedSettlementAmount,
+    totalReceived,
+    discrepancy: totalReceived - acceptedGoodsValue
+  };
 };
 
 const normalizeProductSearch = (value: unknown) => String(value ?? '')
@@ -131,6 +168,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
     reloadDataInBackground,
     addContract,
     updateContract,
+    completeParentContract,
     deleteContract
   } = appContext;
   const contractItems: ContractItem[] = useMemo(
@@ -364,6 +402,12 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
   const [depositDateParent, setDepositDateParent] = useState<string>(minDateString);
   const [companyVatRatePercent, setCompanyVatRatePercent] = useState('');
   const depositInputRef = useRef<HTMLInputElement>(null);
+  const [settlementContract, setSettlementContract] = useState<ContractItem | null>(null);
+  const [settlementAmount, setSettlementAmount] = useState('');
+  const [settlementDate, setSettlementDate] = useState(minDateString);
+  const [settlementNote, setSettlementNote] = useState('');
+  const [isSettlementSaving, setIsSettlementSaving] = useState(false);
+  const settlementSubmissionLock = useRef(false);
 
   // State HĐ TỔ ĐAN
   const [productCode, setProductCode] = useState<string>('');
@@ -1726,6 +1770,74 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
         TuKhoa: searchKeyword
       }
     });
+  };
+
+  const openSettlementDialog = (contract: ContractItem) => {
+    const savedSettlement = contract.completionSettlement;
+    setSettlementContract(contract);
+    setSettlementAmount(savedSettlement ? String(savedSettlement.settlementAmount) : '');
+    setSettlementDate(savedSettlement?.settledAt || minDateString);
+    setSettlementNote(savedSettlement?.note || '');
+  };
+
+  const settlementAcceptedQuantity = settlementContract
+    ? parentContractExportSummaries.get(String(settlementContract.id))?.good || 0
+    : 0;
+  const settlementPreview = settlementContract
+    ? calculateParentSettlement(
+      settlementContract,
+      settlementAcceptedQuantity,
+      Number(settlementAmount) || 0
+    )
+    : null;
+  const displayedSettlement = settlementContract?.completionSettlement || settlementPreview;
+
+  const saveParentSettlement = async () => {
+    if (!settlementContract || settlementSubmissionLock.current) return;
+    if (!hasPermission('manage_contracts')) {
+      window.alert('Tài khoản hiện tại không có quyền chốt hợp đồng.');
+      return;
+    }
+
+    const amount = Number(settlementAmount);
+    if (!Number.isFinite(amount) || amount < 0) {
+      window.alert('Số tiền tất toán phải là số không âm.');
+      return;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(settlementDate) ||
+      Number.isNaN(new Date(`${settlementDate}T00:00:00`).getTime())) {
+      window.alert('Vui lòng chọn ngày tất toán hợp lệ.');
+      return;
+    }
+
+    const calculated = calculateParentSettlement(
+      settlementContract,
+      settlementAcceptedQuantity,
+      amount
+    );
+    const settlement: ContractSettlement = {
+      ...calculated,
+      settledAt: settlementDate,
+      note: settlementNote.trim()
+    };
+
+    settlementSubmissionLock.current = true;
+    setIsSettlementSaving(true);
+    try {
+      const saved = await completeParentContract(settlementContract.id, settlement);
+      if (saved === undefined) {
+        throw new Error('Không thể lưu đối soát với quyền hiện tại.');
+      }
+      setSettlementContract(null);
+      window.alert(`Đã chốt đối soát hợp đồng ${settlementContract.contractNo}.`);
+    } catch (error) {
+      console.error('Không thể chốt đối soát hợp đồng công ty:', error);
+      const message = error instanceof Error ? error.message : 'Lỗi không xác định.';
+      window.alert(`Không thể chốt đối soát hợp đồng: ${message}`);
+    } finally {
+      settlementSubmissionLock.current = false;
+      setIsSettlementSaving(false);
+    }
   };
 
   const depositTrackingRows = (() => {
@@ -3541,10 +3653,11 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                   total: 0,
                   exportCount: 0
                 };
+                const settlement = item.completionSettlement;
                 const contractMaterials = parentContractMaterialSummaries.get(String(item.id)) || [];
 
                 return (
-                  <div key={item.id} style={{ background: '#fff', borderRadius: '10px', border: '1px solid #cbd5e1', padding: '12px', boxShadow: '0 2px 4px rgba(0,0,0,0.05)' }}>
+                  <div key={item.id} data-voice-row="true" style={{ background: '#fff', borderRadius: '10px', border: '1px solid #cbd5e1', padding: '12px', boxShadow: '0 2px 4px rgba(0,0,0,0.05)' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', borderBottom: '1px solid #f1f5f9', paddingBottom: '8px', marginBottom: '8px' }}>
                       <div>
                         <span style={{ fontSize: '15px', fontWeight: 'bold', color: '#7c3aed' }}>{item.productCode}</span>
@@ -3555,13 +3668,13 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                         display: 'inline-block',
                         padding: '4px 8px',
                         borderRadius: '999px',
-                        backgroundColor: isContractComplete ? '#dcfce7' : '#ffedd5',
-                        color: isContractComplete ? '#15803d' : '#c2410c',
+                        backgroundColor: settlement || isContractComplete ? '#dcfce7' : '#ffedd5',
+                        color: settlement || isContractComplete ? '#15803d' : '#c2410c',
                         fontSize: '11px',
                         fontWeight: 800,
                         whiteSpace: 'nowrap'
                       }}>
-                        {isContractComplete ? 'Đã hoàn thành' : 'Chưa hoàn thành'}
+                        {settlement ? 'Đã hoàn thành' : isContractComplete ? 'Đã hoàn thành' : 'Chưa hoàn thành'}
                       </span>
                     </div>
 
@@ -3611,6 +3724,20 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                           )}
                         </div>
                       </div>
+                      {settlement && (
+                        <>
+                          <div style={{ background: '#f0fdf4', padding: '6px', borderRadius: '6px' }}>
+                            <span style={{ color: '#166534' }}>Tổng tiền thực nhận:</span>
+                            <div style={{ fontWeight: 800, color: '#15803d' }}>{formatCurrency(settlement.totalReceived)} đ</div>
+                          </div>
+                          <div style={{ background: settlement.discrepancy < 0 ? '#fef2f2' : '#f0fdf4', padding: '6px', borderRadius: '6px' }}>
+                            <span style={{ color: settlement.discrepancy < 0 ? '#b91c1c' : '#166534' }}>Chênh lệch đối soát:</span>
+                            <div style={{ fontWeight: 800, color: settlement.discrepancy < 0 ? '#b91c1c' : '#15803d' }}>
+                              {formatCurrency(settlement.discrepancy)} đ
+                            </div>
+                          </div>
+                        </>
+                      )}
                     </div>
 
                     {contractMaterials.length > 0 && (
@@ -3649,6 +3776,17 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                       >
                         ✏️ Sửa
                       </button>
+                      {(settlement || hasPermission('manage_contracts')) && (
+                        <button
+                          type="button"
+                          aria-label={`${settlement ? 'Đã hoàn thành xem đối soát' : 'Hoàn thành HĐ'} ${item.contractNo}`}
+                          data-voice-label={`${settlement ? 'Xem đối soát' : 'Hoàn thành HĐ'} ${item.contractNo}`}
+                          style={{ flex: 1, minWidth: '110px', padding: '7px 4px', borderRadius: '6px', backgroundColor: '#16a34a', color: '#fff', border: 'none', fontWeight: 'bold', fontSize: '11px', cursor: 'pointer' }}
+                          onClick={() => openSettlementDialog(item)}
+                        >
+                          {settlement ? 'Đã hoàn thành (Xem đối soát)' : 'Hoàn thành HĐ'}
+                        </button>
+                      )}
                       {hasPermission('delete_contracts') && (
                         <button
                           type="button"
@@ -3687,6 +3825,8 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                   <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right' }}>Thành Tiền</th>
                   <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right' }}>Còn Lại Thanh Toán</th>
                   <th className="whitespace-nowrap" style={{ padding: '10px' }}>Hạn Giao Hàng</th>
+                  <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right' }}>Tổng Tiền Thực Nhận</th>
+                  <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right' }}>Chênh Lệch Đối Soát</th>
                   <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'center' }}>Trạng Thái</th>
                   <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'center' }}>Thao Tác</th>
                 </tr>
@@ -3721,10 +3861,11 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                     total: 0,
                     exportCount: 0
                   };
+                  const settlement = item.completionSettlement;
                   const contractMaterials = parentContractMaterialSummaries.get(String(item.id)) || [];
 
                   return (
-                    <tr key={item.id} style={{ borderBottom: '1px solid #e2e8f0' }}>
+                    <tr key={item.id} data-voice-row="true" style={{ borderBottom: '1px solid #e2e8f0' }}>
                       <td className="whitespace-nowrap" style={{ padding: '10px', fontWeight: 'bold', color: '#7c3aed' }}>{item.productCode}</td>
                       <td className="whitespace-nowrap" style={{ padding: '10px', fontWeight: 'bold', color: '#1e40af' }}>{item.contractNo}</td>
                       <td className="whitespace-nowrap" style={{ padding: '10px', fontWeight: '600' }}>{item.companyName}</td>
@@ -3778,18 +3919,24 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                           </div>
                         )}
                       </td>
+                      <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right', whiteSpace: 'nowrap', fontWeight: 700, color: settlement ? '#15803d' : '#64748b' }}>
+                      {settlement ? `${formatCurrency(settlement.totalReceived)} đ` : '—'}
+                      </td>
+                      <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right', whiteSpace: 'nowrap', fontWeight: 800, color: !settlement ? '#64748b' : settlement.discrepancy < 0 ? '#b91c1c' : '#15803d' }}>
+                      {settlement ? `${formatCurrency(settlement.discrepancy)} đ` : '—'}
+                      </td>
                       <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'center' }}>
                         <span style={{
                           display: 'inline-block',
                           padding: '5px 8px',
                           borderRadius: '999px',
-                          backgroundColor: isContractComplete ? '#dcfce7' : '#ffedd5',
-                          color: isContractComplete ? '#15803d' : '#c2410c',
+                          backgroundColor: settlement || isContractComplete ? '#dcfce7' : '#ffedd5',
+                          color: settlement || isContractComplete ? '#15803d' : '#c2410c',
                           fontSize: '11px',
                           fontWeight: 800,
                           whiteSpace: 'nowrap'
                         }}>
-                          {isContractComplete ? 'Đã thanh toán đủ / Hoàn thành' : 'Chưa thanh toán đủ'}
+                          {settlement ? 'Đã hoàn thành' : isContractComplete ? 'Đã thanh toán đủ / Hoàn thành' : 'Chưa thanh toán đủ'}
                         </span>
                       </td>
                       <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'center', whiteSpace: 'nowrap' }}>
@@ -3808,6 +3955,18 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                           >
                             📲 Gửi Zalo
                           </button>
+                          {(settlement || hasPermission('manage_contracts')) && (
+                            <button
+                              type="button"
+                              className="slip-action-button"
+                              aria-label={`${settlement ? 'Đã hoàn thành xem đối soát' : 'Hoàn thành HĐ'} ${item.contractNo}`}
+                              data-voice-label={`${settlement ? 'Xem đối soát' : 'Hoàn thành HĐ'} ${item.contractNo}`}
+                              onClick={() => openSettlementDialog(item)}
+                              style={{ backgroundColor: '#16a34a', color: '#fff' }}
+                            >
+                              {settlement ? 'Đã hoàn thành (Xem đối soát)' : 'Hoàn thành HĐ'}
+                            </button>
+                          )}
                           <button type="button" className="slip-action-button slip-action-edit" onClick={() => handleEdit(item)}>✏️ Sửa</button>
                           {hasPermission('delete_contracts') && <button type="button" className="slip-action-button slip-action-delete" onClick={() => handleDelete(item)}>🗑️ Xóa</button>}
                         </div>
@@ -4173,6 +4332,155 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
         </>
         )}
       </div>
+      {settlementContract && displayedSettlement && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 1000,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px',
+            backgroundColor: 'rgba(15, 23, 42, 0.55)'
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="contract-settlement-title"
+            style={{
+              width: 'min(760px, 100%)',
+              maxHeight: '90vh',
+              overflowY: 'auto',
+              padding: '20px',
+              borderRadius: '12px',
+              backgroundColor: '#fff',
+              boxShadow: '0 20px 50px rgba(15, 23, 42, 0.25)'
+            }}
+          >
+            <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px', marginBottom: '16px' }}>
+              <div>
+                <h3 id="contract-settlement-title" style={{ margin: 0, color: '#1e293b', fontSize: '19px' }}>
+                  {settlementContract.completionSettlement ? 'Đối soát hoàn thành HĐ' : 'Hoàn thành HĐ'}
+                </h3>
+                <p style={{ margin: '5px 0 0', color: '#64748b', fontSize: '13px' }}>
+                  {settlementContract.contractNo} · {settlementContract.companyName || 'Công ty'}
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Đóng đối soát"
+                onClick={() => setSettlementContract(null)}
+                disabled={isSettlementSaving}
+                style={{ border: 0, borderRadius: '6px', padding: '6px 10px', background: '#f1f5f9', color: '#334155', fontWeight: 700, cursor: 'pointer' }}
+              >
+                Đóng
+              </button>
+            </header>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: '14px' }}>
+              <section style={{ padding: '14px', border: '1px solid #bfdbfe', borderRadius: '8px', backgroundColor: '#eff6ff' }}>
+                <h4 style={{ margin: '0 0 10px', color: '#1e3a8a' }}>Bảng đối chiếu</h4>
+                <dl style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: '8px 12px', margin: 0, fontSize: '13px' }}>
+                  <dt>Giá trị HĐ ban đầu (gồm VAT)</dt>
+                  <dd style={{ margin: 0, fontWeight: 800 }}>{formatCurrency(displayedSettlement.contractValue)} đ</dd>
+                  <dt>Số lượng hàng Đạt đã xuất</dt>
+                  <dd style={{ margin: 0, fontWeight: 700 }}>{formatCurrency(displayedSettlement.acceptedQuantity)} {settlementContract.unit || ''}</dd>
+                  <dt>Giá trị hàng Đạt thực giao (gồm VAT)</dt>
+                  <dd style={{ margin: 0, fontWeight: 800, color: '#166534' }}>{formatCurrency(displayedSettlement.acceptedGoodsValue)} đ</dd>
+                  <dt>Thuế GTGT phần hàng Đạt</dt>
+                  <dd style={{ margin: 0 }}>{formatCurrency(displayedSettlement.vatAmount)} đ</dd>
+                  <dt>Tiền cọc đã nhận</dt>
+                  <dd style={{ margin: 0, color: '#166534', fontWeight: 700 }}>{formatCurrency(displayedSettlement.depositAmount)} đ</dd>
+                </dl>
+              </section>
+
+              <section style={{ display: 'grid', alignContent: 'start', gap: '12px', padding: '14px', border: '1px solid #e2e8f0', borderRadius: '8px' }}>
+                <label style={{ display: 'grid', gap: '5px', color: '#334155', fontSize: '13px', fontWeight: 700 }}>
+                  Số tiền tất toán thực nhận từ Công ty (VNĐ)
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    value={settlementAmount}
+                    onChange={event => setSettlementAmount(event.target.value)}
+                    disabled={Boolean(settlementContract.completionSettlement) || isSettlementSaving}
+                    style={{ width: '100%', boxSizing: 'border-box', padding: '9px', border: '1px solid #cbd5e1', borderRadius: '6px' }}
+                  />
+                </label>
+                <label style={{ display: 'grid', gap: '5px', color: '#334155', fontSize: '13px', fontWeight: 700 }}>
+                  Ngày tất toán
+                  <input
+                    type="date"
+                    value={settlementDate}
+                    onChange={event => setSettlementDate(event.target.value)}
+                    disabled={Boolean(settlementContract.completionSettlement) || isSettlementSaving}
+                    style={{ width: '100%', boxSizing: 'border-box', padding: '9px', border: '1px solid #cbd5e1', borderRadius: '6px' }}
+                  />
+                </label>
+                <label style={{ display: 'grid', gap: '5px', color: '#334155', fontSize: '13px', fontWeight: 700 }}>
+                  Ghi chú / Lý do chênh lệch
+                  <textarea
+                    value={settlementNote}
+                    onChange={event => setSettlementNote(event.target.value)}
+                    disabled={Boolean(settlementContract.completionSettlement) || isSettlementSaving}
+                    rows={3}
+                    placeholder="VD: Trừ hàng loại không sửa hết, giảm trừ nghiệm thu"
+                    style={{ width: '100%', boxSizing: 'border-box', resize: 'vertical', padding: '9px', border: '1px solid #cbd5e1', borderRadius: '6px' }}
+                  />
+                </label>
+                <div style={{ padding: '10px', borderRadius: '7px', backgroundColor: '#f8fafc', color: '#334155', fontSize: '13px' }}>
+                  Tổng tiền thực nhận: <strong style={{ color: '#15803d' }}>{formatCurrency(displayedSettlement.totalReceived)} đ</strong>
+                </div>
+                <div
+                  role="status"
+                  style={{
+                    padding: '10px',
+                    borderRadius: '7px',
+                    backgroundColor: displayedSettlement.discrepancy < 0 ? '#fef2f2' : '#f0fdf4',
+                    color: displayedSettlement.discrepancy < 0 ? '#b91c1c' : '#166534',
+                    fontSize: '14px',
+                    fontWeight: 800
+                  }}
+                >
+                  {displayedSettlement.discrepancy === 0
+                    ? 'Khớp (0 đ)'
+                    : displayedSettlement.discrepancy < 0
+                      ? `Thiếu/Giảm trừ: ${formatCurrency(displayedSettlement.discrepancy)} đ`
+                      : `Dư: ${formatCurrency(displayedSettlement.discrepancy)} đ`}
+                </div>
+                {settlementContract.completionSettlement && (
+                  <small style={{ color: '#64748b' }}>
+                    Đã chốt ngày {settlementContract.completionSettlement.settledAt}
+                  </small>
+                )}
+              </section>
+            </div>
+
+            <footer style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '16px' }}>
+              <button
+                type="button"
+                onClick={() => setSettlementContract(null)}
+                disabled={isSettlementSaving}
+                style={{ padding: '9px 14px', border: '1px solid #cbd5e1', borderRadius: '6px', background: '#fff', color: '#334155', fontWeight: 700, cursor: 'pointer' }}
+              >
+                {settlementContract.completionSettlement ? 'Đóng' : 'Hủy'}
+              </button>
+              {!settlementContract.completionSettlement && (
+                <button
+                  type="button"
+                  onClick={() => void saveParentSettlement()}
+                  disabled={isSettlementSaving || !hasPermission('manage_contracts')}
+                  style={{ padding: '9px 14px', border: 0, borderRadius: '6px', backgroundColor: isSettlementSaving ? '#86efac' : '#16a34a', color: '#fff', fontWeight: 800, cursor: isSettlementSaving ? 'wait' : 'pointer' }}
+                >
+                  {isSettlementSaving ? 'Đang lưu...' : 'Xác nhận hoàn thành HĐ'}
+                </button>
+              )}
+            </footer>
+          </section>
+        </div>
+      )}
     </div>
   );
 };
