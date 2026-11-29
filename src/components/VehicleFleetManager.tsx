@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useApp, type MileageLog, type VehicleCategoryItem } from '../context/AppContext';
 import { getVehicleMaintenanceWarnings, recordVehicleMaintenance } from '../utils/vehicleMaintenance';
+import { matchesMonthFilter } from '../utils/listFilters';
 
 const getLocalDate = (date = new Date()) => (
   `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
@@ -99,7 +100,7 @@ export default function VehicleFleetManager() {
   const today = getLocalDate();
   const [selectedPlate, setSelectedPlate] = useState(safeVehicles[0]?.plateNo || '');
   const [date, setDate] = useState(today);
-  const [month, setMonth] = useState(today.slice(0, 7));
+  const [month, setMonth] = useState('');
   const [startKm, setStartKm] = useState('');
   const [startKmEdited, setStartKmEdited] = useState(false);
   const [endKm, setEndKm] = useState('');
@@ -161,8 +162,12 @@ export default function VehicleFleetManager() {
       String(first.date).localeCompare(String(second.date)) ||
       first.plateNo.localeCompare(second.plateNo, 'vi', { numeric: true })
     ), [safeMileageLogs]);
-  const currentMonthLogs = useMemo(() =>
-    dailyLogs.filter(log => log.date?.slice(0, 7) === month), [dailyLogs, month]);
+  const currentMonthLogs = useMemo(() => month
+    ? dailyLogs.filter(log => matchesMonthFilter(log.date, month))
+    : safeMileageLogs.slice().sort((first, second) =>
+      String(first.date || first.monthYear || '').localeCompare(String(second.date || second.monthYear || '')) ||
+      first.plateNo.localeCompare(second.plateNo, 'vi', { numeric: true })
+    ), [dailyLogs, month, safeMileageLogs]);
   const getPreviousReading = (plateNo: string, beforeDate: string) => dailyLogs
     .filter(log => log.plateNo === plateNo && String(log.date) < beforeDate)
     .sort((first, second) => String(second.date).localeCompare(String(first.date)))[0]?.endKm;
@@ -196,7 +201,7 @@ export default function VehicleFleetManager() {
     const totals = new Map<number, number>();
     const runningByPlate = new Map<string, number>();
     dailyLogs
-      .filter(log => log.date?.slice(0, 7) === month)
+      .filter(log => matchesMonthFilter(log.date, month))
       .forEach(log => {
         const total = (runningByPlate.get(log.plateNo) || 0) + (Number(log.totalKmRun) || 0);
         runningByPlate.set(log.plateNo, total);
@@ -387,7 +392,6 @@ export default function VehicleFleetManager() {
       clearLogForm();
     } else {
       updateMileageLog(log);
-      setMonth(date.slice(0, 7));
       setStartKm(String(end));
       setStartKmEdited(true);
       clearLogForm();
@@ -395,11 +399,13 @@ export default function VehicleFleetManager() {
     setError('');
   };
 
-  const monthLabel = new Date(`${month}-01T00:00:00`).toLocaleDateString('vi-VN', {
-    month: 'long',
-    year: 'numeric'
-  });
-  const nextMonth = shiftMonth(month, 1);
+  const monthLabel = month
+    ? new Date(`${month}-01T00:00:00`).toLocaleDateString('vi-VN', {
+      month: 'long',
+      year: 'numeric'
+    })
+    : 'Tất cả';
+  const nextMonth = month ? shiftMonth(month, 1) : '';
 
   return (
     <section style={{ display: 'grid', gap: '16px', padding: '16px', border: '1px solid #e2e8f0', borderRadius: '10px', backgroundColor: '#fff' }}>
@@ -408,7 +414,7 @@ export default function VehicleFleetManager() {
           <h2 style={{ margin: 0, color: '#1e293b', fontSize: '20px' }}>🚛 Quản Lý Xe & Km</h2>
           <p style={{ margin: '5px 0 0', color: '#64748b', fontSize: '13px' }}>Nhật trình theo ngày, ảnh công tơ mét và tổng hợp quãng đường theo tháng.</p>
         </div>
-        <strong style={{ color: '#1d4ed8' }}>Tháng đang xem: {monthLabel}</strong>
+        <strong style={{ color: '#1d4ed8' }}>{month ? 'Tháng đang xem:' : 'Kỳ đang xem:'} {monthLabel}</strong>
       </header>
 
       <form onSubmit={handleSave} style={{ display: 'grid', gap: '12px', padding: '14px', border: '1px solid #bfdbfe', borderRadius: '8px', backgroundColor: '#eff6ff' }}>
@@ -533,15 +539,18 @@ export default function VehicleFleetManager() {
             Tháng / Năm
             <input type="month" value={month} onChange={event => setMonth(event.target.value)} style={{ ...inputStyle, width: 'auto' }} />
           </label>
-          <button type="button" onClick={() => setMonth(shiftMonth(month, -1))} style={{ padding: '8px 10px', border: '1px solid #cbd5e1', borderRadius: '6px', background: '#fff', cursor: 'pointer' }}>← Tháng trước</button>
-          <button type="button" onClick={() => setMonth(nextMonth)} style={{ padding: '8px 10px', border: 0, borderRadius: '6px', background: '#dbeafe', color: '#1d4ed8', fontWeight: 700, cursor: 'pointer' }}>Gợi ý tháng sau: {nextMonth.slice(5, 7)}/{nextMonth.slice(0, 4)} →</button>
+          <button type="button" onClick={() => setMonth('')} style={{ padding: '8px 10px', border: '1px solid #cbd5e1', borderRadius: '6px', background: '#fff', fontWeight: 700, cursor: 'pointer' }}>Đặt lại</button>
+          {month && <>
+            <button type="button" onClick={() => setMonth(shiftMonth(month, -1))} style={{ padding: '8px 10px', border: '1px solid #cbd5e1', borderRadius: '6px', background: '#fff', cursor: 'pointer' }}>← Tháng trước</button>
+            <button type="button" onClick={() => setMonth(nextMonth)} style={{ padding: '8px 10px', border: 0, borderRadius: '6px', background: '#dbeafe', color: '#1d4ed8', fontWeight: 700, cursor: 'pointer' }}>Gợi ý tháng sau: {nextMonth.slice(5, 7)}/{nextMonth.slice(0, 4)} →</button>
+          </>}
         </div>
         <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll" style={{ overflowX: 'auto' }}>
           <table style={{ borderCollapse: 'collapse' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
             <thead><tr style={{ backgroundColor: '#f1f5f9', textAlign: 'left' }}>
               <th className="whitespace-nowrap" style={{ padding: '10px' }}>Xe</th>
               <th className="whitespace-nowrap" style={{ padding: '10px' }}>Biển số</th>
-              <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right' }}>Tổng Km tháng {monthLabel}</th>
+              <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right' }}>Tổng Km{month ? ` tháng ${monthLabel}` : ' toàn bộ'}</th>
             </tr></thead>
             <tbody>
               {monthlyTotals.length ? monthlyTotals.map(({ vehicle, total }) => (
@@ -557,14 +566,14 @@ export default function VehicleFleetManager() {
       </section>
 
       <section style={{ display: 'grid', gap: '10px' }}>
-        <h3 style={{ margin: 0, color: '#1e293b', fontSize: '15px' }}>Chi tiết nhật trình · {monthLabel}</h3>
+        <h3 style={{ margin: 0, color: '#1e293b', fontSize: '15px' }}>Chi tiết nhật trình{month ? ` · ${monthLabel}` : ''}</h3>
         <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll" style={{ overflowX: 'auto' }}>
           <table style={{ borderCollapse: 'collapse' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
             <colgroup>
               {[9, 13, 10, 8, 8, 10, 10, 9, 13, 10].map((width, index) => <col key={index} style={{ width: `${width}%` }} />)}
             </colgroup>
             <thead><tr style={{ backgroundColor: '#f1f5f9' }}>
-              {['Ngày', 'Tên xe', 'Biển số', 'Km đi', 'Km về', 'Km trong ngày', 'Lũy kế tháng', 'Ảnh', 'Ghi chú', 'Thao tác'].map((title, index) => (
+              {['Ngày', 'Tên xe', 'Biển số', 'Km đi', 'Km về', 'Km trong ngày', month ? 'Lũy kế tháng' : 'Lũy kế', 'Ảnh', 'Ghi chú', 'Thao tác'].map((title, index) => (
                 <th className="whitespace-nowrap" key={title} style={{
                   padding: '9px',
                   textAlign: index >= 3 && index <= 6 ? 'right' : index >= 7 ? 'center' : 'left',
@@ -596,7 +605,7 @@ export default function VehicleFleetManager() {
                   </td>
                 </tr>
               )) : (
-                <tr><td className="whitespace-nowrap" colSpan={10} style={{ padding: '16px', textAlign: 'center', color: '#64748b' }}>Chưa có nhật trình trong tháng này.</td></tr>
+                <tr><td className="whitespace-nowrap" colSpan={10} style={{ padding: '16px', textAlign: 'center', color: '#64748b' }}>Chưa có nhật trình{month ? ' trong tháng này' : ''}.</td></tr>
               )}
             </tbody>
           </table>

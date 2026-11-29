@@ -1,4 +1,5 @@
 import type { CategoryItem, ContractItem, SlipItem } from '../context/AppContext';
+import { normalizeFilterDate } from './listFilters';
 
 export interface FrameStockRow {
   productCode: string;
@@ -23,10 +24,6 @@ interface FrameMovement {
 }
 
 const normalize = (value: unknown) => String(value || '').trim().toLocaleLowerCase('vi');
-const normalizeDate = (value: unknown) => {
-  const date = String(value || '').slice(0, 10);
-  return /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : '';
-};
 const normalizeSizeKey = (key: string) => {
   if (key.toLocaleLowerCase('vi') === 'bộ') return 'Bộ';
   const sizeNumber = /(?:cái|size)\s*(\d+)/i.exec(key)?.[1];
@@ -121,7 +118,7 @@ const getMovements = (contracts: ContractItem[], slips: SlipItem[]): FrameMoveme
           movements.push({
             productCode: line.productCode,
             productName: line.productName || slip.productName || '',
-            date: normalizeDate(slip.date),
+            date: normalizeFilterDate(slip.date),
             direction: 'out',
             quantity,
             note: describeSizes(line.sizeQuantities, 'out', slip.note || '')
@@ -131,7 +128,7 @@ const getMovements = (contracts: ContractItem[], slips: SlipItem[]): FrameMoveme
         movements.push({
           productCode: slip.productCode,
           productName: slip.productName || '',
-          date: normalizeDate(slip.date),
+          date: normalizeFilterDate(slip.date),
           direction: 'out',
           quantity: Number(slip.quantity) || 0,
           note: slip.note || ''
@@ -146,7 +143,7 @@ const getMovements = (contracts: ContractItem[], slips: SlipItem[]): FrameMoveme
     movements.push({
       productCode: slip.productCode,
       productName: slip.productName || '',
-      date: normalizeDate(slip.date),
+      date: normalizeFilterDate(slip.date),
       direction: 'in',
       quantity: getSlipQuantity(slip, slip.productCode),
       reconciliationContractId: artisanContract ? String(artisanContract.id) : undefined,
@@ -162,7 +159,7 @@ const getMovements = (contracts: ContractItem[], slips: SlipItem[]): FrameMoveme
   contracts.forEach(contract => {
     if (contract.contractType !== 'SUB' && !contract.craftGroupLeader) return;
     (Array.isArray(contract.exportLogs) ? contract.exportLogs : []).forEach(log => {
-      const date = normalizeDate(log.exportDate);
+      const date = normalizeFilterDate(log.exportDate);
       if (!contract.productCode || !date) return;
       movements.push({
         productCode: contract.productCode,
@@ -191,6 +188,8 @@ export const getFrameStockRows = (
   startDate: string,
   endDate: string
 ): FrameStockRow[] => {
+  const periodStart = normalizeFilterDate(startDate);
+  const periodEnd = normalizeFilterDate(endDate);
   const movements = getMovements(contracts, slips);
   const productsByCode = new Map<string, { productCode: string; productName: string }>();
 
@@ -238,17 +237,17 @@ export const getFrameStockRows = (
     const key = normalize(movement.productCode);
     const row = rows.get(key);
     if (movement.date && movement.reconciliationContractId && movement.reconciliationDirection &&
-      movement.date <= endDate) {
+      (!periodEnd || movement.date <= periodEnd)) {
       const progressKey = movement.reconciliationContractId;
       const progress = artisanProgress.get(progressKey) || { productKey: key, received: 0, exported: 0 };
       if (movement.reconciliationDirection === 'in') progress.received += movement.quantity;
       else progress.exported += movement.quantity;
       artisanProgress.set(progressKey, progress);
     }
-    if (!row || !normalizeDate(movement.date)) return;
-    if (movement.date < startDate) {
+    if (!row || !movement.date) return;
+    if (periodStart && movement.date < periodStart) {
       row.opening += movement.direction === 'in' ? movement.quantity : -movement.quantity;
-    } else if (movement.date <= endDate) {
+    } else if (!periodEnd || movement.date <= periodEnd) {
       if (movement.direction === 'in') row.inbound += movement.quantity;
       else row.outbound += movement.quantity;
       const note = [

@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react';
 import type { CategoryItem, ContractItem, ExpenseItem, SlipItem } from '../context/AppContext';
 import { useApp } from '../context/AppContext';
 import { exportTableToExcel } from '../utils/exportExcel';
+import { matchesDateRange, normalizeFilterDate, normalizeFilterText } from '../utils/listFilters';
 
 type MaterialLine = {
   materialId?: number | string;
@@ -42,26 +43,6 @@ type MaterialSummary = {
   outgoingValue: number;
   closingValue: number;
   notes: string[];
-};
-
-const currentMonth = () => {
-  const date = new Date();
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
-};
-
-const currentDate = () => {
-  const date = new Date();
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-};
-
-const toDateString = (value: unknown) => {
-  if (!value) return '';
-  const rawDate = String(value).trim();
-  const isoDate = rawDate.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (isoDate) return `${isoDate[1]}-${isoDate[2]}-${isoDate[3]}`;
-  const localizedDate = rawDate.match(/^(\d{2})[/. -](\d{2})[/. -](\d{4})$/);
-  if (localizedDate) return `${localizedDate[3]}-${localizedDate[2]}-${localizedDate[1]}`;
-  return '';
 };
 
 const normalizeMaterialIdentity = (value: unknown) =>
@@ -108,8 +89,8 @@ export default function MaterialStockReport() {
     () => Array.isArray(materialsData) ? materialsData : [],
     [materialsData]
   );
-  const [startDate, setStartDate] = useState(() => `${currentMonth()}-01`);
-  const [endDate, setEndDate] = useState(currentDate);
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
   const [productCodeFilter, setProductCodeFilter] = useState('');
   const stockTableRef = useRef<HTMLTableElement | null>(null);
 
@@ -137,7 +118,7 @@ export default function MaterialStockReport() {
           name,
           code: String(catalogMaterial?.code || line.materialCode || ''),
           unit: String(line.unit || catalogMaterial?.unit || ''),
-          date: toDateString(date),
+          date: normalizeFilterDate(date),
           quantity,
           unitPrice: amount > 0 ? amount / quantity : Number(line.unitPrice) || 0,
           amount,
@@ -218,10 +199,12 @@ export default function MaterialStockReport() {
       });
     });
 
-    const periodStart = startDate;
-    const periodEnd = endDate;
+    const periodStart = normalizeFilterDate(startDate);
+    const periodEnd = normalizeFilterDate(endDate);
     const purchaseMovements = movements.filter(movement =>
-      movement.direction === 'in' && movement.date && movement.date <= periodEnd
+      movement.direction === 'in' &&
+      movement.date &&
+      matchesDateRange(movement.date, '', periodEnd)
     );
     const materialKeys = new Set<string>([
       ...(materials || []).map((material: CategoryItem) => `id:${material.id}`),
@@ -233,7 +216,7 @@ export default function MaterialStockReport() {
       const materialMovements = movements.filter(movement => movement.key === key);
       const purchases = purchaseMovements.filter(movement => movement.key === key);
       const currentMovements = materialMovements.filter(movement =>
-        movement.date >= periodStart && movement.date <= periodEnd
+        movement.date && matchesDateRange(movement.date, periodStart, periodEnd)
       );
       const openingMovements = materialMovements.filter(movement =>
         movement.legacyUndated || (movement.date && movement.date < periodStart)
@@ -294,8 +277,9 @@ export default function MaterialStockReport() {
     }).sort((a, b) => a.name.localeCompare(b.name, 'vi'));
   }, [contracts, endDate, expenses, materials, slips, startDate]);
 
+  const normalizedProductCode = normalizeFilterText(productCodeFilter);
   const filteredRows = rows.filter(row =>
-    row.code.toLocaleLowerCase('vi').includes(productCodeFilter.trim().toLocaleLowerCase('vi'))
+    normalizeFilterText(row.code).includes(normalizedProductCode)
   );
   const displayedRows = filteredRows.filter(row =>
     [row.opening, row.incoming, row.outgoing, row.closing].some(quantity => quantity > 0)
@@ -305,14 +289,10 @@ export default function MaterialStockReport() {
   const totalOutgoing = filteredRows.reduce((sum, row) => sum + row.outgoing, 0);
   const totalClosingValue = filteredRows.reduce((sum, row) => sum + row.closingValue, 0);
   const handleStartDateChange = (value: string) => {
-    if (!value) return;
     setStartDate(value);
-    if (value > endDate) setEndDate(value);
   };
   const handleEndDateChange = (value: string) => {
-    if (!value) return;
     setEndDate(value);
-    if (value < startDate) setStartDate(value);
   };
 
   return (
@@ -337,12 +317,23 @@ export default function MaterialStockReport() {
             </label>
             <label style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#334155', fontWeight: 600 }}>
               Từ ngày
-              <input type="date" required value={startDate} max={endDate} onChange={event => handleStartDateChange(event.target.value)} style={{ padding: '8px', border: '1px solid #cbd5e1', borderRadius: '6px' }} />
+              <input type="date" value={startDate} onChange={event => handleStartDateChange(event.target.value)} style={{ padding: '8px', border: '1px solid #cbd5e1', borderRadius: '6px' }} />
             </label>
             <label style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#334155', fontWeight: 600 }}>
               Đến ngày
-              <input type="date" required value={endDate} min={startDate} onChange={event => handleEndDateChange(event.target.value)} style={{ padding: '8px', border: '1px solid #cbd5e1', borderRadius: '6px' }} />
+              <input type="date" value={endDate} onChange={event => handleEndDateChange(event.target.value)} style={{ padding: '8px', border: '1px solid #cbd5e1', borderRadius: '6px' }} />
             </label>
+            <button
+              type="button"
+              onClick={() => {
+                setStartDate('');
+                setEndDate('');
+                setProductCodeFilter('');
+              }}
+              style={{ padding: '8px 12px', border: '1px solid #cbd5e1', borderRadius: '6px', backgroundColor: '#fff', color: '#334155', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}
+            >
+              Đặt lại
+            </button>
             <button
               type="button"
               aria-label="Xuất Excel"

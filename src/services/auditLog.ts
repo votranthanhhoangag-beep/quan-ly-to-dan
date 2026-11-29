@@ -6,7 +6,7 @@ export type AuditActionType = 'CREATE' | 'UPDATE' | 'DELETE';
 export interface AuditLogEntry {
   id: string;
   timestamp: string;
-  userId: string;
+  userId: string | null;
   username: string;
   role: string;
   actionType: AuditActionType;
@@ -25,31 +25,56 @@ const emitAuditError = (message: string) => {
   window.dispatchEvent(new CustomEvent('erp:audit-log-error', { detail: message }));
 };
 
-export async function fetchAuditLogs(date: string): Promise<AuditLogEntry[]> {
+export async function fetchAuditLogs(date = ''): Promise<AuditLogEntry[]> {
   if (!supabase) throw new Error('Supabase chưa được cấu hình.');
-  const [year, month, day] = date.split('-').map(Number);
-  const startOfDay = new Date(year, month - 1, day);
-  if (
-    !Number.isFinite(startOfDay.getTime()) ||
-    startOfDay.getFullYear() !== year ||
-    startOfDay.getMonth() !== month - 1 ||
-    startOfDay.getDate() !== day
-  ) {
-    throw new Error('Ngày lọc không hợp lệ.');
+  let startOfDay: Date | null = null;
+  let startOfNextDay: Date | null = null;
+  if (date) {
+    const [year, month, day] = date.split('-').map(Number);
+    startOfDay = new Date(year, month - 1, day);
+    if (
+      !Number.isFinite(startOfDay.getTime()) ||
+      startOfDay.getFullYear() !== year ||
+      startOfDay.getMonth() !== month - 1 ||
+      startOfDay.getDate() !== day
+    ) {
+      throw new Error('Ngày lọc không hợp lệ.');
+    }
+    startOfNextDay = new Date(year, month - 1, day + 1);
   }
-  const startOfNextDay = new Date(year, month - 1, day + 1);
 
-  const { data, error } = await supabase
-    .from('audit_logs')
-    .select('id, event_id, actor_user_id, username, role, action_type, module_name, description, target_id, created_at')
-    .gte('created_at', startOfDay.toISOString())
-    .lt('created_at', startOfNextDay.toISOString())
-    .order('created_at', { ascending: false })
-    .limit(1000)
-    .abortSignal(AbortSignal.timeout(8000));
-  if (error) throw error;
+  const pageSize = 1000;
+  const rows: Array<{
+    id: string | number;
+    event_id: string | null;
+    actor_user_id: string | null;
+    username: string;
+    role: string;
+    action_type: string;
+    module_name: string;
+    description: string;
+    target_id: string;
+    created_at: string;
+  }> = [];
+  for (let offset = 0; ; offset += pageSize) {
+    let query = supabase
+      .from('audit_logs')
+      .select('id, event_id, actor_user_id, username, role, action_type, module_name, description, target_id, created_at');
+    if (startOfDay && startOfNextDay) {
+      query = query
+        .gte('created_at', startOfDay.toISOString())
+        .lt('created_at', startOfNextDay.toISOString());
+    }
+    const { data, error } = await query
+      .order('created_at', { ascending: false })
+      .range(offset, offset + pageSize - 1)
+      .abortSignal(AbortSignal.timeout(8000));
+    if (error) throw error;
+    rows.push(...(data || []));
+    if (!data || data.length < pageSize) break;
+  }
 
-  return (data || []).map(item => ({
+  return rows.map(item => ({
     id: item.event_id || `server-${item.id}`,
     timestamp: item.created_at,
     userId: item.actor_user_id,
