@@ -150,12 +150,14 @@ export default function FrameExportManager() {
         <h2 style={{ fontSize: '16px', fontWeight: 'bold', color: '#0f172a', margin: 0 }}>
           📤 Xuất Khung Cho Tổ Đan (Tự Chọn & Xóa Size Tránh Nhập Nhầm)
         </h2>
-        <button 
-          onClick={() => { setEditingId(null); setShowForm(true); }}
-          style={{ background: '#16a34a', color: '#fff', border: 'none', padding: '8px 14px', borderRadius: '6px', fontWeight: 'bold', fontSize: '12px', cursor: 'pointer' }}
-        >
-          + Tạo Phiếu Xuất Mới
-        </button>
+        {!showForm && (
+          <button
+            onClick={() => { setEditingId(null); setShowForm(true); }}
+            style={{ background: '#16a34a', color: '#fff', border: 'none', padding: '8px 14px', borderRadius: '6px', fontWeight: 'bold', fontSize: '12px', cursor: 'pointer' }}
+          >
+            + Tạo Phiếu Xuất Mới
+          </button>
+        )}
       </div>
 
       {showForm && (
@@ -164,7 +166,7 @@ export default function FrameExportManager() {
             {editingId !== null ? '✏️ Sửa Phiếu Xuất Khung' : '➕ Lập Phiếu Xuất Khung Mới'}
           </h3>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginBottom: '10px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))', gap: '10px', marginBottom: '10px' }}>
             <div>
               <label style={{ display: 'block', fontSize: '12px', fontWeight: 'bold', marginBottom: '4px' }}>Ngày xuất:</label>
               <input type="date" required value={form.date} onChange={e => setForm({ ...form, date: e.target.value })} style={{ width: '100%', padding: '8px', borderRadius: '4px', border: '1px solid #cbd5e1', fontSize: '12px' }} />
@@ -184,7 +186,7 @@ export default function FrameExportManager() {
             <label style={{ display: 'block', fontSize: '12px', fontWeight: 'bold', marginBottom: '6px', color: '#0f172a' }}>
               📦 Hình thức nhận khung:
             </label>
-            <div style={{ display: 'flex', gap: '16px', marginBottom: '10px' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '16px', marginBottom: '10px' }}>
               <label style={{ fontSize: '12px', fontWeight: 'bold', cursor: 'pointer' }}>
                 <input type="radio" name="exportMode" checked={form.exportMode === 'BO'} onChange={() => setForm({ ...form, exportMode: 'BO' })} style={{ marginRight: '6px' }} />
                 Nhận theo BỘ
@@ -202,7 +204,7 @@ export default function FrameExportManager() {
               </div>
             ) : (
               <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
                   <span style={{ fontSize: '11px', fontWeight: 'bold', color: '#64748b' }}>
                     Tùy chọn số lượng xuất (Bấm nút xóa 🗑️ để ẩn bớt Size không dùng):
                   </span>
@@ -213,12 +215,12 @@ export default function FrameExportManager() {
 
                 {form.sizeDetails.length > 0 ? (
                   form.sizeDetails.map((sz, idx) => (
-                    <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#f8fafc', padding: '8px', borderRadius: '4px', marginBottom: '6px', border: '1px solid #e2e8f0' }}>
-                      <div style={{ flex: 2, fontSize: '12px' }}>
+                    <div key={idx} style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '8px', background: '#f8fafc', padding: '8px', borderRadius: '4px', marginBottom: '6px', border: '1px solid #e2e8f0' }}>
+                      <div style={{ flex: '1 1 120px', minWidth: 0, fontSize: '12px' }}>
                         <strong>{sz.sizeName}</strong> <span style={{ color: '#16a34a', fontSize: '11px' }}>(Tồn kho: {sz.stockAvailable})</span>
                       </div>
                       
-                      <div style={{ flex: 1, display: 'flex', gap: '6px', justifyContent: 'flex-end', alignItems: 'center' }}>
+                      <div style={{ flex: '1 1 150px', minWidth: 0, display: 'flex', gap: '6px', justifyContent: 'flex-end', alignItems: 'center' }}>
                         <input 
                           type="number" min="0" max={sz.stockAvailable} placeholder="Số cái..."
                           value={sz.exportQty || ''}
@@ -249,7 +251,7 @@ export default function FrameExportManager() {
             )}
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginBottom: '10px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))', gap: '10px', marginBottom: '10px' }}>
             <div>
               <label style={{ display: 'block', fontSize: '12px', fontWeight: 'bold', marginBottom: '4px' }}>Họ tên thợ đan:</label>
               <input type="text" required placeholder="Nhập tên..." value={form.artisanName} onChange={e => setForm({ ...form, artisanName: e.target.value })} style={{ width: '100%', padding: '8px', borderRadius: '4px', border: '1px solid #cbd5e1', fontSize: '12px' }} />
@@ -261,7 +263,7 @@ export default function FrameExportManager() {
             </div>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginBottom: '10px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))', gap: '10px', marginBottom: '10px' }}>
             <div>
               <label style={{ display: 'block', fontSize: '12px', fontWeight: 'bold', marginBottom: '4px' }}>Địa chỉ:</label>
               <input type="text" placeholder="Địa chỉ..." value={form.address} onChange={e => setForm({ ...form, address: e.target.value })} style={{ width: '100%', padding: '8px', borderRadius: '4px', border: '1px solid #cbd5e1', fontSize: '12px' }} />
@@ -272,7 +274,7 @@ export default function FrameExportManager() {
             </div>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginBottom: '10px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))', gap: '10px', marginBottom: '10px' }}>
             <div>
               <label style={{ display: 'block', fontSize: '12px', fontWeight: 'bold', marginBottom: '4px' }}>Tiền cọc / Ứng trước (VNĐ):</label>
               <input type="number" min="0" value={form.depositAmount} onChange={e => setForm({ ...form, depositAmount: Number(e.target.value) })} style={{ width: '100%', padding: '8px', borderRadius: '4px', border: '1px solid #cbd5e1', fontSize: '12px' }} />

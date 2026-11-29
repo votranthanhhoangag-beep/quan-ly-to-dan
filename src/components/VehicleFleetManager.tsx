@@ -564,7 +564,7 @@ export default function VehicleFleetManager() {
               {[9, 13, 10, 8, 8, 10, 10, 9, 13, 10].map((width, index) => <col key={index} style={{ width: `${width}%` }} />)}
             </colgroup>
             <thead><tr style={{ backgroundColor: '#f1f5f9' }}>
-              {['Ngày', 'Tên xe', 'Biển số', 'Km đi', 'Km về', 'Km trong ngày', 'Lũy kế tháng', 'Ảnh', 'Ghi chú', 'Thao Tác'].map((title, index) => (
+              {['Ngày', 'Tên xe', 'Biển số', 'Km đi', 'Km về', 'Km trong ngày', 'Lũy kế tháng', 'Ảnh', 'Ghi chú', 'Thao tác'].map((title, index) => (
                 <th className="whitespace-nowrap" key={title} style={{
                   padding: '9px',
                   textAlign: index >= 3 && index <= 6 ? 'right' : index >= 7 ? 'center' : 'left',

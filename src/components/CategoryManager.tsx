@@ -367,7 +367,7 @@ export default function CategoryManager() {
     { key: 'note', label: 'Ghi Chú', render: item => item.note },
     {
       key: 'actions',
-      label: 'Thao Tác',
+      label: 'Thao tác',
       render: item => (
         <div style={{ textAlign: 'center' }}>
           <button onClick={() => handleOpenForm(item)} style={{ background: '#f59e0b', color: '#fff', border: 'none', padding: '4px 8px', borderRadius: '4px', fontSize: '11px', fontWeight: 'bold', cursor: 'pointer', marginRight: '4px' }}>Sửa</button>
@@ -616,7 +616,7 @@ export default function CategoryManager() {
                 <th className="whitespace-nowrap" style={{ padding: '10px' }}>Giấy Đăng Kiểm (Ngày Hết Hạn)</th>
                 <th className="whitespace-nowrap" style={{ padding: '10px', whiteSpace: 'nowrap' }}>Định Mức Bảo Dưỡng</th>
                 <th className="whitespace-nowrap" style={{ padding: '10px' }}>Bảo Dưỡng</th>
-                <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'center' }}>Thao Tác</th>
+                <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'center' }}>Thao tác</th>
               </tr>
             </thead>
             <tbody>
@@ -702,7 +702,7 @@ export default function CategoryManager() {
                     <th className="whitespace-nowrap" style={{ padding: '10px', whiteSpace: 'nowrap' }}>Tên Danh Mục</th>
                     <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right', whiteSpace: 'nowrap' }}>Hạn Mức Tồn Kho</th>
                     <th className="whitespace-nowrap" style={{ padding: '10px', whiteSpace: 'nowrap' }}>Ghi Chú</th>
-                    <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'center', whiteSpace: 'nowrap' }}>Thao Tác</th>
+                    <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'center', whiteSpace: 'nowrap' }}>Thao tác</th>
                   </>
                 ) : visibleCategoryColumns.map(column => (
                   <th className="whitespace-nowrap" key={column.key} style={{ padding: '10px', textAlign: column.key === 'actions' ? 'center' : 'left', whiteSpace: 'nowrap' }}>{column.label}</th>

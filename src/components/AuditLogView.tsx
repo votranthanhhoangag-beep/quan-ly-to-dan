@@ -68,7 +68,7 @@ export default function AuditLogView() {
     <section style={{ display: 'grid', gap: '14px' }}>
       <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
         <div>
-          <h2 style={{ margin: '0 0 5px', color: '#0f172a', fontSize: '21px' }}>Lịch Sử Thao Tác Hệ Thống</h2>
+          <h2 style={{ margin: '0 0 5px', color: '#0f172a', fontSize: '21px' }}>Lịch sử thao tác hệ thống</h2>
           <p style={{ margin: 0, color: '#64748b', fontSize: '13px' }}>Nhật ký trong ngày được truy vấn trực tiếp từ Supabase, mới nhất trước.</p>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>

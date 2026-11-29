@@ -839,7 +839,7 @@ export const InventoryManager: React.FC<Props> = ({ onNavigateToTab }) => {
                 <th className="whitespace-nowrap" style={{ padding: '10px' }}>Đơn Vị Tính</th>
                 <th className="whitespace-nowrap" style={{ padding: '10px' }}>Đối Tác / Tổ Đan</th>
                 <th className="whitespace-nowrap" style={{ padding: '10px' }}>Ghi Chú</th>
-                <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'center' }}>Thao Tác</th>
+                <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'center' }}>Thao tác</th>
               </tr>
             </thead>
             <tbody>

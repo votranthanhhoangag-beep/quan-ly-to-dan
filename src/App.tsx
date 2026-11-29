@@ -322,7 +322,7 @@ function AppContent({ initialTab }: { initialTab: string }) {
     { id: 'tax', label: '📊 Doanh Thu và Chi Phí', permission: 'view_revenue' },
     { id: 'systemSettings', label: '⚙️ Cấu Hình Hệ Thống', permission: 'manage_settings' },
     { id: 'userManagement', label: '👥 Quản Lý Người Dùng', permission: 'manage_settings' },
-    { id: 'auditLogs', label: '🧾 Lịch Sử Thao Tác', permission: 'view_audit_logs' }
+    { id: 'auditLogs', label: '🧾 Lịch sử thao tác', permission: 'view_audit_logs' }
   ];
   const visibleMenuItems = menuItems.filter(item => hasPermission(item.permission));
   const activeTab = visibleMenuItems.some(item => item.id === selectedTab)

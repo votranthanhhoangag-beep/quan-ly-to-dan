@@ -112,7 +112,7 @@ ${item.note ? `💬 Ghi chú: ${item.note}` : ''}
               <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right' }}>Số Lượng</th>
               <th className="whitespace-nowrap" style={{ padding: '10px' }}>Đơn Vị Tính</th>
               <th className="whitespace-nowrap" style={{ padding: '10px' }}>Đối Tác / Tổ Đan</th>
-              <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'center' }}>Thao Tác</th>
+              <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'center' }}>Thao tác</th>
             </tr>
           </thead>
           <tbody>

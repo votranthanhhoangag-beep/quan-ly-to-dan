@@ -529,7 +529,7 @@ export default function FrameExportManager() {
                   <th className="whitespace-nowrap" style={{ ...tableHeaderStyle, textAlign: 'right' }}>Thành Tiền</th>
                   <th className="whitespace-nowrap" style={{ ...tableHeaderStyle, textAlign: 'right' }}>Số Tiền Trả</th>
                   <th className="whitespace-nowrap" style={tableHeaderStyle}>Hạn Trả Nợ</th>
-                  <th className="whitespace-nowrap" style={{ ...tableHeaderStyle, textAlign: 'center' }}>Thao Tác</th>
+                  <th className="whitespace-nowrap" style={{ ...tableHeaderStyle, textAlign: 'center' }}>Thao tác</th>
                 </tr>
               </thead>
               <tbody>
@@ -912,7 +912,7 @@ export default function FrameExportManager() {
           <table style={{ borderCollapse: 'collapse' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
             <thead>
               <tr>
-                {['Ngày', 'Tổ Đan / HĐ', 'Mã Hàng', 'SL Nhận đợt này', 'Lũy kế SL / HĐ', 'Đơn Giá', 'Tiền công', 'Trừ nguyên phụ liệu', 'Trừ cọc', 'Đã Trả đợt này', 'Đã Trả lũy kế', 'Công Nợ lũy kế', 'Hạn trả nợ', 'Trạng thái', 'Thao Tác'].map(header => (
+                {['Ngày', 'Tổ Đan / HĐ', 'Mã Hàng', 'SL Nhận đợt này', 'Lũy kế SL / HĐ', 'Đơn Giá', 'Tiền công', 'Trừ nguyên phụ liệu', 'Trừ cọc', 'Đã Trả đợt này', 'Đã Trả lũy kế', 'Công Nợ lũy kế', 'Hạn trả nợ', 'Trạng thái', 'Thao tác'].map(header => (
                   <th className="whitespace-nowrap" key={header} style={tableHeaderStyle}>{header}</th>
                 ))}
               </tr>

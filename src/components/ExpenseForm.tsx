@@ -6,6 +6,7 @@ import { useAuth } from '../context/AuthContext';
 import { filterPhoneDigits, isValidVietnamMobileNumber } from '../utils/vietnamPhone';
 import { getTodayDateString, isValidDebtDueDate } from '../utils/contractDebt';
 import { logDailyAction } from '../utils/logger';
+import { exportTableToExcel } from '../utils/exportExcel';
 
 interface ExpenseFormRow {
   id: string;
@@ -67,6 +68,16 @@ const formatExpenseDate = (value: string | undefined) => {
   const parsedDate = new Date(value);
   if (Number.isNaN(parsedDate.getTime())) return value;
   return `${String(parsedDate.getDate()).padStart(2, '0')}/${String(parsedDate.getMonth() + 1).padStart(2, '0')}/${parsedDate.getFullYear()}`;
+};
+const getExpenseDateKey = (value: string | undefined) => {
+  if (!value) return '';
+  const isoDate = value.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (isoDate) return `${isoDate[1]}-${isoDate[2]}-${isoDate[3]}`;
+  const localDate = value.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (localDate) return `${localDate[3]}-${localDate[2]}-${localDate[1]}`;
+  const parsedDate = new Date(value);
+  if (Number.isNaN(parsedDate.getTime())) return '';
+  return `${parsedDate.getFullYear()}-${String(parsedDate.getMonth() + 1).padStart(2, '0')}-${String(parsedDate.getDate()).padStart(2, '0')}`;
 };
 const parseAmount = (value: string) => Number(value.replace(/,/g, ''));
 const calculateExpenseLineTotal = (quantity: string | number, unitPrice: string | number) => {
@@ -159,9 +170,60 @@ const isCatalogItem = (item: CategoryItem | null | undefined): item is CategoryI
 export const ExpenseForm = () => {
   const { hasPermission } = useAuth();
   const { expenses = [], materials, expensesCat, otherExpensesCat, addExpense, updateExpense, deleteExpense } = useApp();
-  const safeExpenses = (Array.isArray(expenses) ? expenses : []).filter(
+  const safeExpenses = useMemo(() => (Array.isArray(expenses) ? expenses : []).filter(
     (expense): expense is ExpenseItem => expense !== null && typeof expense === 'object'
-  );
+  ), [expenses]);
+  const [expenseCodeFilter, setExpenseCodeFilter] = useState('');
+  const [expenseFromDate, setExpenseFromDate] = useState(() => getTodayDateString());
+  const [expenseToDate, setExpenseToDate] = useState(() => getTodayDateString());
+  const expenseTableRef = useRef<HTMLTableElement>(null);
+  const expenseProductCodes = useMemo(() => [...new Set(safeExpenses.flatMap(expense =>
+    Array.isArray(expense.items)
+      ? expense.items.map(item => item.sourceCode?.trim() || '').filter(Boolean)
+      : []
+  ))].sort((first, second) => first.localeCompare(second, 'vi', { sensitivity: 'base', numeric: true })), [safeExpenses]);
+  const filteredExpenses = useMemo(() => {
+    const normalizedCode = expenseCodeFilter.trim().toLocaleUpperCase('vi');
+    return safeExpenses.filter(expense => {
+      const dateKey = getExpenseDateKey(expense.date);
+      const matchesCode = !normalizedCode || (Array.isArray(expense.items) && expense.items.some(item =>
+        item.sourceCode?.trim().toLocaleUpperCase('vi') === normalizedCode
+      ));
+      const matchesFromDate = !expenseFromDate || (dateKey !== '' && dateKey >= expenseFromDate);
+      const matchesToDate = !expenseToDate || (dateKey !== '' && dateKey <= expenseToDate);
+      return matchesCode && matchesFromDate && matchesToDate;
+    });
+  }, [safeExpenses, expenseCodeFilter, expenseFromDate, expenseToDate]);
+  const resetExpenseFilters = () => {
+    const today = getTodayDateString();
+    setExpenseCodeFilter('');
+    setExpenseFromDate(today);
+    setExpenseToDate(today);
+  };
+  const exportFilteredExpenses = () => {
+    const table = expenseTableRef.current;
+    if (!table) {
+      console.error('Không tìm thấy bảng danh sách phiếu chi để xuất Excel.');
+      window.alert('Không thể xuất Excel vì không tìm thấy bảng danh sách phiếu chi.');
+      return;
+    }
+
+    const exportTable = table.cloneNode(true) as HTMLTableElement;
+    exportTable.querySelectorAll('tbody tr[data-empty-state]').forEach(row => row.remove());
+    Array.from(exportTable.rows).forEach(row => {
+      if (row.cells.length > 1) row.deleteCell(row.cells.length - 1);
+    });
+    void exportTableToExcel({
+      fileNamePrefix: 'Danh_Sach_Phieu_Chi',
+      sheetName: 'Phieu_Chi',
+      table: exportTable,
+      filters: {
+        Ma_hang: expenseCodeFilter.trim(),
+        Tu_ngay: expenseFromDate,
+        Den_ngay: expenseToDate
+      }
+    });
+  };
   const [items, setItems] = useState<ExpenseFormRow[]>([createExpenseRow()]);
   const [supplierName, setSupplierName] = useState('');
   const [supplierAddress, setSupplierAddress] = useState('');
@@ -489,7 +551,7 @@ export const ExpenseForm = () => {
                   <th className="whitespace-nowrap" style={{ padding: '10px 12px', textAlign: 'center' }}>ĐVT</th>
                   <th className="whitespace-nowrap" style={{ padding: '10px 12px', textAlign: 'right' }}>Đơn Giá</th>
                   <th className="whitespace-nowrap" style={{ padding: '10px 12px', textAlign: 'right' }}>Thành Tiền</th>
-                  <th className="whitespace-nowrap" style={{ padding: '10px 12px', textAlign: 'center' }}>Thao Tác</th>
+                  <th className="whitespace-nowrap" style={{ padding: '10px 12px', textAlign: 'center' }}>Thao tác</th>
                 </tr>
               </thead>
               <tbody>
@@ -806,11 +868,49 @@ export const ExpenseForm = () => {
         <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', marginBottom: '12px' }}>
           <h3 style={{ margin: 0, color: '#1e293b', fontSize: '15px' }}>Danh Sách Phiếu Chi</h3>
           <strong style={{ color: '#b91c1c' }}>
-            Tổng chi đã lập: {formatCurrency(safeExpenses.reduce((sum, expense) => sum + (Number(expense.amount) || 0), 0))}
+            Tổng chi đang hiển thị: {formatCurrency(filteredExpenses.reduce((sum, expense) => sum + (Number(expense.amount) || 0), 0))}
           </strong>
         </div>
+        <div style={{ display: 'flex', alignItems: 'end', flexWrap: 'wrap', gap: '10px', marginBottom: '12px' }}>
+          <label style={{ display: 'grid', flex: '1 1 180px', gap: '5px', color: '#334155', fontSize: '12px', fontWeight: 700 }}>
+            Mã hàng
+            <input
+              type="search"
+              list="expense-product-codes"
+              value={expenseCodeFilter}
+              onChange={event => setExpenseCodeFilter(event.target.value)}
+              placeholder="Chọn hoặc nhập mã hàng"
+              style={{ ...inputStyle, minWidth: 0 }}
+            />
+            <datalist id="expense-product-codes">
+              {expenseProductCodes.map(code => <option key={code} value={code} />)}
+            </datalist>
+          </label>
+          <label style={{ display: 'grid', flex: '1 1 145px', gap: '5px', color: '#334155', fontSize: '12px', fontWeight: 700 }}>
+            Từ ngày
+            <input type="date" value={expenseFromDate} onChange={event => setExpenseFromDate(event.target.value)} style={inputStyle} />
+          </label>
+          <label style={{ display: 'grid', flex: '1 1 145px', gap: '5px', color: '#334155', fontSize: '12px', fontWeight: 700 }}>
+            Đến ngày
+            <input type="date" value={expenseToDate} onChange={event => setExpenseToDate(event.target.value)} style={inputStyle} />
+          </label>
+          <button
+            type="button"
+            onClick={resetExpenseFilters}
+            style={{ minHeight: '38px', padding: '8px 12px', border: '1px solid #cbd5e1', borderRadius: '6px', backgroundColor: '#fff', color: '#334155', fontWeight: 700, cursor: 'pointer' }}
+          >
+            Đặt lại
+          </button>
+          <button
+            type="button"
+            onClick={exportFilteredExpenses}
+            style={{ minHeight: '38px', padding: '8px 12px', border: 0, borderRadius: '6px', backgroundColor: '#15803d', color: '#fff', fontWeight: 700, cursor: 'pointer' }}
+          >
+            Xuất Excel
+          </button>
+        </div>
         <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll" style={{ overflowX: 'auto' }}>
-          <table style={{ borderCollapse: 'collapse', textAlign: 'left' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
+          <table ref={expenseTableRef} style={{ borderCollapse: 'collapse', textAlign: 'left' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
             <thead>
               <tr style={{ backgroundColor: '#f1f5f9', color: '#475569' }}>
                 <th className="whitespace-nowrap" style={{ padding: '9px' }}>Ngày Chi</th>
@@ -820,11 +920,11 @@ export const ExpenseForm = () => {
                 <th className="whitespace-nowrap" style={{ padding: '9px', textAlign: 'right' }}>Đã Thanh Toán</th>
                 <th className="whitespace-nowrap" style={{ padding: '9px', textAlign: 'right' }}>Còn Lại</th>
                 <th className="whitespace-nowrap" style={{ padding: '9px' }}>Hẹn Thanh Toán</th>
-                <th className="whitespace-nowrap" style={{ padding: '9px', textAlign: 'center' }}>Thao Tác</th>
+                <th className="whitespace-nowrap" style={{ padding: '9px', textAlign: 'center' }}>Thao tác</th>
               </tr>
             </thead>
             <tbody>
-              {safeExpenses.length > 0 ? safeExpenses.map((expense, index) => {
+              {filteredExpenses.length > 0 ? filteredExpenses.map((expense, index) => {
                 const itemDetails = Array.isArray(expense.items) && expense.items.length > 0
                   ? expense.items.map(item => `${item.name} (${Number(item.quantity).toLocaleString('vi-VN')}${item.unit ? ` ${item.unit}` : ''} × ${formatCurrency(Number(item.unitPrice) || 0)})`).join(', ')
                   : expense.expenseName || expense.category || expense.note || '—';
@@ -856,7 +956,7 @@ export const ExpenseForm = () => {
                   </tr>
                 );
               }) : (
-                <tr><td className="whitespace-nowrap" colSpan={8} style={{ padding: '20px', textAlign: 'center', color: '#64748b' }}>Chưa có phiếu chi nào được lưu.</td></tr>
+                <tr data-empty-state><td className="whitespace-nowrap" colSpan={8} style={{ padding: '20px', textAlign: 'center', color: '#64748b' }}>Không có phiếu chi phù hợp với bộ lọc.</td></tr>
               )}
             </tbody>
           </table>

@@ -2442,7 +2442,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                 <th style={{ padding: '10px', textAlign: 'right' }}>Thành Tiền</th>
                 <th style={{ padding: '10px', textAlign: 'right' }}>Tiền Cọc</th>
                 <th style={{ padding: '10px' }}>Hạn Đan</th>
-                <th style={{ padding: '10px', textAlign: 'center' }}>Thao Tác</th>
+                <th style={{ padding: '10px', textAlign: 'center' }}>Thao tác</th>
               </tr>
             </thead>
             <tbody>
@@ -3298,7 +3298,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                   <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right' }}>Còn Thiếu</th>
                   <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right' }}>Đã Thu Hồi</th>
                   <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'center' }}>Trạng Thái Khung</th>
-                  <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'center' }}>Thao Tác</th>
+                  <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'center' }}>Thao tác</th>
                 </tr>
               </thead>
               <tbody>
@@ -3828,7 +3828,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                   <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right' }}>Tổng Tiền Thực Nhận</th>
                   <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right' }}>Chênh Lệch Đối Soát</th>
                   <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'center' }}>Trạng Thái</th>
-                  <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'center' }}>Thao Tác</th>
+                  <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'center' }}>Thao tác</th>
                 </tr>
               </thead>
               <tbody>
@@ -4172,7 +4172,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                   </>}
                   <th className="whitespace-nowrap" style={{ padding: '10px' }}>Hạn Đan</th>
                   {!isWarehouseUser && <th className="whitespace-nowrap" style={{ padding: '10px' }}>Nguyên Phụ Liệu Kèm Theo</th>}
-                  {!isWarehouseUser && <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'center' }}>Thao Tác</th>}
+                  {!isWarehouseUser && <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'center' }}>Thao tác</th>}
                 </tr>
               </thead>
               <tbody>

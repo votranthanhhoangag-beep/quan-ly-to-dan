@@ -1637,7 +1637,7 @@ const handleSaveTransaction = (e: React.FormEvent) => {
                   <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right' }}>Đã Nhận</th>
                   <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right' }}>Còn Thiếu</th>
                   <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'center' }}>Số Lần Nhận</th>
-                  <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'center' }}>Thao Tác</th>
+                  <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'center' }}>Thao tác</th>
                 </tr>
               </thead>
               <tbody>
@@ -1687,7 +1687,7 @@ const handleSaveTransaction = (e: React.FormEvent) => {
               <th className="whitespace-nowrap" style={{ padding: '8px' }}>ĐVT</th>
               <th className="whitespace-nowrap" style={{ padding: '8px' }}>Đối Tác / Tổ Đan</th>
               <th className="whitespace-nowrap" style={{ padding: '8px' }}>Ghi Chú</th>
-              <th className="whitespace-nowrap" style={{ padding: '8px', textAlign: 'center' }}>Thao Tác</th>
+              <th className="whitespace-nowrap" style={{ padding: '8px', textAlign: 'center' }}>Thao tác</th>
               </tr>
             </thead>
             <tbody>
