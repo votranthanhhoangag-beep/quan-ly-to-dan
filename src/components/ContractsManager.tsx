@@ -241,6 +241,11 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
   
   const today = new Date();
   const minDateString = today.toISOString().split('T')[0];
+  const contractFilterTodayString = [
+    today.getFullYear(),
+    String(today.getMonth() + 1).padStart(2, '0'),
+    String(today.getDate()).padStart(2, '0')
+  ].join('-');
 
   // Hàm chuyển đổi ngày an toàn cho thẻ input type="date" (luôn trả về YYYY-MM-DD)
   const formatInputDate = (dateVal: unknown) => {
@@ -541,6 +546,8 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
 
   const [searchKeyword, setSearchKeyword] = useState<string>('');
   const [productCodeFilter, setProductCodeFilter] = useState('');
+  const [contractFromDate, setContractFromDate] = useState(contractFilterTodayString);
+  const [contractToDate, setContractToDate] = useState(contractFilterTodayString);
   const contractTableRef = useRef<HTMLTableElement | null>(null);
   const [subContractSlipData, setSubContractSlipData] = useState<SubContractSlipData | null>(null);
   const [isProcessingSubContractSlipImage, setIsProcessingSubContractSlipImage] = useState(false);
@@ -678,21 +685,23 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
   }, [parentContractsList, knittingExportSlips]);
 
   const parentContractMaterialSummaries = useMemo(() => {
-    const summaries = new Map<string, Array<{ name: string; unit: string; quantity: number }>>();
+    const summaries = new Map<string, Array<{ name: string; unit: string; quantity: number; unitPrice: number }>>();
     parentContractsList.forEach((contract: any) => {
-      const materialsByContract = new Map<string, { name: string; unit: string; quantity: number }>();
+      const materialsByContract = new Map<string, { name: string; unit: string; quantity: number; unitPrice: number }>();
       (Array.isArray(contract.accompanyingMaterials) ? contract.accompanyingMaterials : []).forEach((material: any) => {
         const quantity = Number(material?.quantity) || 0;
         if (quantity <= 0) return;
         const name = String(material?.materialName || material?.materialCode || '').trim();
         if (!name) return;
         const unit = String(material?.unit || 'cái').trim() || 'cái';
-        const key = `${name}-${unit}`.toLowerCase();
+        const unitPrice = Number(material?.unitPrice) || 0;
+        const key = `${name}-${unit}-${unitPrice}`.toLowerCase();
         const current = materialsByContract.get(key);
         materialsByContract.set(key, {
           name,
           unit,
-          quantity: (current?.quantity || 0) + quantity
+          quantity: (current?.quantity || 0) + quantity,
+          unitPrice
         });
       });
       summaries.set(String(contract.id), Array.from(materialsByContract.values())
@@ -1740,34 +1749,95 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
   const filterList = (list: any[]) => {
     const kw = searchKeyword.trim().toLowerCase();
     const productCode = productCodeFilter.trim().toLocaleLowerCase('vi');
-    if (!kw && !productCode) return list;
+    if (!kw && !productCode && !contractFromDate && !contractToDate) return list;
     return list.filter((item: any) => {
       const pCode = String(item.productCode || '').toLowerCase();
       const pName = String(item.productName || '').toLowerCase();
       const leader = String(item.craftGroupLeader || '').toLowerCase();
       const cNo = String(item.contractNo || '').toLowerCase();
       const parentNo = String(item.parentContractNo || '').toLowerCase();
+      const dueDate = String(item.dueDate || '').slice(0, 10);
       return pCode.includes(productCode) &&
+        (!contractFromDate || (dueDate !== '' && dueDate >= contractFromDate)) &&
+        (!contractToDate || (dueDate !== '' && dueDate <= contractToDate)) &&
         (!kw || pCode.includes(kw) || pName.includes(kw) || leader.includes(kw) || cNo.includes(kw) || parentNo.includes(kw));
     });
   };
 
   const filteredParentContracts = filterList(parentContractsList);
   const filteredSubContracts = filterList(subContractsList);
+  const parentContractListTotals = filteredParentContracts.reduce((totals, item: any) => {
+    const quantity = Number(item.quantity) || 0;
+    const amount = Number(item.totalAmount) || quantity * (Number(item.unitPrice) || 0);
+    const depositReceived = getReceivedDeposit(item);
+    const received = item.completionSettlement
+      ? Number(item.completionSettlement.totalReceived) || 0
+      : depositReceived;
+    return {
+      quantity: totals.quantity + quantity,
+      amount: totals.amount + amount,
+      received: totals.received + received,
+      remaining: totals.remaining + Math.max(0, amount - depositReceived)
+    };
+  }, { quantity: 0, amount: 0, received: 0, remaining: 0 });
+  const subContractListTotals = filteredSubContracts.reduce((totals, item: any) => {
+    const quantity = Number(item.quantity) || 0;
+    const receivedQuantity = Math.max(0, getFrameReceiptTotal(item) - getReturnedFrameTotal(item));
+    const completionRatio = quantity > 0 ? Math.min(1, receivedQuantity / quantity) : 0;
+    const contractTotal = Number(item.totalAmount) > 0
+      ? Number(item.totalAmount)
+      : quantity * (Number(item.unitPrice) || 0);
+    const depositLogs = Array.isArray(item.depositLogs) ? item.depositLogs : [];
+    const laterDeposits = depositLogs.reduce((sum: number, log: DepositLog) => sum + (Number(log.amount) || 0), 0);
+    const depositReceived = item.initialRequiredDeposit !== undefined
+      ? (Number(item.initialRequiredDeposit) || 0) + laterDeposits
+      : Math.max(Number(item.requiredDeposit) || 0, laterDeposits);
+    const issuedMaterialTotal = (Array.isArray(item.accompanyingMaterials) ? item.accompanyingMaterials : [])
+      .reduce((sum: number, material: AccompanyingMaterial) => {
+        const materialQuantity = Number(material.quantity) || 0;
+        const unitPrice = Number(material.unitPrice) || 0;
+        return sum + (Number(material.amount) > 0 ? Number(material.amount) : materialQuantity * unitPrice);
+      }, 0);
+    const remainingPayment = Math.max(0, contractTotal * completionRatio - depositReceived - issuedMaterialTotal * completionRatio);
+    return {
+      quantity: totals.quantity + quantity,
+      amount: totals.amount + contractTotal,
+      received: totals.received + depositReceived,
+      remaining: totals.remaining + remainingPayment,
+      receivedQuantity: totals.receivedQuantity + receivedQuantity,
+      issuedQuantity: totals.issuedQuantity + getFrameReceiptTotal(item),
+      remainingQuantity: totals.remainingQuantity + Math.max(0, quantity - receivedQuantity)
+    };
+  }, { quantity: 0, amount: 0, received: 0, remaining: 0, receivedQuantity: 0, issuedQuantity: 0, remainingQuantity: 0 });
+  const resetContractFilters = () => {
+    setProductCodeFilter('');
+    setSearchKeyword('');
+    setContractFromDate(contractFilterTodayString);
+    setContractToDate(contractFilterTodayString);
+  };
 
   const handleExportContracts = () => {
     if (!contractTableRef.current) {
-      window.alert('Hãy chuyển sang chế độ Bảng để xuất đúng dữ liệu đang hiển thị.');
+      window.alert('Không tìm thấy bảng hợp đồng để xuất Excel.');
       return;
+    }
+
+    const exportTable = contractTableRef.current.cloneNode(true) as HTMLTableElement;
+    if (!isWarehouseUser) {
+      Array.from(exportTable.rows).forEach(row => {
+        if (row.cells.length > 1) row.deleteCell(row.cells.length - 1);
+      });
     }
 
     void exportTableToExcel({
       fileNamePrefix: listTab === 'PARENT_LIST' ? 'Quan_Ly_HD_CTY' : 'Quan_Ly_HD_To_Dan',
       sheetName: listTab === 'PARENT_LIST' ? 'HD_CTY' : 'HD_To_Dan',
-      table: contractTableRef.current,
+      table: exportTable,
       filters: {
         MaHang: productCodeFilter,
-        TuKhoa: searchKeyword
+        TuKhoa: searchKeyword,
+        TuNgay: contractFromDate,
+        DenNgay: contractToDate
       }
     });
   };
@@ -3582,7 +3652,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
               🧺 HĐ TỔ ĐAN ({filteredSubContracts.length})
             </button>
           </div>
-          <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: '8px', alignItems: 'end', flexWrap: 'wrap' }}>
             <div style={{ display: 'inline-flex', border: '1px solid #cbd5e1', borderRadius: '6px', overflow: 'hidden', backgroundColor: '#f1f5f9' }}>
               <button
                 type="button"
@@ -3610,6 +3680,21 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
               style={{ padding: '6px 12px', borderRadius: '6px', border: '1px solid #cbd5e1', width: '120px' }}
             />
             <input type="text" placeholder="Tìm theo Mã hàng / HĐ..." value={searchKeyword} onChange={e => setSearchKeyword(e.target.value)} style={{ padding: '6px 12px', borderRadius: '6px', border: '1px solid #cbd5e1', width: '200px' }} />
+            <label style={{ display: 'grid', gap: '3px', color: '#475569', fontSize: '11px', fontWeight: 700 }}>
+              Từ ngày
+              <input type="date" value={contractFromDate} onChange={event => setContractFromDate(event.target.value)} style={{ padding: '6px 8px', borderRadius: '6px', border: '1px solid #cbd5e1' }} />
+            </label>
+            <label style={{ display: 'grid', gap: '3px', color: '#475569', fontSize: '11px', fontWeight: 700 }}>
+              Đến ngày
+              <input type="date" value={contractToDate} onChange={event => setContractToDate(event.target.value)} style={{ padding: '6px 8px', borderRadius: '6px', border: '1px solid #cbd5e1' }} />
+            </label>
+            <button
+              type="button"
+              onClick={resetContractFilters}
+              style={{ padding: '7px 12px', border: '1px solid #cbd5e1', borderRadius: '6px', backgroundColor: '#fff', color: '#334155', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}
+            >
+              Đặt lại
+            </button>
             <button
               type="button"
               onClick={handleExportContracts}
@@ -3684,6 +3769,18 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                         <div style={{ fontWeight: 'bold', color: '#0f172a' }}>{targetQty.toLocaleString()} {getUnitFromProductCode(String(item.productCode || '')) || item.unit || 'Bộ'}</div>
                       </div>
                       <div style={{ background: '#f8fafc', padding: '6px', borderRadius: '6px' }}>
+                        <span style={{ color: '#64748b' }}>Đơn Giá Mã Hàng:</span>
+                        <div style={{ fontWeight: 'bold', color: '#1e40af' }}>{formatCurrency(Number(item.unitPrice) || 0)} VNĐ</div>
+                      </div>
+                      <div style={{ background: '#f8fafc', padding: '6px', borderRadius: '6px' }}>
+                        <span style={{ color: '#64748b' }}>Thuế GTGT:</span>
+                        <div style={{ fontWeight: 'bold', color: '#334155' }}>{Number(item.vatRatePercent) > 0 ? `${Number(item.vatRatePercent).toLocaleString('vi-VN')}%` : '—'}</div>
+                      </div>
+                      <div style={{ gridColumn: '1 / -1', background: '#f8fafc', padding: '6px', borderRadius: '6px' }}>
+                        <span style={{ color: '#64748b' }}>Ghi Chú HĐ:</span>
+                        <div style={{ fontWeight: 600, color: '#334155' }}>{item.note || '—'}</div>
+                      </div>
+                      <div style={{ background: '#f8fafc', padding: '6px', borderRadius: '6px' }}>
                         <span style={{ color: '#64748b' }}>Đã Nhận / Giao:</span>
                         <div style={{ fontWeight: 'bold', color: isQuantityComplete ? '#15803d' : '#c2410c' }}>
                           {receivedQty.toLocaleString()} / {targetQty.toLocaleString()} ({targetQty > 0 ? `${Math.min(100, Math.round(receivedQty / targetQty * 100))}%` : '—'})
@@ -3745,9 +3842,9 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                         <span style={{ color: '#1e40af', fontWeight: 800, fontSize: '12px' }}>Nguyên Phụ Liệu HĐ:</span>
                         <div style={{ marginTop: '4px', display: 'grid', gap: '3px', color: '#334155', fontSize: '12px' }}>
                           {contractMaterials.map(material => (
-                            <div key={`${material.name}-${material.unit}`} style={{ display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
+                            <div key={`${material.name}-${material.unit}-${material.unitPrice}`} style={{ display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
                               <span>{material.name}</span>
-                              <strong style={{ color: '#1d4ed8', whiteSpace: 'nowrap' }}>{material.quantity.toLocaleString('vi-VN')} {material.unit}</strong>
+                              <strong style={{ color: '#1d4ed8', textAlign: 'right' }}>{material.quantity.toLocaleString('vi-VN')} {material.unit} (Đơn giá: {formatCurrency(material.unitPrice)} đ/{material.unit})</strong>
                             </div>
                           ))}
                         </div>
@@ -3803,12 +3900,12 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
             </div>}
 
             {/* GIAO DIỆN DẠNG BẢNG (TABLE) - DÀNH CHO MÁY TÍNH HOẶC KHI BẬT DẠNG BẢNG */}
-            {contractViewMode === 'TABLE' && <div
+            <div
               className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll"
               role="region"
               aria-label="Danh sách hợp đồng công ty, cuộn ngang để xem đầy đủ"
               tabIndex={0}
-              style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}
+              style={{ display: contractViewMode === 'TABLE' ? 'block' : 'none', overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}
             >
           <table ref={contractTableRef} className="min-w-[800px] divide-y divide-gray-200 text-sm" style={{ borderCollapse: 'collapse' }}>
               <thead>
@@ -3817,6 +3914,9 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                   <th className="whitespace-nowrap" style={{ padding: '10px' }}>Số HĐ CTY</th>
                   <th className="whitespace-nowrap" style={{ padding: '10px' }}>Công Ty</th>
                   <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right' }}>SL Hợp Đồng</th>
+                  <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right' }}>Đơn Giá Mã Hàng (VNĐ)</th>
+                  <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right' }}>Thuế GTGT (%)</th>
+                  <th className="whitespace-nowrap" style={{ padding: '10px' }}>Ghi Chú HĐ</th>
                   <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right' }}>Đã Nhận / Đã Giao</th>
                   <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right' }}>Tổng Xuất Cty (Đạt / Loại)</th>
                   <th className="whitespace-nowrap" style={{ padding: '10px' }}>Nguyên Phụ Liệu HĐ</th>
@@ -3870,6 +3970,9 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                       <td className="whitespace-nowrap" style={{ padding: '10px', fontWeight: 'bold', color: '#1e40af' }}>{item.contractNo}</td>
                       <td className="whitespace-nowrap" style={{ padding: '10px', fontWeight: '600' }}>{item.companyName}</td>
                       <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right', whiteSpace: 'nowrap' }}>{targetQty.toLocaleString()} {getUnitFromProductCode(String(item.productCode || '')) || item.unit || 'Bộ'}</td>
+                      <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right', whiteSpace: 'nowrap' }}>{formatCurrency(Number(item.unitPrice) || 0)} đ</td>
+                      <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right' }}>{Number(item.vatRatePercent) > 0 ? `${Number(item.vatRatePercent).toLocaleString('vi-VN')}%` : '—'}</td>
+                      <td style={{ padding: '10px', minWidth: '140px' }}>{item.note || '—'}</td>
                       <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right', whiteSpace: 'nowrap' }}>
                         <strong style={{ color: isQuantityComplete ? '#15803d' : '#c2410c' }}>
                           {receivedQty.toLocaleString()} / {targetQty.toLocaleString()}
@@ -3889,8 +3992,8 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                       </td>
                       <td className="whitespace-nowrap" style={{ padding: '10px' }}>
                         {contractMaterials.length > 0 ? contractMaterials.map(material => (
-                          <div key={`${material.name}-${material.unit}`} style={{ color: '#334155', fontSize: '12px', lineHeight: 1.6 }}>
-                            {material.name}: <strong style={{ color: '#1d4ed8' }}>{material.quantity.toLocaleString('vi-VN')} {material.unit}</strong>
+                          <div key={`${material.name}-${material.unit}-${material.unitPrice}`} style={{ color: '#334155', fontSize: '12px', lineHeight: 1.6 }}>
+                            {material.name}: <strong style={{ color: '#1d4ed8' }}>{material.quantity.toLocaleString('vi-VN')} {material.unit} (Đơn giá: {formatCurrency(material.unitPrice)} đ/{material.unit})</strong>
                           </div>
                         )) : <span style={{ color: '#94a3b8' }}>—</span>}
                       </td>
@@ -3975,8 +4078,31 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                   );
                 })}
               </tbody>
+              <tfoot>
+                <tr style={{ borderTop: '2px solid #93c5fd', backgroundColor: '#eff6ff', fontWeight: 800 }}>
+                  <td style={{ padding: '10px' }}>Tổng cộng</td>
+                  <td />
+                  <td />
+                  <td style={{ padding: '10px', textAlign: 'right' }}>{formatCurrency(parentContractListTotals.quantity)}</td>
+                  <td />
+                  <td />
+                  <td />
+                  <td />
+                  <td />
+                  <td />
+                  <td style={{ padding: '10px', textAlign: 'right' }}>{formatCurrency(filteredParentContracts.reduce((sum: number, item: any) => sum + getReceivedDeposit(item), 0))} đ</td>
+                  <td />
+                  <td style={{ padding: '10px', textAlign: 'right' }}>{formatCurrency(parentContractListTotals.amount)} đ</td>
+                  <td style={{ padding: '10px', textAlign: 'right' }}>{formatCurrency(parentContractListTotals.remaining)} đ</td>
+                  <td />
+                  <td style={{ padding: '10px', textAlign: 'right' }}>{formatCurrency(parentContractListTotals.received)} đ</td>
+                  <td />
+                  <td />
+                  <td />
+                </tr>
+              </tfoot>
             </table>
-          </div>}
+          </div>
         </>
         )}
 
@@ -4065,6 +4191,37 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                         <span style={{ color: '#64748b' }}>SL Hợp Đồng:</span>
                         <div style={{ fontWeight: 'bold', color: '#b45309' }}>{itemTarget.toLocaleString()}</div>
                       </div>
+                      {!isWarehouseUser && (
+                        <>
+                          <div style={{ background: '#faf5ff', padding: '6px', borderRadius: '6px' }}>
+                            <span style={{ color: '#64748b' }}>Đơn Giá Mã Hàng:</span>
+                            <div style={{ fontWeight: 'bold', color: '#1e40af' }}>{formatCurrency(Number(item.unitPrice) || 0)} VNĐ</div>
+                          </div>
+                          <div style={{ background: '#faf5ff', padding: '6px', borderRadius: '6px' }}>
+                            <span style={{ color: '#64748b' }}>Thuế GTGT:</span>
+                            <div style={{ fontWeight: 'bold', color: '#334155' }}>{Number(item.vatRatePercent) > 0 ? `${Number(item.vatRatePercent).toLocaleString('vi-VN')}%` : '—'}</div>
+                          </div>
+                          <div style={{ background: '#faf5ff', padding: '6px', borderRadius: '6px' }}>
+                            <span style={{ color: '#64748b' }}>Thành Tiền:</span>
+                            <div style={{ fontWeight: 'bold', color: '#15803d' }}>{formatCurrency(contractTotal)} VNĐ</div>
+                          </div>
+                          <div style={{ background: '#faf5ff', padding: '6px', borderRadius: '6px' }}>
+                            <span style={{ color: '#64748b' }}>Ghi Chú HĐ:</span>
+                            <div style={{ fontWeight: 600, color: '#334155' }}>{item.note || '—'}</div>
+                          </div>
+                          <div style={{ gridColumn: '1 / -1', background: '#faf5ff', padding: '6px', borderRadius: '6px' }}>
+                            <span style={{ color: '#64748b' }}>Nguyên Phụ Liệu HĐ:</span>
+                            <div style={{ marginTop: '3px', display: 'grid', gap: '3px' }}>
+                              {(Array.isArray(item.accompanyingMaterials) ? item.accompanyingMaterials : []).map((material: AccompanyingMaterial, index: number) => (
+                                <div key={`${material.materialId}-${index}`}>
+                                  {material.materialName || material.materialCode}: {Number(material.quantity).toLocaleString('vi-VN')} {material.unit} (Đơn giá: {formatCurrency(Number(material.unitPrice) || 0)} đ/{material.unit})
+                                </div>
+                              ))}
+                              {(!Array.isArray(item.accompanyingMaterials) || item.accompanyingMaterials.length === 0) && '—'}
+                            </div>
+                          </div>
+                        </>
+                      )}
                       <div style={{ background: '#faf5ff', padding: '6px', borderRadius: '6px' }}>
                         <span style={{ color: '#64748b' }}>Đang ở tổ / Khung phát:</span>
                         <div style={{ fontWeight: 'bold', color: issueComplete ? '#15803d' : '#c2410c' }}>
@@ -4154,7 +4311,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
             </div>}
 
             {/* GIAO DIỆN DẠNG BẢNG (TABLE) */}
-            {contractViewMode === 'TABLE' && <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll" style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
+            <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll" style={{ display: contractViewMode === 'TABLE' ? 'block' : 'none', overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
   <table ref={contractTableRef} style={{ borderCollapse: 'collapse', textAlign: 'left' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
               <thead>
                 <tr style={{ backgroundColor: '#faf5ff', borderBottom: '2px solid #d8b4fe' }}>
@@ -4162,6 +4319,12 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                   <th className="whitespace-nowrap" style={{ padding: '10px' }}>Truy Vết HĐ Cty</th>
                   <th className="whitespace-nowrap" style={{ padding: '10px' }}>Tổ Đan</th>
                   <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right' }}>SL Hợp Đồng</th>
+                  {!isWarehouseUser && <>
+                    <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right' }}>Đơn Giá Mã Hàng (VNĐ)</th>
+                    <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right' }}>Thuế GTGT (%)</th>
+                    <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right' }}>Thành Tiền (VNĐ)</th>
+                    <th className="whitespace-nowrap" style={{ padding: '10px' }}>Ghi Chú HĐ</th>
+                  </>}
                   <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right' }}>Đang Ở Tổ</th>
                   <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right' }}>Đang Ở Tổ / Tổng Khung Phát</th>
                   <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right' }}>Còn Lại</th>
@@ -4233,6 +4396,12 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                       <td className="whitespace-nowrap" style={{ padding: '10px', fontWeight: 'bold', color: '#1e40af' }}>{item.parentContractNo || '—'}</td>
                       <td className="whitespace-nowrap" style={{ padding: '10px', fontWeight: 'bold' }}>{item.craftGroupLeader}</td>
                       <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right', fontWeight: 'bold', color: '#b45309' }}>{itemTarget.toLocaleString()}</td>
+                      {!isWarehouseUser && <>
+                        <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right' }}>{formatCurrency(Number(item.unitPrice) || 0)} đ</td>
+                        <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right' }}>{Number(item.vatRatePercent) > 0 ? `${Number(item.vatRatePercent).toLocaleString('vi-VN')}%` : '—'}</td>
+                        <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right', fontWeight: 700 }}>{formatCurrency(contractTotal)} đ</td>
+                        <td style={{ padding: '10px', minWidth: '140px' }}>{item.note || '—'}</td>
+                      </>}
                       <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right', fontWeight: 'bold', color: '#059669' }}>{itemRec.toLocaleString()}</td>
                       <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right' }}>
                         <strong style={{ color: issueComplete ? '#15803d' : '#c2410c' }}>
@@ -4327,8 +4496,35 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                   );
                 })}
               </tbody>
+              <tfoot>
+                <tr style={{ borderTop: '2px solid #d8b4fe', backgroundColor: '#faf5ff', fontWeight: 800 }}>
+                  <td style={{ padding: '10px' }}>Tổng cộng</td>
+                  <td />
+                  <td />
+                  <td style={{ padding: '10px', textAlign: 'right' }}>{formatCurrency(subContractListTotals.quantity)}</td>
+                  {!isWarehouseUser && <>
+                    <td />
+                    <td />
+                    <td style={{ padding: '10px', textAlign: 'right' }}>{formatCurrency(subContractListTotals.amount)} đ</td>
+                    <td />
+                  </>}
+                  <td style={{ padding: '10px', textAlign: 'right' }}>{formatCurrency(subContractListTotals.receivedQuantity)}</td>
+                  <td style={{ padding: '10px', textAlign: 'right' }}>{formatCurrency(subContractListTotals.issuedQuantity)}</td>
+                  <td style={{ padding: '10px', textAlign: 'right' }}>{formatCurrency(subContractListTotals.remainingQuantity)}</td>
+                  {!isWarehouseUser && <>
+                    <td style={{ padding: '10px', textAlign: 'right' }}>{formatCurrency(subContractListTotals.received)} đ</td>
+                    <td style={{ padding: '10px', textAlign: 'right' }}>{formatCurrency(subContractListTotals.remaining)} đ</td>
+                    <td />
+                  </>}
+                  <td />
+                  {!isWarehouseUser && <>
+                    <td />
+                    <td />
+                  </>}
+                </tr>
+              </tfoot>
             </table>
-          </div>}
+          </div>
         </>
         )}
       </div>
