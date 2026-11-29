@@ -271,7 +271,7 @@ const readAttachments = async (files: File[]) => Promise.all(files.map(file => n
   const reader = new FileReader();
   reader.onload = () => {
     if (typeof reader.result !== 'string') {
-      reject(new Error(`Không đọc được file ${file.name}.`));
+      reject(new Error(`Không đọc được tệp ${file.name}.`));
       return;
     }
     resolve({
@@ -281,7 +281,7 @@ const readAttachments = async (files: File[]) => Promise.all(files.map(file => n
       dataUrl: reader.result
     });
   };
-  reader.onerror = () => reject(new Error(`Không đọc được file ${file.name}.`));
+  reader.onerror = () => reject(new Error(`Không đọc được tệp ${file.name}.`));
   reader.readAsDataURL(file);
 })));
 
@@ -869,7 +869,7 @@ export default function KnittingExportManager() {
     }
     const oversized = selectedFiles.find(file => file.size > 2 * 1024 * 1024);
     if (oversized) {
-      setError(`File ${oversized.name} vượt quá 2 MB. Vui lòng chọn file nhỏ hơn để lưu cùng phiếu.`);
+      setError(`Tệp ${oversized.name} vượt quá 2 MB. Vui lòng chọn tệp nhỏ hơn để lưu cùng phiếu.`);
       return;
     }
 
@@ -896,7 +896,7 @@ export default function KnittingExportManager() {
     }
     const oversized = selectedFiles.find(file => file.size > 2 * 1024 * 1024);
     if (oversized) {
-      setActionError(`File ${oversized.name} vượt quá 2 MB. Vui lòng chọn file nhỏ hơn.`);
+      setActionError(`Tệp ${oversized.name} vượt quá 2 MB. Vui lòng chọn tệp nhỏ hơn.`);
       return;
     }
     try {
@@ -1110,11 +1110,11 @@ export default function KnittingExportManager() {
           <h3 style={{ margin: 0, color: '#1e40af', fontSize: '15px' }}>{editingId ? '✏️ Sửa Phiếu Xuất Hàng Đan' : '➕ Tạo Phiếu Mới'}</h3>
           <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
             <button type="button" onClick={resetForm} style={{ padding: '7px 10px', border: 0, borderRadius: '6px', cursor: 'pointer' }}>
-              {editingId !== null ? 'Hủy sửa' : 'Tạo Phiếu Mới'}
+              {editingId !== null ? 'Hủy sửa' : 'Làm mới biểu mẫu'}
             </button>
           </div>
         </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))', gap: '12px' }}>
           <label style={{ display: 'grid', gap: '5px', fontSize: '12px', fontWeight: 700 }}>
             Nguồn hàng · có thể chọn nhiều phiếu nhận hàng đan hoặc nhận sửa khoán
             <div role="group" aria-label="Chọn nguồn xuất hàng cho Công ty" style={{ display: 'grid', gap: '6px', maxHeight: '220px', overflowY: 'auto', padding: '9px', border: '1px solid #cbd5e1', borderRadius: '6px', backgroundColor: '#fff' }}>
@@ -1226,7 +1226,7 @@ export default function KnittingExportManager() {
 
         {!isGraded && (
           <label style={{ display: 'grid', maxWidth: '360px', gap: '5px', fontSize: '12px', fontWeight: 700 }}>
-            Tổng số cái thực tế đã giao (chưa kiểm định)
+            Tổng số cái đã giao thực tế (chưa kiểm định)
             <input
               type="number"
               min="0"
@@ -1251,7 +1251,7 @@ export default function KnittingExportManager() {
         {isGraded && showQuantities && selectedContract && (
           <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll" style={{ overflowX: 'auto', backgroundColor: '#fff' }}>
             {isSetProduct && (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(160px, 1fr))', gap: '10px', padding: '12px', backgroundColor: '#f8fafc' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 160px), 1fr))', gap: '10px', padding: '12px', backgroundColor: '#f8fafc' }}>
                 <label style={{ display: 'grid', gap: '5px', fontSize: '12px', fontWeight: 700 }}>Đạt · Số Bộ nguyên bộ
                   <input type="number" min="0" step="any" value={goodBundles} onChange={event => setGoodBundles(event.target.value)} style={inputStyle} />
                 </label>
@@ -1296,7 +1296,7 @@ export default function KnittingExportManager() {
               {isSetProduct && (
                 <div style={{ marginTop: '8px' }}>
                   <strong>Đối soát phần lẻ đã ghi nhớ theo hợp đồng Tổ Đan:</strong>
-                  <div style={{ marginTop: '5px', display: 'grid', gridTemplateColumns: 'repeat(4, minmax(100px, 1fr))', gap: '6px' }}>
+                  <div style={{ marginTop: '5px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 100px), 1fr))', gap: '6px' }}>
                     {sizeReconciliationRows.map((row, sizeIndex) => (
                       <div key={row.size} style={{ padding: '7px', borderRadius: '5px', backgroundColor: '#fff', border: '1px solid #e2e8f0' }}>
                         <strong>{getSizeLabel(sizeIndex)}</strong>
@@ -1322,7 +1322,7 @@ export default function KnittingExportManager() {
           <input value={note} onChange={event => setNote(event.target.value)} placeholder="Thông tin bổ sung về giao hàng" style={inputStyle} />
         </label>
         <div style={{ display: 'grid', gap: '8px', padding: '12px', border: '1px dashed #94a3b8', borderRadius: '8px', backgroundColor: '#fff' }}>
-          <label style={{ fontSize: '12px', fontWeight: 700 }}>📎 Đính kèm hồ sơ giao hàng (ảnh / PDF, tối đa 2 MB mỗi file)
+          <label style={{ fontSize: '12px', fontWeight: 700 }}>📎 Đính kèm hồ sơ giao hàng (ảnh / PDF, tối đa 2 MB mỗi tệp)
             <input type="file" accept="image/*,application/pdf" multiple onChange={event => void handleAttachmentChange(event)} style={{ display: 'block', marginTop: '7px', fontSize: '12px' }} />
           </label>
           {attachments.map(attachment => (
@@ -1376,7 +1376,7 @@ export default function KnittingExportManager() {
                   <div className="slip-action-buttons">
                     <button type="button" className="slip-action-button slip-action-edit" onClick={() => startEdit(slip.id)}>{slip.is_graded === false ? '✏️ Cập nhật Đạt/Loại' : '✏️ Sửa'}</button>
                     {hasPermission('delete_knitting_exports') && <button type="button" className="slip-action-button slip-action-delete" onClick={() => handleDelete(slip)}>🗑️ Xóa</button>}
-                    <button type="button" className="slip-action-button slip-action-files" onClick={() => { setAttachmentSlip(slip); setActionError(''); }}>📎 Mở Files / Đính kèm chứng từ</button>
+                    <button type="button" className="slip-action-button slip-action-files" onClick={() => { setAttachmentSlip(slip); setActionError(''); }}>📎 Mở tệp / Đính kèm chứng từ</button>
                     <button type="button" className="slip-action-button slip-action-print" onClick={() => { setPrintSlip(slip); setActionError(''); }}>🖨️ In Phiếu / Lưu PDF</button>
                     <button type="button" className="slip-action-button slip-action-zalo" onClick={() => void handleSendToZalo(slip)}>💬 Gửi Zalo</button>
                   </div>
@@ -1394,15 +1394,15 @@ export default function KnittingExportManager() {
         <div role="dialog" aria-modal="true" aria-label={`Chứng từ phiếu ${attachmentSlip.slipNo}`} style={{ position: 'fixed', inset: 0, zIndex: 1500, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px', backgroundColor: 'rgba(15, 23, 42, .65)' }}>
           <section style={{ width: 'min(720px, 96vw)', maxHeight: '90vh', overflowY: 'auto', padding: '20px', borderRadius: '10px', backgroundColor: '#fff', boxShadow: '0 24px 60px rgba(0,0,0,.3)' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', marginBottom: '14px' }}>
-              <h3 style={{ margin: 0, fontSize: '16px', color: '#0f172a' }}>Files / Chứng từ · {attachmentSlip.slipNo}</h3>
+              <h3 style={{ margin: 0, fontSize: '16px', color: '#0f172a' }}>Tệp / Chứng từ · {attachmentSlip.slipNo}</h3>
               <button type="button" onClick={() => setAttachmentSlip(null)} style={{ cursor: 'pointer' }}>Đóng</button>
             </div>
             <label style={{ display: 'block', marginBottom: '14px', fontSize: '12px', fontWeight: 700 }}>
-              Chọn ảnh hoặc PDF để đính kèm (tối đa 2 MB mỗi file)
+              Chọn ảnh hoặc PDF để đính kèm (tối đa 2 MB mỗi tệp)
               <input type="file" accept="image/*,application/pdf" multiple onChange={event => void handleSlipAttachmentChange(event)} style={{ display: 'block', marginTop: '7px', fontSize: '12px' }} />
             </label>
             {(attachmentSlip.attachments || []).length === 0 && (
-              <p style={{ margin: 0, color: '#64748b', fontSize: '13px' }}>Phiếu chưa có file chứng từ đính kèm.</p>
+              <p style={{ margin: 0, color: '#64748b', fontSize: '13px' }}>Phiếu chưa có tệp chứng từ đính kèm.</p>
             )}
             <div style={{ display: 'grid', gap: '10px' }}>
               {(attachmentSlip.attachments || []).map(attachment => (
@@ -1411,7 +1411,7 @@ export default function KnittingExportManager() {
                     {attachment.mimeType.startsWith('image/') && <img src={attachment.dataUrl} alt={attachment.name} style={{ width: '52px', height: '52px', objectFit: 'cover', borderRadius: '5px' }} />}
                     <a href={attachment.dataUrl} target="_blank" rel="noreferrer" download={attachment.name} style={{ overflowWrap: 'anywhere' }}>{attachment.name}</a>
                   </div>
-                  <button type="button" onClick={() => removeSlipAttachment(attachment.id)} style={{ cursor: 'pointer' }}>Gỡ file</button>
+                  <button type="button" onClick={() => removeSlipAttachment(attachment.id)} style={{ cursor: 'pointer' }}>Gỡ tệp</button>
                 </div>
               ))}
             </div>
