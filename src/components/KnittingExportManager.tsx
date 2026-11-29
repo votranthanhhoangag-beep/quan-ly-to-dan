@@ -8,6 +8,8 @@ import { useApp } from '../context/AppContext';
 import { usePersistentFormDraft } from '../hooks/usePersistentFormDraft';
 import { useAuth } from '../context/AuthContext';
 import { logDailyAction } from '../utils/logger';
+import { matchesDateRange, normalizeFilterText } from '../utils/listFilters';
+import { exportTableToExcel } from '../utils/exportExcel';
 
 interface ReceiptSource {
   contract: ContractItem;
@@ -295,6 +297,10 @@ const getProductName = (contract: ContractItem) => {
 
 const formatNumber = (value: number) => value.toLocaleString('vi-VN', { maximumFractionDigits: 2 });
 const formatDate = (value: string) => value ? new Date(`${value}T00:00:00`).toLocaleDateString('vi-VN') : '—';
+const getSlipExportedPieces = (slip: KnittingExportSlip) =>
+  Number(slip.totalExportedPieces) ||
+  ((Number(slip.goodBundles) || 0) + (Number(slip.defectiveBundles) || 0)) * (Number(slip.piecesPerSet) || 1) +
+  (Number(slip.goodPieces) || 0) + (Number(slip.defectivePieces) || 0);
 
 const inputStyle = {
   width: '100%',
@@ -322,6 +328,7 @@ export default function KnittingExportManager() {
   const [date, setDate] = useState(getToday());
   const [companyBContractNo, setCompanyBContractNo] = useState('');
   const [companyBContractId, setCompanyBContractId] = useState('');
+  const [receivingDriver, setReceivingDriver] = useState('');
   const [isGraded, setIsGraded] = useState(false);
   const [totalExportedPieces, setTotalExportedPieces] = useState('');
   const [goodBundles, setGoodBundles] = useState('');
@@ -336,6 +343,9 @@ export default function KnittingExportManager() {
   const [error, setError] = useState('');
   const [printSlip, setPrintSlip] = useState<KnittingExportSlip | null>(null);
   const [actionError, setActionError] = useState('');
+  const [filterProductCode, setFilterProductCode] = useState('');
+  const [filterFromDate, setFilterFromDate] = useState<string>(getToday);
+  const [filterToDate, setFilterToDate] = useState<string>(getToday);
   const printAreaRef = useRef<HTMLDivElement>(null);
 
   const receiptSources = useMemo<ReceiptSource[]>(() => {
@@ -609,6 +619,7 @@ export default function KnittingExportManager() {
     setDate(getToday());
     setCompanyBContractNo('');
     setCompanyBContractId('');
+    setReceivingDriver('');
     setIsGraded(false);
     setTotalExportedPieces('');
     setGoodBundles('');
@@ -701,6 +712,7 @@ export default function KnittingExportManager() {
     setDate(slip.date);
     setCompanyBContractNo(slip.companyBContractNo);
     setCompanyBContractId(slip.companyBContractId === undefined ? '' : String(slip.companyBContractId));
+    setReceivingDriver(slip.receivingDriver || '');
     setIsGraded(slip.is_graded !== false);
     setTotalExportedPieces(String(slip.totalExportedPieces ??
       ((Number(slip.goodBundles) || 0) + (Number(slip.defectiveBundles) || 0)) * (Number(slip.piecesPerSet) || 1) +
@@ -824,6 +836,7 @@ export default function KnittingExportManager() {
       parentCompanyName: String(parentContract?.companyName || parentContract?.company || ''),
       companyBContractId: companyBContractId || undefined,
       companyBContractNo: companyBContractNo.trim(),
+      receivingDriver: receivingDriver.trim(),
       productCode: selectedContract.productCode,
       productName: getProductName(selectedContract),
       unit: isSetProduct ? 'Bộ' : 'Cái',
@@ -975,6 +988,13 @@ export default function KnittingExportManager() {
   };
 
   const allSlips = knittingExportSlips.slice().sort((first, second) => second.date.localeCompare(first.date));
+  const filteredSlips = allSlips.filter(slip =>
+    normalizeFilterText(slip.productCode).includes(normalizeFilterText(filterProductCode)) &&
+    matchesDateRange(slip.date, filterFromDate, filterToDate)
+  );
+  const driverSuggestions = Array.from(new Set(
+    knittingExportSlips.map(slip => String(slip.receivingDriver || '').trim()).filter(Boolean)
+  )).sort((first, second) => first.localeCompare(second, 'vi'));
   const activeEditingSlip = knittingExportSlips.find(item => String(item.id) === String(editingId));
   const issuedQuantity = selectedSources.reduce(
     (sum, source) => sum + getSourceQuantityInContractUnits(source),
@@ -1087,6 +1107,96 @@ export default function KnittingExportManager() {
       ? Array.from({ length: piecesPerSet }, (_, index) => getSizeLabel(index))
       : ['Cái'];
   };
+  const exportFilteredSlips = () => {
+    const exportTable = document.createElement('table');
+    const headers = [
+      'Phiếu / Ngày',
+      'Mã hàng',
+      'HĐ CTY',
+      'HĐ Công ty A',
+      'Tài xế nhận hàng',
+      'Tổng giao (cái)',
+      'Đạt',
+      'Loại',
+      'Trạng thái kiểm định',
+      'HĐ đối chiếu B-A',
+      'Ghi chú',
+      'Chứng từ / Hình ảnh'
+    ];
+    const headerRow = exportTable.createTHead().insertRow();
+    headers.forEach(header => {
+      headerRow.insertCell().textContent = header;
+    });
+
+    const body = exportTable.createTBody();
+    let totalExportedPieces = 0;
+    let totalGood = 0;
+    let totalDefective = 0;
+    filteredSlips.forEach(slip => {
+      const goodSummary = slip.is_graded === false
+        ? '—'
+        : `${formatNumber(slip.goodContractQuantity)} ${slip.unit}\n${getQuantitySummary(
+          slip.goodBundles,
+          slip.goodSizeQuantities,
+          getSlipSizeNames(slip),
+          getSlipPreviousSizeCounts(slip, 'good')
+        )}`;
+      const defectiveSummary = slip.is_graded === false
+        ? '—'
+        : `${formatNumber(slip.defectiveContractQuantity)} ${slip.unit}\n${getQuantitySummary(
+          slip.defectiveBundles,
+          slip.defectiveSizeQuantities,
+          getSlipSizeNames(slip),
+          getSlipPreviousSizeCounts(slip, 'defective')
+        )}`;
+      const exportedPieces = getSlipExportedPieces(slip);
+      totalExportedPieces += exportedPieces;
+      if (slip.is_graded !== false) {
+        totalGood += Number(slip.goodContractQuantity) || 0;
+        totalDefective += Number(slip.defectiveContractQuantity) || 0;
+      }
+
+      const cells = [
+        `${slip.slipNo}\n${formatDate(slip.date)}`,
+        `${slip.productCode}\n${slip.productName || ''}`,
+        slip.companyBContractNo || '—',
+        `${slip.parentContractNo || '—'}${slip.parentCompanyName ? `\n${slip.parentCompanyName}` : ''}`,
+        slip.receivingDriver || '—',
+        `${formatNumber(exportedPieces)} cái`,
+        goodSummary,
+        defectiveSummary,
+        slip.is_graded === false ? 'Chưa có kết quả' : 'Đã phân loại',
+        `Công ty B: ${slip.companyBContractNo || '—'}\nCông ty A: ${slip.parentContractNo || '—'}`,
+        slip.note || '—',
+        (slip.attachments || []).map(attachment => attachment.name).join('\n') || '—'
+      ];
+      const row = body.insertRow();
+      cells.forEach(value => {
+        row.insertCell().textContent = value;
+      });
+    });
+
+    const totalRow = exportTable.createTFoot().insertRow();
+    const totals = Array.from({ length: headers.length }, () => '');
+    totals[0] = 'Tổng cộng';
+    totals[5] = `${formatNumber(totalExportedPieces)} cái`;
+    totals[6] = formatNumber(totalGood);
+    totals[7] = formatNumber(totalDefective);
+    totals.forEach(value => {
+      totalRow.insertCell().textContent = value;
+    });
+
+    void exportTableToExcel({
+      fileNamePrefix: 'Lich_Su_Phieu_Xuat_Hang_Dan',
+      sheetName: 'Phieu_Xuat_Hang_Dan',
+      table: exportTable,
+      filters: {
+        MaHang: filterProductCode,
+        TuNgay: filterFromDate,
+        DenNgay: filterToDate
+      }
+    });
+  };
   const tableHeaderStyle = {
     padding: '9px 10px',
     backgroundColor: '#f1f5f9',
@@ -1165,7 +1275,31 @@ export default function KnittingExportManager() {
             <input type="date" required value={date} onChange={event => setDate(event.target.value)} style={inputStyle} />
           </label>
           <label style={{ display: 'grid', gap: '5px', fontSize: '12px', fontWeight: 700 }}>
-            Hợp đồng Công ty B cùng mã hàng
+            Tài xế nhận hàng
+            <input
+              type="text"
+              list="knitting-export-driver-suggestions"
+              value={receivingDriver}
+              onChange={event => setReceivingDriver(event.target.value)}
+              placeholder="Tên tài xế hoặc biển số xe"
+              style={inputStyle}
+            />
+            <datalist id="knitting-export-driver-suggestions">
+              {driverSuggestions.map(driver => <option key={driver} value={driver} />)}
+            </datalist>
+          </label>
+          <label style={{ display: 'grid', gap: '5px', fontSize: '12px', fontWeight: 700 }}>
+            HĐ Công ty A
+            <input
+              type="text"
+              readOnly
+              value={parentContract?.contractNo || selectedContract?.parentContractNo || ''}
+              placeholder="Tự động theo HĐ Tổ Đan đã chọn"
+              style={{ ...inputStyle, backgroundColor: '#f8fafc', color: '#475569' }}
+            />
+          </label>
+          <label style={{ display: 'grid', gap: '5px', fontSize: '12px', fontWeight: 700 }}>
+            HĐ CTY · Công ty B cùng mã hàng
             <select
               value={companyBContractId}
               onChange={event => {
@@ -1356,22 +1490,51 @@ export default function KnittingExportManager() {
 
       <section style={{ overflowX: 'auto', border: '1px solid #e2e8f0', borderRadius: '10px', backgroundColor: '#fff' }}>
         <h3 style={{ padding: '14px 16px', margin: 0, color: '#1e293b', fontSize: '15px' }}>Lịch Sử Phiếu Xuất Hàng Đan</h3>
-        <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll"><table style={{ borderCollapse: 'collapse' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
-          <thead><tr>{['Phiếu / Ngày', 'Mã hàng', 'HĐ Công ty A', 'Tổng giao (cái)', 'Đạt', 'Loại', 'Trạng thái kiểm định', 'HĐ đối chiếu B-A', 'Chứng từ', 'Thao tác'].map(label => <th className="whitespace-nowrap" key={label} style={tableHeaderStyle}>{label}</th>)}</tr></thead>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 170px), 1fr))', gap: '8px', padding: '0 14px 12px' }}>
+          <label style={{ display: 'grid', gap: '4px', color: '#334155', fontSize: '12px', fontWeight: 700 }}>
+            Mã hàng
+            <input type="search" value={filterProductCode} onChange={event => setFilterProductCode(event.target.value)} placeholder="Nhập mã hàng" style={inputStyle} />
+          </label>
+          <label style={{ display: 'grid', gap: '4px', color: '#334155', fontSize: '12px', fontWeight: 700 }}>
+            Từ ngày
+            <input type="date" value={filterFromDate} onChange={event => setFilterFromDate(event.target.value)} style={inputStyle} />
+          </label>
+          <label style={{ display: 'grid', gap: '4px', color: '#334155', fontSize: '12px', fontWeight: 700 }}>
+            Đến ngày
+            <input type="date" value={filterToDate} onChange={event => setFilterToDate(event.target.value)} style={inputStyle} />
+          </label>
+          <div style={{ display: 'flex', alignItems: 'end', gap: '8px' }}>
+            <button type="button" onClick={() => {
+              setFilterProductCode('');
+              setFilterFromDate(getToday());
+              setFilterToDate(getToday());
+            }} style={{ minHeight: '38px', padding: '8px 12px', border: '1px solid #cbd5e1', borderRadius: '6px', backgroundColor: '#fff', color: '#334155', fontWeight: 700, cursor: 'pointer' }}>
+              Đặt lại
+            </button>
+            <button type="button" onClick={exportFilteredSlips} style={{ minHeight: '38px', padding: '8px 12px', border: 0, borderRadius: '6px', backgroundColor: '#15803d', color: '#fff', fontWeight: 700, cursor: 'pointer' }}>
+              Xuất Excel
+            </button>
+          </div>
+        </div>
+        <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll"><table style={{ borderCollapse: 'collapse' }} className="min-w-[1400px] divide-y divide-gray-200 text-sm">
+          <thead><tr>{['Phiếu / Ngày', 'Mã hàng', 'HĐ CTY', 'HĐ Công ty A', 'Tài xế nhận hàng', 'Tổng giao (cái)', 'Đạt', 'Loại', 'Trạng thái kiểm định', 'HĐ đối chiếu B-A', 'Ghi chú', 'Chứng từ / Hình ảnh', 'Thao tác'].map(label => <th className="whitespace-nowrap" key={label} style={tableHeaderStyle}>{label}</th>)}</tr></thead>
           <tbody>
-            {allSlips.map(slip => (
+            {filteredSlips.map(slip => (
               <tr key={slip.id} style={{ borderTop: '1px solid #e2e8f0' }}>
                 <td className="whitespace-nowrap" style={{ padding: '10px', whiteSpace: 'nowrap' }}><strong>{slip.slipNo}</strong><br /><small>{formatDate(slip.date)}</small></td>
                 <td className="whitespace-nowrap" style={{ padding: '10px' }}><strong>{slip.productCode}</strong><br /><small>{slip.productName}</small></td>
+                <td className="whitespace-nowrap" style={{ padding: '10px' }}>{slip.companyBContractNo || '—'}</td>
                 <td className="whitespace-nowrap" style={{ padding: '10px' }}>{slip.parentContractNo || '—'}<br /><small>{slip.parentCompanyName || '—'}</small></td>
-                <td className="whitespace-nowrap" style={{ padding: '10px', fontWeight: 700 }}>{formatNumber(Number(slip.totalExportedPieces) ||
-                  ((Number(slip.goodBundles) || 0) + (Number(slip.defectiveBundles) || 0)) * (Number(slip.piecesPerSet) || 1) +
-                  (Number(slip.goodPieces) || 0) + (Number(slip.defectivePieces) || 0))} cái</td>
+                <td className="whitespace-nowrap" style={{ padding: '10px' }}>{slip.receivingDriver || '—'}</td>
+                <td className="whitespace-nowrap" style={{ padding: '10px', fontWeight: 700 }}>{formatNumber(getSlipExportedPieces(slip))} cái</td>
                 <td className="whitespace-nowrap" style={{ padding: '10px', color: '#166534', fontWeight: 700 }}>{slip.is_graded === false ? '—' : <>{formatNumber(slip.goodContractQuantity)} {slip.unit}<br /><small>{getQuantitySummary(slip.goodBundles, slip.goodSizeQuantities, getSlipSizeNames(slip), getSlipPreviousSizeCounts(slip, 'good'))}</small></>}</td>
                 <td className="whitespace-nowrap" style={{ padding: '10px', color: '#b91c1c' }}>{slip.is_graded === false ? '—' : <>{formatNumber(slip.defectiveContractQuantity)} {slip.unit}<br /><small>{getQuantitySummary(slip.defectiveBundles, slip.defectiveSizeQuantities, getSlipSizeNames(slip), getSlipPreviousSizeCounts(slip, 'defective'))}</small></>}</td>
                 <td className="whitespace-nowrap" style={{ padding: '10px', color: slip.is_graded === false ? '#b91c1c' : '#166534', fontWeight: 800 }}>{slip.is_graded === false ? 'Chưa có kết quả' : 'Đã phân loại'}</td>
-                <td className="whitespace-nowrap" style={{ padding: '10px' }}>{slip.companyBContractNo || '—'}</td>
-                <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'center' }}>{slip.attachments?.length || 0}</td>
+                <td className="whitespace-nowrap" style={{ padding: '10px' }}>Công ty B: {slip.companyBContractNo || '—'}<br />Công ty A: {slip.parentContractNo || '—'}</td>
+                <td style={{ padding: '10px', whiteSpace: 'pre-wrap' }}>{slip.note || '—'}</td>
+                <td style={{ padding: '10px' }}>{(slip.attachments || []).length
+                  ? slip.attachments?.map(attachment => <div key={attachment.id}>{attachment.name}</div>)
+                  : '—'}</td>
                 <td className="whitespace-nowrap" style={{ padding: '10px' }}>
                   <div className="slip-action-buttons">
                     <button type="button" className="slip-action-button slip-action-edit" onClick={() => startEdit(slip.id)}>{slip.is_graded === false ? '✏️ Cập nhật Đạt/Loại' : '✏️ Sửa'}</button>
@@ -1383,7 +1546,7 @@ export default function KnittingExportManager() {
                 </td>
               </tr>
             ))}
-            {allSlips.length === 0 && <tr><td className="whitespace-nowrap" colSpan={10} style={{ padding: '20px', textAlign: 'center', color: '#64748b' }}>Chưa có phiếu xuất hàng đan.</td></tr>}
+            {filteredSlips.length === 0 && <tr><td className="whitespace-nowrap" colSpan={13} style={{ padding: '20px', textAlign: 'center', color: '#64748b' }}>Không có phiếu xuất hàng đan phù hợp với bộ lọc.</td></tr>}
           </tbody>
         </table></div>
       </section>

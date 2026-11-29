@@ -377,6 +377,7 @@ export interface KnittingExportSlip {
   defectiveContractQuantity: number;
   is_graded?: boolean;
   totalExportedPieces?: number;
+  receivingDriver?: string;
   note: string;
   attachments?: Array<{
     id: string;
