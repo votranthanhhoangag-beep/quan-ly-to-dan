@@ -1,6 +1,7 @@
 import { Fragment, useMemo, useState } from 'react';
 import { useApp, type ContractItem, type ContractSettlement, type DefectiveGoodsImportSlip, type ExpenseItem, type KnittingExportSlip, type SlipItem } from '../context/AppContext';
 import ExpenseAllocationManager from './ExpenseAllocationManager';
+import { matchesMonthFilter } from '../utils/listFilters';
 
 type ReportTab = 'revenue' | 'expenses' | 'vat';
 
@@ -53,14 +54,9 @@ interface ExpenseGroup {
   contractId?: string;
 }
 
-const getCurrentMonth = () => {
-  const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-};
-
 const formatCurrency = (amount: number) => `${amount.toLocaleString('vi-VN')} đ`;
 const formatNumber = (amount: number) => amount.toLocaleString('vi-VN');
-const isInMonth = (date: string | undefined, month: string) => Boolean(date && date.slice(0, 7) === month);
+const isInMonth = (date: string | undefined, month: string) => matchesMonthFilter(date, month);
 
 const findCompanyContract = (
   contracts: ContractItem[],
@@ -298,7 +294,7 @@ export default function TaxExpenseManager() {
   const { contracts = [], knittingExportSlips = [], defectiveGoodsImportSlips = [], slips = [], expenses = [] } = useApp();
   const [activeTab, setActiveTab] = useState<'overview' | 'allocation'>('overview');
   const [reportTab, setReportTab] = useState<ReportTab>('revenue');
-  const [month, setMonth] = useState(getCurrentMonth);
+  const [month, setMonth] = useState('');
   const revenueRows = useMemo(
     () => getRevenueRows(contracts, knittingExportSlips, month),
     [contracts, knittingExportSlips, month]
@@ -423,6 +419,9 @@ export default function TaxExpenseManager() {
           Kỳ báo cáo
           <input type="month" value={month} onChange={event => setMonth(event.target.value)} style={{ padding: '8px', border: '1px solid #cbd5e1', borderRadius: '6px', color: '#1e293b' }} />
         </label>
+        <button type="button" onClick={() => setMonth('')} style={{ padding: '8px 12px', border: '1px solid #cbd5e1', borderRadius: '6px', backgroundColor: '#fff', color: '#334155', fontWeight: 700, cursor: 'pointer' }}>
+          Đặt lại
+        </button>
       </header>
 
       <nav aria-label="Doanh thu, chi phí và phân bổ" style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
@@ -434,7 +433,10 @@ export default function TaxExpenseManager() {
             key={tab.id}
             type="button"
             aria-pressed={activeTab === tab.id}
-            onClick={() => setActiveTab(tab.id)}
+            onClick={() => {
+              setActiveTab(tab.id);
+              setMonth('');
+            }}
             style={{ padding: '10px 16px', border: 0, borderRadius: '7px', backgroundColor: activeTab === tab.id ? '#1d4ed8' : '#e2e8f0', color: activeTab === tab.id ? '#fff' : '#334155', fontWeight: 800, cursor: 'pointer' }}
           >
             {tab.label}
@@ -545,7 +547,10 @@ export default function TaxExpenseManager() {
             key={tab.id}
             type="button"
             aria-pressed={reportTab === tab.id}
-            onClick={() => setReportTab(tab.id)}
+            onClick={() => {
+              setReportTab(tab.id);
+              setMonth('');
+            }}
             style={{ padding: '10px 16px', border: 0, borderRadius: '7px', backgroundColor: reportTab === tab.id ? '#1d4ed8' : '#e2e8f0', color: reportTab === tab.id ? '#fff' : '#334155', fontWeight: 800, cursor: 'pointer' }}
           >
             {tab.label}

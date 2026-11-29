@@ -4,6 +4,7 @@ import { useApp } from '../context/AppContext';
 import { usePersistentFormDraft } from '../hooks/usePersistentFormDraft';
 import { getLatestMaterialUnitPrice, normalizeMaterialSearch } from '../utils/materialSearch';
 import { exportTableToExcel } from '../utils/exportExcel';
+import { normalizeFilterDate, normalizeFilterText } from '../utils/listFilters';
 
 interface RepairFormLine {
   id: string;
@@ -413,8 +414,8 @@ export default function InventoryStockReport() {
     [defectiveGoodsImportSlipsData]
   );
   const expenses = useMemo(() => Array.isArray(expensesData) ? expensesData.filter(Boolean) : [], [expensesData]);
-  const [reportStartDate, setReportStartDate] = useState(() => `${getToday().slice(0, 7)}-01`);
-  const [reportEndDate, setReportEndDate] = useState(getToday);
+  const [reportStartDate, setReportStartDate] = useState('');
+  const [reportEndDate, setReportEndDate] = useState('');
   const [productCodeFilter, setProductCodeFilter] = useState('');
   const stockTableRef = useRef<HTMLTableElement | null>(null);
   const [activeReportTab, setActiveReportTab] = useState<InventoryReportTab>('stock');
@@ -1051,7 +1052,7 @@ export default function InventoryStockReport() {
     contracts.forEach(contract => {
       const sizeCount = getPiecesPerSet(contract.productCode);
       (Array.isArray(contract.receivedGoodsLogs) ? contract.receivedGoodsLogs : []).filter(Boolean).forEach(log => {
-        const date = String(log.receivedDate || '').slice(0, 10);
+        const date = normalizeFilterDate(log.receivedDate);
         const beforePeriod = Boolean(periodStart && (!date || date < periodStart));
         if (periodEnd && date && date > periodEnd) return;
         const bucket = beforePeriod ? buckets.opening : buckets.incoming;
@@ -1105,7 +1106,7 @@ export default function InventoryStockReport() {
     repairSlips
       .filter(slip => {
         if (String(slip.id) === String(excludeRepairId ?? '')) return false;
-        const repairDate = String(slip.date || '').slice(0, 10);
+        const repairDate = normalizeFilterDate(slip.date);
         return !periodEnd || !repairDate || repairDate <= periodEnd;
       })
       .forEach(slip => {
@@ -1195,7 +1196,7 @@ export default function InventoryStockReport() {
       ordinaryQuantity: number;
     }> = [];
     knittingExportSlips.forEach(slip => {
-      const date = String(slip.date || '').slice(0, 10);
+      const date = normalizeFilterDate(slip.date);
       const beforePeriod = Boolean(periodStart && (!date || date < periodStart));
       if (periodEnd && date && date > periodEnd) return;
       const bucket = beforePeriod ? buckets.opening : buckets.outgoing;
@@ -1256,7 +1257,7 @@ export default function InventoryStockReport() {
       const sourceKey = `${String(slip.sourceContractId)}::${String(slip.sourceReceiptId)}`;
       // The inspection already moves this quantity into defective stock; this slip only tracks its repair flow.
       if (gradedSourceKeys.has(sourceKey)) return;
-      const date = String(slip.date || '').slice(0, 10);
+      const date = normalizeFilterDate(slip.date);
       const beforePeriod = Boolean(periodStart && (!date || date < periodStart));
       if (periodEnd && date && date > periodEnd) return;
       const bucket = beforePeriod ? buckets.opening : buckets.incoming;
@@ -1286,7 +1287,7 @@ export default function InventoryStockReport() {
     });
 
     companyFrameReturnSlips.forEach(slip => {
-      const date = String(slip.date || '').slice(0, 10);
+      const date = normalizeFilterDate(slip.date);
       const beforePeriod = Boolean(periodStart && (!date || date < periodStart));
       if (periodEnd && date && date > periodEnd) return;
       const bucket = beforePeriod ? buckets.opening : buckets.outgoing;
@@ -1327,7 +1328,7 @@ export default function InventoryStockReport() {
     });
 
     repairSlips.filter(slip => String(slip.id) !== String(excludeRepairId ?? '')).forEach(slip => {
-      const date = String(slip.date || '').slice(0, 10);
+      const date = normalizeFilterDate(slip.date);
       const beforePeriod = Boolean(periodStart && (!date || date < periodStart));
       if (periodEnd && date && date > periodEnd) return;
       const bucket = beforePeriod ? buckets.opening : buckets.outgoing;
@@ -1357,7 +1358,7 @@ export default function InventoryStockReport() {
     });
 
     repairReceiptSlips.forEach(slip => {
-      const date = String(slip.date || '').slice(0, 10);
+      const date = normalizeFilterDate(slip.date);
       const beforePeriod = Boolean(periodStart && (!date || date < periodStart));
       if (periodEnd && date && date > periodEnd) return;
       const bucket = beforePeriod ? buckets.opening : buckets.incoming;
@@ -1430,8 +1431,8 @@ export default function InventoryStockReport() {
         return repairReceipt?.date ? [String(repairReceipt.date)] : [];
       });
       const sourceDate = sourceDates.length > 0
-        ? sourceDates[0].slice(0, 10)
-        : String(slip.date || '').slice(0, 10);
+        ? normalizeFilterDate(sourceDates[0])
+        : normalizeFilterDate(slip.date);
       return sourceDate && sourceDate < periodStart ? buckets.opening : buckets.incoming;
     };
 
@@ -1554,9 +1555,9 @@ export default function InventoryStockReport() {
     () => buildStock(editingSlipId ?? undefined, '', ''),
     [buildStock, editingSlipId]
   );
+  const normalizedProductCode = normalizeFilterText(productCodeFilter);
   const displayedReportRows = report.rows.filter(row => {
-    if (!row.productCode.toLocaleLowerCase('vi')
-      .includes(productCodeFilter.trim().toLocaleLowerCase('vi'))) return false;
+    if (!normalizeFilterText(row.productCode).includes(normalizedProductCode)) return false;
     const endingQualified = Object.values(row.endingQualifiedSizes)
       .reduce((sum, quantity) => sum + quantity, 0);
     const endingDefective = Object.values(row.endingDefectiveSizes)
@@ -2514,7 +2515,12 @@ export default function InventoryStockReport() {
             type="button"
             role="tab"
             aria-selected={activeReportTab === tab}
-            onClick={() => setActiveReportTab(tab)}
+            onClick={() => {
+              setActiveReportTab(tab);
+              setReportStartDate('');
+              setReportEndDate('');
+              setProductCodeFilter('');
+            }}
             style={{
               padding: '9px 14px',
               border: 0,
@@ -2545,14 +2551,9 @@ export default function InventoryStockReport() {
               Từ ngày
               <input
                 type="date"
-                required
                 value={reportStartDate}
-                max={reportEndDate}
                 onChange={event => {
-                  const value = event.target.value;
-                  if (!value) return;
-                  setReportStartDate(value);
-                  if (value > reportEndDate) setReportEndDate(value);
+                  setReportStartDate(event.target.value);
                 }}
                 style={inputStyle}
               />
@@ -2561,18 +2562,24 @@ export default function InventoryStockReport() {
               Đến ngày
               <input
                 type="date"
-                required
                 value={reportEndDate}
-                min={reportStartDate}
                 onChange={event => {
-                  const value = event.target.value;
-                  if (!value) return;
-                  setReportEndDate(value);
-                  if (value < reportStartDate) setReportStartDate(value);
+                  setReportEndDate(event.target.value);
                 }}
                 style={inputStyle}
               />
             </label>
+            <button
+              type="button"
+              onClick={() => {
+                setReportStartDate('');
+                setReportEndDate('');
+                setProductCodeFilter('');
+              }}
+              style={{ padding: '8px 12px', border: '1px solid #cbd5e1', borderRadius: '6px', backgroundColor: '#fff', color: '#334155', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}
+            >
+              Đặt lại
+            </button>
             <button
               type="button"
               aria-label="Xuất Excel"

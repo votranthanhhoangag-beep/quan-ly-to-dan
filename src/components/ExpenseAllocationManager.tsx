@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { ExpenseAllocation, ExpenseItem } from '../context/AppContext';
 import { useApp } from '../context/AppContext';
+import { matchesMonthFilter } from '../utils/listFilters';
 
 type CostOption = {
   id: string;
@@ -8,11 +9,6 @@ type CostOption = {
   searchText: string;
   date: string;
   amount: number;
-};
-
-const getCurrentMonth = () => {
-  const date = new Date();
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
 };
 
 const formatCurrency = (amount: number) => `${amount.toLocaleString('vi-VN')} đ`;
@@ -68,17 +64,7 @@ const normalizeSearchText = (value: string) => value
   .replace(/[\u0300-\u036f]/g, '')
   .replace(/đ/g, 'd');
 
-const getMonthKey = (date: string | undefined) => {
-  if (!date) return '';
-  const isoDate = date.match(/^(\d{4})-(\d{2})/);
-  if (isoDate) return `${isoDate[1]}-${isoDate[2]}`;
-  const vietnameseDate = date.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
-  return vietnameseDate
-    ? `${vietnameseDate[3]}-${vietnameseDate[2].padStart(2, '0')}`
-    : '';
-};
-
-const isInMonth = (date: string | undefined, month: string) => getMonthKey(date) === month;
+const isInMonth = (date: string | undefined, month: string) => matchesMonthFilter(date, month);
 
 const getExpenseOptions = (expenses: ExpenseItem[], month: string): CostOption[] =>
   expenses
@@ -146,7 +132,7 @@ const getExpenseOptions = (expenses: ExpenseItem[], month: string): CostOption[]
 
 export default function ExpenseAllocationManager() {
   const { contracts = [], expenses = [], expenseAllocations = [], saveExpenseAllocation } = useApp();
-  const [month, setMonth] = useState(getCurrentMonth);
+  const [month, setMonth] = useState('');
   const [query, setQuery] = useState('');
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [selectedCostId, setSelectedCostId] = useState('');
@@ -243,7 +229,7 @@ export default function ExpenseAllocationManager() {
       <header style={{ padding: '18px', border: '1px solid #e2e8f0', borderRadius: '10px', background: '#fff' }}>
         <h2 style={{ margin: 0, color: '#0f172a', fontSize: '20px' }}>Phân Bổ Chi Phí</h2>
         <p style={{ margin: '6px 0 0', color: '#64748b', fontSize: '13px' }}>
-          Chọn khoản chi trong kỳ, phân bổ theo tỷ trọng giá trị hợp đồng hoặc nhập số tiền tùy chỉnh.
+          Chọn khoản chi, có thể giới hạn theo kỳ; phân bổ theo tỷ trọng giá trị hợp đồng hoặc nhập số tiền tùy chỉnh.
         </p>
       </header>
 
@@ -252,7 +238,6 @@ export default function ExpenseAllocationManager() {
           <label style={{ display: 'grid', gap: '6px', color: '#334155', fontSize: '13px', fontWeight: 700 }}>
             Kỳ chi phí
             <input type="month" value={month} onChange={event => {
-              if (!event.target.value) return;
               setMonth(event.target.value);
               setSelectedCostId('');
               setQuery('');
@@ -261,6 +246,16 @@ export default function ExpenseAllocationManager() {
               setSelectedContractIds(null);
             }} style={{ padding: '9px', border: '1px solid #cbd5e1', borderRadius: '6px' }} />
           </label>
+          <button type="button" onClick={() => {
+            setMonth('');
+            setSelectedCostId('');
+            setQuery('');
+            setDraftAmounts({});
+            setIsSearchOpen(false);
+            setSelectedContractIds(null);
+          }} style={{ alignSelf: 'end', padding: '9px 12px', border: '1px solid #cbd5e1', borderRadius: '6px', background: '#fff', color: '#334155', fontWeight: 700, cursor: 'pointer' }}>
+            Đặt lại
+          </button>
           <div style={{ position: 'relative', display: 'grid', gap: '6px', color: '#334155', fontSize: '13px', fontWeight: 700 }}>
             <label htmlFor="expense-allocation-search">Tìm kiếm và chọn khoản chi</label>
             <input
@@ -385,7 +380,7 @@ export default function ExpenseAllocationManager() {
       </section>
 
       <section style={{ padding: '18px', border: '1px solid #e2e8f0', borderRadius: '10px', background: '#fff' }}>
-        <h3 style={{ margin: '0 0 12px', color: '#1e293b', fontSize: '15px' }}>Phân bổ đã lưu trong kỳ</h3>
+        <h3 style={{ margin: '0 0 12px', color: '#1e293b', fontSize: '15px' }}>Phân bổ đã lưu{month ? ' trong kỳ' : ''}</h3>
         <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll" style={{ overflowX: 'auto' }}>
           <table style={{ borderCollapse: 'collapse' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
             <thead>

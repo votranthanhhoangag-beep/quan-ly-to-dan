@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import ImageUploader from './ImageUploader';
 import { useApp } from '../context/AppContext';
+import { normalizeFilterText } from '../utils/listFilters';
 
 interface DefectiveRepairSlip {
   id: number;
@@ -35,10 +36,12 @@ export default function DefectiveRepairManager() {
   const [note, setNote] = useState('');
   const [images, setImages] = useState<string[]>([]);
 
+  const normalizedSearchKey = normalizeFilterText(searchKey);
   const suggestedArtisanExports = frameExports ? frameExports.filter(item =>
-    item.artisanName.toLowerCase().includes(searchKey.toLowerCase()) ||
-    item.contractNo.toLowerCase().includes(searchKey.toLowerCase()) ||
-    item.productCode.toLowerCase().includes(searchKey.toLowerCase())
+    !normalizedSearchKey ||
+    normalizeFilterText(item.artisanName).includes(normalizedSearchKey) ||
+    normalizeFilterText(item.contractNo).includes(normalizedSearchKey) ||
+    normalizeFilterText(item.productCode).includes(normalizedSearchKey)
   ) : [];
 
   const handleSelectArtisanRecord = (exportId: string) => {
@@ -113,15 +116,19 @@ export default function DefectiveRepairManager() {
           <h3 style={{ fontSize: '14px', fontWeight: 'bold', marginBottom: '12px', color: '#0369a1' }}>
             ➕ Giao Hàng Lỗi Cho Hộ Đan Sửa Lại
           </h3>
-          <div style={{ marginBottom: '12px' }}>
-            <label style={{ display: 'block', fontSize: '12px', fontWeight: 'bold', marginBottom: '4px' }}>🔍 Tìm kiếm tên Hộ đan hoặc Số HĐ gốc:</label>
+          <div style={{ display: 'flex', alignItems: 'end', gap: '8px', marginBottom: '12px' }}>
+            <label style={{ display: 'grid', flex: 1, gap: '4px', fontSize: '12px', fontWeight: 'bold' }}>🔍 Tìm kiếm tên Hộ đan hoặc Số HĐ gốc:
             <input 
               type="text"
               placeholder="Nhập tên hộ đan hoặc số hợp đồng..."
               value={searchKey}
               onChange={e => setSearchKey(e.target.value)}
-              style={{ width: '100%', padding: '9px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12px', background: '#fff' }}
+              style={{ width: '100%', boxSizing: 'border-box', padding: '9px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12px', background: '#fff' }}
             />
+            </label>
+            <button type="button" onClick={() => setSearchKey('')} style={{ padding: '9px 12px', border: '1px solid #cbd5e1', borderRadius: '6px', background: '#fff', color: '#334155', fontWeight: 700, cursor: 'pointer' }}>
+              Đặt lại
+            </button>
           </div>
 
           <div style={{ marginBottom: '12px' }}>

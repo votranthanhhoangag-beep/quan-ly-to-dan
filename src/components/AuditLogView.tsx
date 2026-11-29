@@ -20,7 +20,7 @@ const formatTimestamp = (value: string) => {
 };
 
 export default function AuditLogView() {
-  const [selectedDate, setSelectedDate] = useState(() => toDateInputValue(new Date()));
+  const [selectedDate, setSelectedDate] = useState('');
   const [logs, setLogs] = useState<AuditLogEntry[]>([]);
   const [serverError, setServerError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -69,18 +69,24 @@ export default function AuditLogView() {
       <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
         <div>
           <h2 style={{ margin: '0 0 5px', color: '#0f172a', fontSize: '21px' }}>Lịch sử thao tác hệ thống</h2>
-          <p style={{ margin: 0, color: '#64748b', fontSize: '13px' }}>Nhật ký trong ngày được truy vấn trực tiếp từ Supabase, mới nhất trước.</p>
+          <p style={{ margin: 0, color: '#64748b', fontSize: '13px' }}>Nhật ký được truy vấn trực tiếp từ Supabase, mới nhất trước; có thể chọn ngày để lọc.</p>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
           <label htmlFor="audit-log-date" style={{ color: '#334155', fontSize: '13px', fontWeight: 700 }}>Ngày:</label>
           <input
             id="audit-log-date"
             type="date"
-            required
             value={selectedDate}
             onChange={event => setSelectedDate(event.target.value)}
             style={{ minHeight: '36px', padding: '6px 8px', border: '1px solid #cbd5e1', borderRadius: '6px', color: '#334155' }}
           />
+          <button
+            type="button"
+            onClick={() => setSelectedDate('')}
+            style={dateButtonStyle}
+          >
+            Tất cả
+          </button>
           <button
             type="button"
             onClick={() => selectRelativeDate(0)}

@@ -7,6 +7,7 @@ import { filterPhoneDigits, isValidVietnamMobileNumber } from '../utils/vietnamP
 import { getTodayDateString, isValidDebtDueDate } from '../utils/contractDebt';
 import { logDailyAction } from '../utils/logger';
 import { exportTableToExcel } from '../utils/exportExcel';
+import { matchesDateRange } from '../utils/listFilters';
 
 interface ExpenseFormRow {
   id: string;
@@ -68,16 +69,6 @@ const formatExpenseDate = (value: string | undefined) => {
   const parsedDate = new Date(value);
   if (Number.isNaN(parsedDate.getTime())) return value;
   return `${String(parsedDate.getDate()).padStart(2, '0')}/${String(parsedDate.getMonth() + 1).padStart(2, '0')}/${parsedDate.getFullYear()}`;
-};
-const getExpenseDateKey = (value: string | undefined) => {
-  if (!value) return '';
-  const isoDate = value.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (isoDate) return `${isoDate[1]}-${isoDate[2]}-${isoDate[3]}`;
-  const localDate = value.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
-  if (localDate) return `${localDate[3]}-${localDate[2]}-${localDate[1]}`;
-  const parsedDate = new Date(value);
-  if (Number.isNaN(parsedDate.getTime())) return '';
-  return `${parsedDate.getFullYear()}-${String(parsedDate.getMonth() + 1).padStart(2, '0')}-${String(parsedDate.getDate()).padStart(2, '0')}`;
 };
 const parseAmount = (value: string) => Number(value.replace(/,/g, ''));
 const calculateExpenseLineTotal = (quantity: string | number, unitPrice: string | number) => {
@@ -174,8 +165,8 @@ export const ExpenseForm = () => {
     (expense): expense is ExpenseItem => expense !== null && typeof expense === 'object'
   ), [expenses]);
   const [expenseCodeFilter, setExpenseCodeFilter] = useState('');
-  const [expenseFromDate, setExpenseFromDate] = useState(() => getTodayDateString());
-  const [expenseToDate, setExpenseToDate] = useState(() => getTodayDateString());
+  const [expenseFromDate, setExpenseFromDate] = useState('');
+  const [expenseToDate, setExpenseToDate] = useState('');
   const expenseTableRef = useRef<HTMLTableElement>(null);
   const expenseProductCodes = useMemo(() => [...new Set(safeExpenses.flatMap(expense =>
     Array.isArray(expense.items)
@@ -185,20 +176,16 @@ export const ExpenseForm = () => {
   const filteredExpenses = useMemo(() => {
     const normalizedCode = expenseCodeFilter.trim().toLocaleUpperCase('vi');
     return safeExpenses.filter(expense => {
-      const dateKey = getExpenseDateKey(expense.date);
       const matchesCode = !normalizedCode || (Array.isArray(expense.items) && expense.items.some(item =>
         item.sourceCode?.trim().toLocaleUpperCase('vi') === normalizedCode
       ));
-      const matchesFromDate = !expenseFromDate || (dateKey !== '' && dateKey >= expenseFromDate);
-      const matchesToDate = !expenseToDate || (dateKey !== '' && dateKey <= expenseToDate);
-      return matchesCode && matchesFromDate && matchesToDate;
+      return matchesCode && matchesDateRange(expense.date, expenseFromDate, expenseToDate);
     });
   }, [safeExpenses, expenseCodeFilter, expenseFromDate, expenseToDate]);
   const resetExpenseFilters = () => {
-    const today = getTodayDateString();
     setExpenseCodeFilter('');
-    setExpenseFromDate(today);
-    setExpenseToDate(today);
+    setExpenseFromDate('');
+    setExpenseToDate('');
   };
   const exportFilteredExpenses = () => {
     const table = expenseTableRef.current;

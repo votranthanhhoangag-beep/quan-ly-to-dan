@@ -6,6 +6,7 @@ import { getLatestMaterialUnitPrice, matchesMaterialNameSearch } from '../utils/
 import { usePersistentFormDraft } from '../hooks/usePersistentFormDraft';
 import { useAuth } from '../context/AuthContext';
 import { logDailyAction } from '../utils/logger';
+import { matchesMonthFilter, normalizeFilterText } from '../utils/listFilters';
 
 type MaterialUnit = string;
 
@@ -196,14 +197,18 @@ export default function InventoryManager({
   ]);
 
   const [activeTab, setActiveTab] = useState<'ALL' | 'NK_KHUNG' | 'NK' | 'KS_INCOMPLETE' | 'FRAME_STOCK'>(initialTab);
+  const [filterDate, setFilterDate] = useState<string>('');
+  const [filterKeyword, setFilterKeyword] = useState<string>('');
+  useEffect(() => {
+    setFilterDate('');
+    setFilterKeyword('');
+  }, [activeTab]);
   useEffect(() => {
     if (isWarehouseUser) {
       setActiveTab('FRAME_STOCK');
       setShowForm(false);
     }
   }, [isWarehouseUser]);
-  const [filterDate, setFilterDate] = useState<string>('');
-  const [filterKeyword, setFilterKeyword] = useState<string>('');
   const [weavingGroupQuery, setWeavingGroupQuery] = useState<string>('');
   const [isSupplementalFrameReceipt, setIsSupplementalFrameReceipt] = useState(false);
   const [historyContract, setHistoryContract] = useState<any | null>(null);
@@ -1044,19 +1049,16 @@ const handleSaveTransaction = (e: React.FormEvent) => {
     if (activeTab === 'NK_KHUNG' && !isKhungItem(item)) return false;
     if (activeTab === 'NK' && !isNKItem(item)) return false;
 
-    if (filterDate && !String(item.date || '').includes(filterDate)) return false;
-
-    if (filterKeyword) {
-      const kw = filterKeyword.toLowerCase();
-      return (
-        String(item.slipNo || '').toLowerCase().includes(kw) ||
-        String(item.productCode || '').toLowerCase().includes(kw) ||
-        String(item.productName || '').toLowerCase().includes(kw) ||
-        String(item.partnerName || item.partner || '').toLowerCase().includes(kw) ||
-        String(item.contractNo || '').toLowerCase().includes(kw)
-      );
-    }
-    return true;
+    if (!matchesMonthFilter(item.date, filterDate)) return false;
+    const keyword = normalizeFilterText(filterKeyword);
+    if (!keyword) return true;
+    return [
+      item.slipNo,
+      item.productCode,
+      item.productName,
+      item.partnerName || item.partner,
+      item.contractNo
+    ].some(value => normalizeFilterText(value).includes(keyword));
   });
 
   return (
@@ -1620,6 +1622,9 @@ const handleSaveTransaction = (e: React.FormEvent) => {
               onChange={e => setFilterKeyword(e.target.value)}
               style={{ padding: '6px 12px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '13px', width: '220px' }}
             />
+            <button type="button" onClick={() => { setFilterDate(''); setFilterKeyword(''); }} style={{ padding: '6px 12px', border: '1px solid #cbd5e1', borderRadius: '6px', background: '#fff', color: '#334155', fontWeight: 700, cursor: 'pointer' }}>
+              Đặt lại
+            </button>
           </div>
         </div>
 

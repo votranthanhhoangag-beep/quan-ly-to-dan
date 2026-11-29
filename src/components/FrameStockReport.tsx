@@ -2,27 +2,18 @@ import { useMemo, useRef, useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { getFrameStockRows } from '../utils/frameStock';
 import { exportTableToExcel } from '../utils/exportExcel';
+import { normalizeFilterText } from '../utils/listFilters';
 import FrameCompanyReturnManager from './FrameCompanyReturnManager';
 
 const PAGE_SIZE = 30;
-
-const currentMonth = () => {
-  const date = new Date();
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
-};
-
-const currentDate = () => {
-  const date = new Date();
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-};
 
 const formatNumber = (value: number) =>
   value.toLocaleString('vi-VN', { maximumFractionDigits: 2 });
 
 export default function FrameStockReport() {
   const { products = [], contracts = [], slips = [] } = useApp();
-  const [startDate, setStartDate] = useState(() => `${currentMonth()}-01`);
-  const [endDate, setEndDate] = useState(currentDate);
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
   const [productCodeFilter, setProductCodeFilter] = useState('');
   const [activeTab, setActiveTab] = useState<'stock' | 'company-return'>('stock');
   const [page, setPage] = useState(1);
@@ -31,8 +22,9 @@ export default function FrameStockReport() {
     () => getFrameStockRows(products, contracts, slips, startDate, endDate),
     [products, contracts, endDate, startDate, slips]
   );
+  const normalizedProductCode = normalizeFilterText(productCodeFilter);
   const filteredRows = rows.filter(row =>
-    row.productCode.toLocaleLowerCase('vi').includes(productCodeFilter.trim().toLocaleLowerCase('vi'))
+    normalizeFilterText(row.productCode).includes(normalizedProductCode)
   );
   const pageCount = Math.max(1, Math.ceil(filteredRows.length / PAGE_SIZE));
   const currentPage = Math.min(page, pageCount);
@@ -46,15 +38,11 @@ export default function FrameStockReport() {
     closing: result.closing + row.closing
   }), { opening: 0, inbound: 0, outbound: 0, closing: 0 });
   const handleStartDateChange = (value: string) => {
-    if (!value) return;
     setStartDate(value);
-    if (value > endDate) setEndDate(value);
     setPage(1);
   };
   const handleEndDateChange = (value: string) => {
-    if (!value) return;
     setEndDate(value);
-    if (value < startDate) setStartDate(value);
     setPage(1);
   };
   const handleProductCodeChange = (value: string) => {
@@ -74,7 +62,13 @@ export default function FrameStockReport() {
             type="button"
             role="tab"
             aria-selected={activeTab === tab}
-            onClick={() => setActiveTab(tab)}
+            onClick={() => {
+              setActiveTab(tab);
+              setStartDate('');
+              setEndDate('');
+              setProductCodeFilter('');
+              setPage(1);
+            }}
             style={{
               padding: '9px 14px',
               border: 0,
@@ -112,12 +106,24 @@ export default function FrameStockReport() {
           </label>
           <label style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#334155', fontWeight: 600 }}>
             Từ ngày
-            <input type="date" required value={startDate} max={endDate} onChange={event => handleStartDateChange(event.target.value)} style={{ padding: '8px', border: '1px solid #cbd5e1', borderRadius: '6px' }} />
+          <input type="date" value={startDate} onChange={event => handleStartDateChange(event.target.value)} style={{ padding: '8px', border: '1px solid #cbd5e1', borderRadius: '6px' }} />
           </label>
           <label style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#334155', fontWeight: 600 }}>
             Đến ngày
-            <input type="date" required value={endDate} min={startDate} onChange={event => handleEndDateChange(event.target.value)} style={{ padding: '8px', border: '1px solid #cbd5e1', borderRadius: '6px' }} />
+          <input type="date" value={endDate} onChange={event => handleEndDateChange(event.target.value)} style={{ padding: '8px', border: '1px solid #cbd5e1', borderRadius: '6px' }} />
           </label>
+          <button
+          type="button"
+          onClick={() => {
+            setStartDate('');
+            setEndDate('');
+            setProductCodeFilter('');
+            setPage(1);
+          }}
+          style={{ padding: '8px 12px', border: '1px solid #cbd5e1', borderRadius: '6px', backgroundColor: '#fff', color: '#334155', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}
+          >
+          Đặt lại
+          </button>
           <button
             type="button"
             aria-label="Xuất Excel"

@@ -52,7 +52,7 @@ const formatTimestamp = (value: string) =>
 
 export default function DailyLogTab() {
   const { user } = useAuth();
-  const [selectedDate, setSelectedDate] = useState(getLocalDateInputValue);
+  const [selectedDate, setSelectedDate] = useState('');
   const [logs, setLogs] = useState<DailyLog[]>([]);
   const [loadedDate, setLoadedDate] = useState<string | null>(null);
   const [note, setNote] = useState('');
@@ -64,19 +64,30 @@ export default function DailyLogTab() {
     try {
       if (!supabase) throw new Error('Supabase chưa được cấu hình.');
       if (!user?.id) throw new Error('Không xác định được tài khoản đang đăng nhập.');
-      const { start, end } = getSelectedDayRange(dateValue);
-      const { data, error: queryError } = await supabase
-        .from('daily_logs')
-        .select('id, user_id, user_email, action_type, title, description, reference_id, created_at')
-        .eq('user_id', user.id)
-        .gte('created_at', start)
-        .lt('created_at', end)
-        .order('created_at', { ascending: false })
-        .abortSignal(AbortSignal.timeout(8000));
+      const selectedDayRange = dateValue ? getSelectedDayRange(dateValue) : null;
+      const pageSize = 1000;
+      const allLogs: DailyLog[] = [];
+      for (let offset = 0; ; offset += pageSize) {
+        let query = supabase
+          .from('daily_logs')
+          .select('id, user_id, user_email, action_type, title, description, reference_id, created_at')
+          .eq('user_id', user.id);
+        if (selectedDayRange) {
+          query = query
+            .gte('created_at', selectedDayRange.start)
+            .lt('created_at', selectedDayRange.end);
+        }
+        const { data, error: queryError } = await query
+          .order('created_at', { ascending: false })
+          .range(offset, offset + pageSize - 1)
+          .abortSignal(AbortSignal.timeout(8000));
+        if (queryError) throw queryError;
+        allLogs.push(...((data || []) as DailyLog[]));
+        if (!data || data.length < pageSize) break;
+      }
 
-      if (queryError) throw queryError;
       if (isActive()) {
-        setLogs((data || []) as DailyLog[]);
+        setLogs(allLogs);
         setLoadError(null);
         setLoadedDate(dateValue);
       }
@@ -125,7 +136,7 @@ export default function DailyLogTab() {
           action_type: 'CUSTOM_NOTE',
           title: 'Ghi chú công việc thủ công',
           description,
-          created_at: getSelectedDateTimestamp(selectedDate)
+          created_at: getSelectedDateTimestamp(selectedDate || getLocalDateInputValue())
         })
         .select('id, user_id, user_email, action_type, title, description, reference_id, created_at')
         .single();
@@ -148,18 +159,27 @@ export default function DailyLogTab() {
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">Nhật ký công việc</h1>
-          <p className="mt-1 text-sm text-slate-600">Theo dõi các phiếu phát sinh và ghi chú trong ngày.</p>
+          <p className="mt-1 text-sm text-slate-600">Theo dõi các phiếu phát sinh và ghi chú; chọn ngày để lọc nhật ký.</p>
         </div>
-        <label className="grid gap-1 text-sm font-semibold text-slate-700">
-          Chọn ngày
-          <input
-            type="date"
-            value={selectedDate}
-            max={getLocalDateInputValue()}
-            onChange={event => setSelectedDate(event.target.value)}
-            className="min-h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm shadow-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200"
-          />
-        </label>
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="grid gap-1 text-sm font-semibold text-slate-700">
+            Chọn ngày
+            <input
+              type="date"
+              value={selectedDate}
+              max={getLocalDateInputValue()}
+              onChange={event => setSelectedDate(event.target.value)}
+              className="min-h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm shadow-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200"
+            />
+          </label>
+          <button
+            type="button"
+            onClick={() => setSelectedDate('')}
+            className="min-h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 shadow-sm"
+          >
+            Tất cả
+          </button>
+        </div>
       </header>
 
       <form onSubmit={event => void submitNote(event)} className="grid gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">

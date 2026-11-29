@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { normalizeFilterText } from '../utils/listFilters';
 
 interface ArtisanExportRecord {
   artisanName: string;
@@ -165,10 +166,12 @@ export default function ArtisanImportManager() {
   };
 
   // Lọc tìm kiếm theo Mã hàng hoặc Tên Hộ đan
-  const filteredSlips = importSlips.filter(s => 
-    s.artisanName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    s.productCode.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    s.contractNoB.toLowerCase().includes(searchTerm.toLowerCase())
+  const normalizedSearchTerm = normalizeFilterText(searchTerm);
+  const filteredSlips = importSlips.filter(s =>
+    !normalizedSearchTerm ||
+    normalizeFilterText(s.artisanName).includes(normalizedSearchTerm) ||
+    normalizeFilterText(s.productCode).includes(normalizedSearchTerm) ||
+    normalizeFilterText(s.contractNoB).includes(normalizedSearchTerm)
   );
 
   return (
@@ -187,14 +190,17 @@ export default function ArtisanImportManager() {
       </div>
 
       {/* TÌM KIẾM THEO MÃ HÀNG HOẶC TÊN HỘ ĐAN */}
-      <div style={{ marginBottom: '14px' }}>
+      <div style={{ display: 'flex', gap: '8px', marginBottom: '14px' }}>
         <input 
           type="text"
           placeholder="🔍 Tìm kiếm theo Mã hàng hoặc Tên Hộ đan..."
           value={searchTerm}
           onChange={(e) => setSearchTerm(e.target.value)}
-          style={{ width: '100%', padding: '10px 12px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '13px', background: '#f8fafc' }}
+          style={{ flex: 1, minWidth: 0, padding: '10px 12px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '13px', background: '#f8fafc' }}
         />
+        <button type="button" onClick={() => setSearchTerm('')} style={{ padding: '8px 12px', border: '1px solid #cbd5e1', borderRadius: '6px', background: '#fff', color: '#334155', fontWeight: 700, cursor: 'pointer' }}>
+          Đặt lại
+        </button>
       </div>
 
       {/* FORM LẬP PHIẾU NHẬP HÀNG ĐAN */}

@@ -10,6 +10,7 @@ import { ImageCaptureInput } from './ImageCaptureInput';
 import { saveDataStore } from '../services/supabaseDataService';
 import { ErrorBoundary } from './ErrorBoundary';
 import { exportTableToExcel } from '../utils/exportExcel';
+import { matchesDateRange, normalizeFilterText } from '../utils/listFilters';
 
 type MaterialUnit = string;
 
@@ -241,11 +242,6 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
   
   const today = new Date();
   const minDateString = today.toISOString().split('T')[0];
-  const contractFilterTodayString = [
-    today.getFullYear(),
-    String(today.getMonth() + 1).padStart(2, '0'),
-    String(today.getDate()).padStart(2, '0')
-  ].join('-');
 
   // Hàm chuyển đổi ngày an toàn cho thẻ input type="date" (luôn trả về YYYY-MM-DD)
   const formatInputDate = (dateVal: unknown) => {
@@ -391,7 +387,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
 
   // Filter state
   const [frameSearchKw, setFrameSearchKw] = useState<string>('');
-  const [frameStatusFilter, setFrameStatusFilter] = useState<'ALL' | 'INCOMPLETE' | 'COMPLETED'>('INCOMPLETE');
+  const [frameStatusFilter, setFrameStatusFilter] = useState<'ALL' | 'INCOMPLETE' | 'COMPLETED'>('ALL');
   const [frameExportContract, setFrameExportContract] = useState<any | null>(null);
   const [frameExportDate, setFrameExportDate] = useState<string>(minDateString);
   const [frameExportQty, setFrameExportQty] = useState<string>('');
@@ -546,8 +542,8 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
 
   const [searchKeyword, setSearchKeyword] = useState<string>('');
   const [productCodeFilter, setProductCodeFilter] = useState('');
-  const [contractFromDate, setContractFromDate] = useState(contractFilterTodayString);
-  const [contractToDate, setContractToDate] = useState(contractFilterTodayString);
+  const [contractFromDate, setContractFromDate] = useState('');
+  const [contractToDate, setContractToDate] = useState('');
   const contractTableRef = useRef<HTMLTableElement | null>(null);
   const [subContractSlipData, setSubContractSlipData] = useState<SubContractSlipData | null>(null);
   const [isProcessingSubContractSlipImage, setIsProcessingSubContractSlipImage] = useState(false);
@@ -1747,19 +1743,17 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
   };
 
   const filterList = (list: any[]) => {
-    const kw = searchKeyword.trim().toLowerCase();
-    const productCode = productCodeFilter.trim().toLocaleLowerCase('vi');
+    const kw = normalizeFilterText(searchKeyword);
+    const productCode = normalizeFilterText(productCodeFilter);
     if (!kw && !productCode && !contractFromDate && !contractToDate) return list;
     return list.filter((item: any) => {
-      const pCode = String(item.productCode || '').toLowerCase();
-      const pName = String(item.productName || '').toLowerCase();
-      const leader = String(item.craftGroupLeader || '').toLowerCase();
-      const cNo = String(item.contractNo || '').toLowerCase();
-      const parentNo = String(item.parentContractNo || '').toLowerCase();
-      const dueDate = String(item.dueDate || '').slice(0, 10);
+      const pCode = normalizeFilterText(item.productCode);
+      const pName = normalizeFilterText(item.productName);
+      const leader = normalizeFilterText(item.craftGroupLeader);
+      const cNo = normalizeFilterText(item.contractNo);
+      const parentNo = normalizeFilterText(item.parentContractNo);
       return pCode.includes(productCode) &&
-        (!contractFromDate || (dueDate !== '' && dueDate >= contractFromDate)) &&
-        (!contractToDate || (dueDate !== '' && dueDate <= contractToDate)) &&
+        matchesDateRange(item.dueDate, contractFromDate, contractToDate) &&
         (!kw || pCode.includes(kw) || pName.includes(kw) || leader.includes(kw) || cNo.includes(kw) || parentNo.includes(kw));
     });
   };
@@ -1812,8 +1806,8 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
   const resetContractFilters = () => {
     setProductCodeFilter('');
     setSearchKeyword('');
-    setContractFromDate(contractFilterTodayString);
-    setContractToDate(contractFilterTodayString);
+    setContractFromDate('');
+    setContractToDate('');
   };
 
   const handleExportContracts = () => {
@@ -2004,11 +1998,11 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
     if (frameStatusFilter === 'INCOMPLETE' && isCompleted) return false;
     if (frameStatusFilter === 'COMPLETED' && !isCompleted) return false;
 
-    const kw = frameSearchKw.trim().toLowerCase();
+    const kw = normalizeFilterText(frameSearchKw);
     if (!kw) return true;
 
-    const pCode = String(item.productCode || '').toLowerCase();
-    const leader = String(item.craftGroupLeader || '').toLowerCase();
+    const pCode = normalizeFilterText(item.productCode);
+    const leader = normalizeFilterText(item.craftGroupLeader);
     return pCode.includes(kw) || leader.includes(kw);
   });
 
@@ -3352,6 +3346,16 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                 onChange={e => setFrameSearchKw(e.target.value)}
                 style={{ padding: '8px 12px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '13px', width: '260px' }}
               />
+              <button
+                type="button"
+                onClick={() => {
+                  setFrameSearchKw('');
+                  setFrameStatusFilter('ALL');
+                }}
+                style={{ padding: '8px 12px', border: '1px solid #cbd5e1', borderRadius: '6px', backgroundColor: '#fff', color: '#334155', fontWeight: 700, cursor: 'pointer' }}
+              >
+                Đặt lại
+              </button>
             </div>
           </div>
 
@@ -3645,10 +3649,10 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
       <div style={{ marginTop: '30px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', flexWrap: 'wrap', gap: '10px' }}>
           <div style={{ display: 'flex', gap: '8px' }}>
-            {!isWarehouseUser && <button type="button" onClick={() => setListTab('PARENT_LIST')} style={{ padding: '8px 16px', fontWeight: 'bold', borderRadius: '6px 6px 0 0', border: '1px solid #cbd5e1', borderBottom: listTab === 'PARENT_LIST' ? '3px solid #2563eb' : '1px solid #cbd5e1', backgroundColor: listTab === 'PARENT_LIST' ? '#dbeafe' : '#f8fafc', color: listTab === 'PARENT_LIST' ? '#1e40af' : '#64748b', cursor: 'pointer' }}>
+            {!isWarehouseUser && <button type="button" onClick={() => { setListTab('PARENT_LIST'); resetContractFilters(); }} style={{ padding: '8px 16px', fontWeight: 'bold', borderRadius: '6px 6px 0 0', border: '1px solid #cbd5e1', borderBottom: listTab === 'PARENT_LIST' ? '3px solid #2563eb' : '1px solid #cbd5e1', backgroundColor: listTab === 'PARENT_LIST' ? '#dbeafe' : '#f8fafc', color: listTab === 'PARENT_LIST' ? '#1e40af' : '#64748b', cursor: 'pointer' }}>
               🏢 HĐ CTY ({filteredParentContracts.length})
             </button>}
-            <button type="button" onClick={() => setListTab('SUB_LIST')} style={{ padding: '8px 16px', fontWeight: 'bold', borderRadius: '6px 6px 0 0', border: '1px solid #cbd5e1', borderBottom: listTab === 'SUB_LIST' ? '3px solid #7c3aed' : '1px solid #cbd5e1', backgroundColor: listTab === 'SUB_LIST' ? '#f3e8ff' : '#f8fafc', color: listTab === 'SUB_LIST' ? '#6b21a8' : '#64748b', cursor: 'pointer' }}>
+            <button type="button" onClick={() => { setListTab('SUB_LIST'); resetContractFilters(); }} style={{ padding: '8px 16px', fontWeight: 'bold', borderRadius: '6px 6px 0 0', border: '1px solid #cbd5e1', borderBottom: listTab === 'SUB_LIST' ? '3px solid #7c3aed' : '1px solid #cbd5e1', backgroundColor: listTab === 'SUB_LIST' ? '#f3e8ff' : '#f8fafc', color: listTab === 'SUB_LIST' ? '#6b21a8' : '#64748b', cursor: 'pointer' }}>
               🧺 HĐ TỔ ĐAN ({filteredSubContracts.length})
             </button>
           </div>

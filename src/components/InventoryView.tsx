@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useApp } from '../context/AppContext';
+import { normalizeFilterText } from '../utils/listFilters';
 
 export default function InventoryView() {
   const appContext = useApp() as any;
@@ -32,13 +33,13 @@ export default function InventoryView() {
     isCompanyFrameReceipt(item) || isWeavingFrameReceipt(item)
   );
   const filteredLogs = receiptLogs.filter((item: any) => {
-    if (!filterKeyword) return true;
-    const kw = filterKeyword.toLowerCase();
+    const kw = normalizeFilterText(filterKeyword);
+    if (!kw) return true;
     return (
-      String(item.slipNo || '').toLowerCase().includes(kw) ||
-      String(item.productCode || '').toLowerCase().includes(kw) ||
-      String(item.productName || '').toLowerCase().includes(kw) ||
-      String(item.partnerName || item.partner || '').toLowerCase().includes(kw)
+      normalizeFilterText(item.slipNo).includes(kw) ||
+      normalizeFilterText(item.productCode).includes(kw) ||
+      normalizeFilterText(item.productName).includes(kw) ||
+      normalizeFilterText(item.partnerName || item.partner).includes(kw)
     );
   });
 
@@ -90,7 +91,7 @@ ${item.note ? `💬 Ghi chú: ${item.note}` : ''}
           </p>
         </div>
 
-        <div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
           <input
             type="text"
             placeholder="Tìm kiếm mã phiếu, tên hàng..."
@@ -98,6 +99,9 @@ ${item.note ? `💬 Ghi chú: ${item.note}` : ''}
             onChange={e => setFilterKeyword(e.target.value)}
             style={{ padding: '8px 12px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '13px', width: '240px' }}
           />
+          <button type="button" onClick={() => setFilterKeyword('')} style={{ padding: '8px 12px', border: '1px solid #cbd5e1', borderRadius: '6px', background: '#fff', color: '#334155', fontWeight: 700, cursor: 'pointer' }}>
+            Đặt lại
+          </button>
         </div>
       </div>
 

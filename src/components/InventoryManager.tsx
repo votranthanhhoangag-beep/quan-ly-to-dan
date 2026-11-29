@@ -3,6 +3,7 @@ import { useApp, type CategoryItem } from '../context/AppContext';
 import { ImageCaptureInput } from './ImageCaptureInput';
 import { usePersistentFormDraft } from '../hooks/usePersistentFormDraft';
 import { createUniqueId } from '../utils/uniqueId';
+import { matchesMonthFilter, normalizeFilterText } from '../utils/listFilters';
 
 type MaterialUnit = 'kg' | 'lọn' | 'bó' | 'cái';
 
@@ -143,6 +144,10 @@ export const InventoryManager: React.FC<Props> = ({ onNavigateToTab }) => {
   const [activeTab, setActiveTab] = useState<'ALL' | 'NK_KHUNG' | 'NK'>('NK_KHUNG');
   const [filterDate, setFilterDate] = useState<string>('');
   const [filterKeyword, setFilterKeyword] = useState<string>('');
+  useEffect(() => {
+    setFilterDate('');
+    setFilterKeyword('');
+  }, [activeTab]);
 
   const parentContracts = contractItems.filter((c: any) => c.contractType === 'PARENT' || !c.contractType);
   const companyProductCodes = Array.from(new Set(parentContracts.map((c: any) => c.productCode).filter(Boolean)));
@@ -449,22 +454,20 @@ export const InventoryManager: React.FC<Props> = ({ onNavigateToTab }) => {
   const filteredLogs = managedReceiptLogs.filter((item: StockTransaction) => {
     if (activeTab === 'NK_KHUNG' && !isKhungItem(item)) return false;
     if (activeTab === 'NK' && !isNKItem(item)) return false;
-    if (filterDate && !String(item.date || '').includes(filterDate)) return false;
+    if (!matchesMonthFilter(item.date, filterDate)) return false;
 
-    if (filterKeyword) {
-      const kw = filterKeyword.toLowerCase();
-      return (
-        String(item.slipNo || '').toLowerCase().includes(kw) ||
-        String(item.productCode || '').toLowerCase().includes(kw) ||
-        String(item.productName || '').toLowerCase().includes(kw) ||
-        String(item.partnerName || item.partner || '').toLowerCase().includes(kw) ||
-        String(item.contractNo || '').toLowerCase().includes(kw) ||
-        (Array.isArray(item.accompanyingMaterials) ? item.accompanyingMaterials.filter(Boolean) : []).some(material =>
-          `${material.materialCode} ${material.materialName}`.toLowerCase().includes(kw)
-        )
-      );
-    }
-    return true;
+    const keyword = normalizeFilterText(filterKeyword);
+    if (!keyword) return true;
+    return [
+      item.slipNo,
+      item.productCode,
+      item.productName,
+      item.partnerName || item.partner,
+      item.contractNo,
+      ...(Array.isArray(item.accompanyingMaterials)
+        ? item.accompanyingMaterials.filter(Boolean).map(material => `${material.materialCode} ${material.materialName}`)
+        : [])
+    ].some(value => normalizeFilterText(value).includes(keyword));
   });
 
   return (
@@ -823,6 +826,9 @@ export const InventoryManager: React.FC<Props> = ({ onNavigateToTab }) => {
               onChange={e => setFilterKeyword(e.target.value)}
               style={{ padding: '6px 12px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '13px', width: '220px' }}
             />
+            <button type="button" onClick={() => { setFilterDate(''); setFilterKeyword(''); }} style={{ padding: '6px 12px', border: '1px solid #cbd5e1', borderRadius: '6px', background: '#fff', color: '#334155', fontWeight: 700, cursor: 'pointer' }}>
+              Đặt lại
+            </button>
           </div>
         </div>
 

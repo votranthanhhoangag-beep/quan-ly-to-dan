@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { normalizeFilterText } from '../utils/listFilters';
 
 interface DepositSlip {
   id: number;
@@ -95,10 +96,12 @@ export default function DepositReceiptManager() {
   };
 
   // Lọc tìm kiếm theo Số Hợp Đồng hoặc Mã Hàng
+  const normalizedSearchTerm = normalizeFilterText(searchTerm);
   const filteredDeposits = deposits.filter(item =>
-    item.contractNo.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    item.productCode.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    item.partnerName.toLowerCase().includes(searchTerm.toLowerCase())
+    !normalizedSearchTerm ||
+    normalizeFilterText(item.contractNo).includes(normalizedSearchTerm) ||
+    normalizeFilterText(item.productCode).includes(normalizedSearchTerm) ||
+    normalizeFilterText(item.partnerName).includes(normalizedSearchTerm)
   );
 
   return (
@@ -116,14 +119,17 @@ export default function DepositReceiptManager() {
       </div>
 
       {/* THANH TÌM KIẾM THEO SỐ HỢP ĐỒNG HOẶC MÃ HÀNG */}
-      <div style={{ marginBottom: '14px' }}>
+      <div style={{ display: 'flex', gap: '8px', marginBottom: '14px' }}>
         <input 
           type="text"
           placeholder="🔍 Tìm kiếm theo Số Hợp Đồng, Mã Hàng hoặc Tên đối tác (Cty A, Cty B)..."
           value={searchTerm}
           onChange={(e) => setSearchTerm(e.target.value)}
-          style={{ width: '100%', padding: '10px 12px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '13px', background: '#f8fafc' }}
+          style={{ flex: 1, minWidth: 0, padding: '10px 12px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '13px', background: '#f8fafc' }}
         />
+        <button type="button" onClick={() => setSearchTerm('')} style={{ padding: '8px 12px', border: '1px solid #cbd5e1', borderRadius: '6px', background: '#fff', color: '#334155', fontWeight: 700, cursor: 'pointer' }}>
+          Đặt lại
+        </button>
       </div>
 
       {/* FORM TẠO PHIẾU CỌC */}
