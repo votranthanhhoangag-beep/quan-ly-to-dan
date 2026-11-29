@@ -4,8 +4,6 @@ import { useAuth } from '../context/AuthContext';
 import { saveDataStore } from '../services/supabaseDataService';
 import { formatVehicleExpiryDate as formatVehicleDate } from '../utils/vehicleExpiry';
 import { recordVehicleMaintenance } from '../utils/vehicleMaintenance';
-import VoiceFillControl from './VoiceFillControl';
-import { parseVietnameseNumber, parseVietnameseFormSpeech } from '../utils/voiceFormParser';
 
 const formatVehicleDateInput = (value: string) => {
   const digits = value.replace(/\D/g, '').slice(0, 8);
@@ -31,58 +29,6 @@ const parseVehicleDate = (value: string) => {
 const getTodayISODate = () => {
   const today = new Date();
   return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
-};
-
-const normalizeVoiceCommand = (value: string) => value
-  .toLocaleLowerCase('vi')
-  .normalize('NFD')
-  .replace(/[\u0300-\u036f]/g, '')
-  .replace(/đ/g, 'd')
-  .replace(/[^a-z0-9\s]/g, ' ')
-  .replace(/\s+/g, ' ')
-  .trim();
-
-const extractSpokenFieldValue = (transcript: string, labels: string[]) => {
-  const normalizedTranscript = normalizeVoiceCommand(transcript);
-  const normalizedLabels = labels.map(normalizeVoiceCommand).sort((a, b) => b.length - a.length);
-  for (const label of normalizedLabels) {
-    const match = new RegExp(`(?:^|\\s)${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*(?::|là)?\\s*(.+)$`, 'iu').exec(normalizedTranscript);
-    if (match?.[1]) return match[1].trim();
-  }
-  return '';
-};
-
-const formatSpokenDate = (transcript: string) => {
-  const direct = transcript.match(/(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})/);
-  if (direct) return `${direct[1].padStart(2, '0')}/${direct[2].padStart(2, '0')}/${direct[3]}`;
-  const compact = transcript.match(/(\d{8})/);
-  if (compact) {
-    const digits = compact[1];
-    return `${digits.slice(0, 2)}/${digits.slice(2, 4)}/${digits.slice(4)}`;
-  }
-  const spoken = transcript.match(/(\d{1,2})\s*(?:ngày|tháng)\s*(\d{1,2})(?:\s*(?:tháng|năm)\s*(\d{4})|\s*năm\s*(\d{4}))/i);
-  if (spoken) {
-    const day = spoken[1];
-    const month = spoken[2];
-    const year = spoken[3] || spoken[4];
-    if (year) return `${day.padStart(2, '0')}/${month.padStart(2, '0')}/${year}`;
-  }
-  return '';
-};
-
-const parseMaterialNormSpeech = (transcript: string) => {
-  const normalized = normalizeVoiceCommand(transcript);
-  const materialMatch = /(?:nguyen vat lieu|nguyen phu lieu|vat lieu)\s+(.+?)(?=\s+(?:dinh muc|don vi)\s+|$)/iu.exec(normalized);
-  const normMatch = /(?:dinh muc(?: tren san pham| moi san pham| san pham)?|dm)\s+(.+?)(?=\s+(?:nguyen vat lieu|nguyen phu lieu|don vi)\s+|$)/iu.exec(normalized);
-  const unitMatch = /(?:don vi tinh nguyen vat lieu|don vi nguyen vat lieu|don vi)\s+(.+?)(?=\s+(?:dinh muc|nguyen vat lieu|nguyen phu lieu)\s+|$)/iu.exec(normalized);
-  const materialText = materialMatch?.[1]?.replace(/\b(?:dinh muc|don vi)\b.*$/iu, '').trim();
-  const normText = normMatch?.[1]?.replace(/\b(?:nguyen vat lieu|nguyen phu lieu|don vi)\b.*$/iu, '').trim();
-  const unitText = unitMatch?.[1]?.replace(/\b(?:dinh muc|nguyen vat lieu|nguyen phu lieu)\b.*$/iu, '').trim();
-  return {
-    material: materialText || '',
-    norm: normText || '',
-    unit: unitText || ''
-  };
 };
 
 export default function CategoryManager() {
@@ -424,7 +370,7 @@ export default function CategoryManager() {
       label: 'Thao Tác',
       render: item => (
         <div style={{ textAlign: 'center' }}>
-          <button data-category-row-action="edit" onClick={() => handleOpenForm(item)} style={{ background: '#f59e0b', color: '#fff', border: 'none', padding: '4px 8px', borderRadius: '4px', fontSize: '11px', fontWeight: 'bold', cursor: 'pointer', marginRight: '4px' }}>Sửa</button>
+          <button onClick={() => handleOpenForm(item)} style={{ background: '#f59e0b', color: '#fff', border: 'none', padding: '4px 8px', borderRadius: '4px', fontSize: '11px', fontWeight: 'bold', cursor: 'pointer', marginRight: '4px' }}>Sửa</button>
           <button onClick={() => handleDelete(item.id)} style={{ background: '#ef4444', color: '#fff', border: 'none', padding: '4px 8px', borderRadius: '4px', fontSize: '11px', fontWeight: 'bold', cursor: 'pointer' }}>Xóa</button>
         </div>
       )
@@ -449,202 +395,6 @@ export default function CategoryManager() {
     setActiveTab(tab);
   };
 
-  const handleCategoryVoiceNavigation = (action: 'next' | 'previous' | 'clear') => {
-    if (action === 'clear') return 'Không có ô nhập liệu đang chọn trong danh sách.';
-    const actions = Array.from(document.querySelectorAll<HTMLElement>(
-      '[data-category-row-action="edit"], [data-category-row-action="vehicle-edit"]'
-    ));
-    if (!actions.length) return 'Danh sách hiện không có mục để điều hướng.';
-    const currentIndex = actions.findIndex(actionElement => actionElement === document.activeElement);
-    const nextIndex = action === 'next'
-      ? currentIndex < 0 ? 0 : (currentIndex + 1) % actions.length
-      : currentIndex < 1 ? actions.length - 1 : currentIndex - 1;
-    actions[nextIndex].scrollIntoView({ behavior: 'smooth', block: 'center' });
-    actions[nextIndex].focus();
-    return `Đã chọn mục dòng ${nextIndex + 1} trong danh sách.`;
-  };
-
-  const handleCategoryVoiceTranscript = (transcript: string) => {
-    const command = normalizeVoiceCommand(transcript);
-    const parsed = parseVietnameseFormSpeech(transcript);
-
-    if (/(?:them|tao).*(?:muc|danh muc)|them moi|them muc moi/i.test(command)) {
-      handleOpenForm();
-      return 'Đã mở form thêm mục mới.';
-    }
-
-    const tabMatch: Array<[typeof activeTab, string[]]> = [
-      ['hanghoa', ['hang hoa', 'hàng hoá', 'mat hang', 'san pham']],
-      ['nguyenvatlieu', ['nguyen vat lieu', 'nvl', 'vat lieu']],
-      ['chiphi', ['chi phi']],
-      ['xe', ['xe bon banh', 'xe 4 banh', 'xe']],
-      ['chikhac', ['chi khac', 'chi khac']]
-    ];
-    const matchedTab = tabMatch.find(([, labels]) =>
-      labels.some(label => command.includes(normalizeVoiceCommand(label)))
-    );
-    if (matchedTab) {
-      switchCategoryTab(matchedTab[0]);
-      return `Đã chuyển sang danh mục ${matchedTab[1][0]}.`;
-    }
-
-    const editOrdinal = /^sua\s*(?:dong|muc)\s*(\d+)$/iu.exec(command);
-    if (editOrdinal) {
-      const index = Number(editOrdinal[1]) - 1;
-      const item = activeTab === 'xe'
-        ? vehicles[index]
-        : categoryList[index];
-      if (item) {
-        handleOpenForm(item);
-        return `Đã mở sửa mục dòng ${index + 1}.`;
-      }
-      return 'Không tìm thấy dòng mục cần sửa.';
-    }
-
-    const editName = /^(?:sửa|sua)\s+(.+)$/iu.exec(transcript);
-    if (editName) {
-      const search = normalizeVoiceCommand(editName[1]);
-      const item = activeTab === 'xe'
-        ? vehicles.find(vehicle =>
-          normalizeVoiceCommand(`${vehicle.vehicleName} ${vehicle.plateNo}`).includes(search))
-        : categoryList.find(category =>
-          normalizeVoiceCommand(`${category.code} ${category.name}`).includes(search));
-      if (item) {
-        handleOpenForm(item);
-        return `Đã mở form sửa ${item && 'name' in item ? item.name : ('vehicleName' in item ? item.vehicleName : '')}.`;
-      }
-    }
-
-    if (!showModal) {
-      return 'Hãy nói “thêm mục mới” hoặc tên danh mục cần chuyển tab.';
-    }
-
-    if (/^(?:huy|dong)\s*(?:form|noi dung)?$|^(?:huy bo|thoat)$/iu.test(command)) {
-      setShowModal(false);
-      return 'Đã đóng form danh mục.';
-    }
-
-    const fieldValue = (labels: string[]) => extractSpokenFieldValue(transcript, labels);
-
-    if (activeTab === 'xe') {
-      const vehicleNameValue = fieldValue(['tên xe', 'ten xe']);
-      if (vehicleNameValue) setVehicleName(vehicleNameValue);
-      const modelValue = fieldValue(['đời xe', 'doi xe', 'năm sản xuất']);
-      if (modelValue) setModelYear(modelValue);
-      const plateValue = fieldValue(['biển số xe', 'bien so', 'biển số']);
-      if (plateValue) setPlateNo(plateValue.toUpperCase());
-      const insuranceValue = formatSpokenDate(transcript);
-      if (/hạn bảo hiểm|han bao hiem|bảo hiểm|bao hiem/i.test(transcript) && insuranceValue) {
-        setInsuranceExpiry(insuranceValue);
-      }
-      const registrationValue = formatSpokenDate(transcript);
-      if (/hạn đăng kiểm|han dang kiem|đăng kiểm|dang kiem/i.test(transcript) && registrationValue) {
-        setRegistrationExpiry(registrationValue);
-      }
-      const maintenanceValue = fieldValue(['định mức km', 'định mức km bảo dưỡng', 'km thay nhớt']);
-      if (maintenanceValue) {
-        const number = parseVietnameseNumber(maintenanceValue);
-        if (number !== undefined) setMaintenanceIntervalKm(String(number));
-      }
-      const latestKmValue = fieldValue(['số km lần bảo dưỡng gần nhất', 'km gần nhất', 'km bảo dưỡng']);
-      if (latestKmValue) {
-        const number = parseVietnameseNumber(latestKmValue);
-        if (number !== undefined) setLastOilChangeKm(number);
-      }
-
-      const filledVehicleFields = [
-        vehicleNameValue ? 'Tên xe' : '',
-        modelValue ? 'Đời xe' : '',
-        plateValue ? 'Biển số xe' : '',
-        /hạn bảo hiểm|han bao hiem/i.test(transcript) && insuranceValue ? 'Hạn bảo hiểm' : '',
-        /hạn đăng kiểm|han dang kiem/i.test(transcript) && registrationValue ? 'Hạn đăng kiểm' : '',
-        maintenanceValue ? 'Định mức km' : '',
-        latestKmValue ? 'Km bảo dưỡng gần nhất' : ''
-      ].filter(Boolean);
-      return filledVehicleFields.length
-        ? `Đã điền: ${filledVehicleFields.join(', ')}.`
-        : 'Chưa nhận ra trường xe. Hãy nói tên xe, đời xe, biển số xe, hạn bảo hiểm hoặc định mức km.';
-    }
-
-    const codeValue = fieldValue(['mã danh mục', 'ma danh muc', 'mã']);
-    if (codeValue && activeTab !== 'chikhac') setCode(codeValue.toUpperCase());
-    const nameValue = fieldValue(['tên danh mục', 'ten danh muc', 'tên']);
-    if (nameValue) setName(nameValue);
-    const unitValue = fieldValue(['đơn vị tính mặc định', 'đơn vị tính', 'đơn vị', 'don vi']);
-    if (unitValue) setUnit(unitValue);
-    const noteValue = fieldValue(['ghi chú', 'ghi chu', 'lưu ý']);
-    if (noteValue) setNote(noteValue);
-    const lowStockValue = fieldValue(['hạn mức tồn kho tối thiểu', 'hạn mức tồn kho', 'tồn kho tối thiểu']);
-    if (lowStockValue) {
-      const number = parseVietnameseNumber(lowStockValue);
-      if (number !== undefined) setLowStockLimit(String(number));
-    }
-
-    const filledFields: string[] = [];
-    if (codeValue && activeTab !== 'chikhac') filledFields.push('Mã danh mục');
-    if (nameValue) filledFields.push('Tên danh mục');
-    if (unitValue) filledFields.push('Đơn vị');
-    if (noteValue) filledFields.push('Ghi chú');
-    if (lowStockValue) filledFields.push('Hạn mức tồn kho');
-
-    if (activeTab === 'hanghoa') {
-      const splitNorm = parseMaterialNormSpeech(transcript);
-      const normValue = splitNorm.norm || fieldValue(['định mức trên sản phẩm', 'định mức mỗi sản phẩm', 'định mức sản phẩm', 'định mức']);
-      const parsedNorm = normValue ? parseVietnameseNumber(normValue) : parsed.normPerUnit;
-      const normUnitValue = splitNorm.unit || fieldValue(['đơn vị tính nguyên vật liệu', 'đơn vị nguyên vật liệu']);
-      const materialValue = splitNorm.material || fieldValue(['nguyên vật liệu', 'nguyên phụ liệu']);
-      if (normValue || normUnitValue || materialValue || parsed.normPerUnit !== undefined) {
-        setMaterialNormRows(rows => {
-          const index = rows.findIndex(row => !row.materialName.trim() || row === rows[0]) >= 0
-            ? rows.findIndex(row => !row.materialName.trim())
-            : 0;
-          const targetIndex = index >= 0 ? index : 0;
-          const current = rows[targetIndex] || {
-            materialId: null,
-            materialCode: '',
-            materialName: '',
-            query: '',
-            unit: 'kg',
-            normPerUnit: ''
-          };
-          let next = { ...current };
-
-          if (materialValue) {
-            const search = normalizeVoiceCommand(materialValue);
-            const matched = materialNormOptions.find(material =>
-              normalizeVoiceCommand(`${material.code || ''} ${material.name}`).includes(search) ||
-              normalizeVoiceCommand(material.name).includes(search)
-            );
-            if (matched) {
-              next = {
-                ...next,
-                materialId: matched.id,
-                materialCode: matched.code,
-                materialName: matched.name,
-                query: `${matched.code ? `${matched.code} - ` : ''}${matched.name}`,
-                unit: normUnitValue || matched.unit || next.unit
-              };
-            } else {
-              next = { ...next, materialId: null, materialCode: '', materialName: materialValue, query: materialValue };
-            }
-          }
-          if (normUnitValue) next.unit = normUnitValue;
-          if (parsedNorm !== undefined) next.normPerUnit = String(parsedNorm);
-
-          if (rows.length === 0) return [next];
-          return rows.map((row, rowIndex) => rowIndex === targetIndex ? next : row);
-        });
-        if (normValue || parsed.normPerUnit !== undefined) filledFields.push('Định mức nguyên vật liệu');
-        if (materialValue) filledFields.push('Nguyên vật liệu');
-        if (normUnitValue) filledFields.push('Đơn vị nguyên vật liệu');
-      }
-    }
-
-    return filledFields.length
-      ? `Đã điền: ${filledFields.join(', ')}.`
-      : 'Chưa nhận ra trường danh mục. Hãy nói rõ mã, tên, đơn vị, định mức hoặc ghi chú.';
-  };
-
   return (
     <div style={{ background: '#fff', padding: '16px', borderRadius: '8px', boxShadow: '0 1px 3px rgba(0,0,0,0.1)' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', flexWrap: 'wrap', gap: '10px' }}>
@@ -652,10 +402,6 @@ export default function CategoryManager() {
           📑 Quản Lý Danh Mục (Hàng Hóa, NVL, Chi Phí, Xe 4 Bánh & Chi Khác)
         </h2>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-          <VoiceFillControl
-            onTranscript={handleCategoryVoiceTranscript}
-            onNavigation={handleCategoryVoiceNavigation}
-          />
           <button
             onClick={() => handleOpenForm()}
             style={{ background: '#16a34a', color: '#fff', border: 'none', padding: '8px 14px', borderRadius: '6px', fontWeight: 'bold', fontSize: '12px', cursor: 'pointer' }}
@@ -715,10 +461,6 @@ export default function CategoryManager() {
           <h3 style={{ fontSize: '14px', fontWeight: 'bold', marginBottom: '12px', color: '#1e293b' }}>
             {editingId ? '✏️ Chỉnh Sửa' : '➕ Thêm Mới'} {activeTab === 'xe' ? 'Xe 4 Bánh' : 'Danh Mục'}
           </h3>
-          <div style={{ marginBottom: '12px' }}>
-            <VoiceFillControl onTranscript={handleCategoryVoiceTranscript} />
-          </div>
-
           {activeTab === 'xe' ? (
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '10px', marginBottom: '12px' }}>
               <div>
@@ -933,7 +675,7 @@ export default function CategoryManager() {
                       </button>
                     </td>
                     <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'center' }}>
-                      <button data-category-row-action="vehicle-edit" onClick={() => handleOpenForm(v)} style={{ background: '#f59e0b', color: '#fff', border: 'none', padding: '4px 8px', borderRadius: '4px', fontSize: '11px', fontWeight: 'bold', cursor: 'pointer', marginRight: '4px' }}>Sửa</button>
+                      <button onClick={() => handleOpenForm(v)} style={{ background: '#f59e0b', color: '#fff', border: 'none', padding: '4px 8px', borderRadius: '4px', fontSize: '11px', fontWeight: 'bold', cursor: 'pointer', marginRight: '4px' }}>Sửa</button>
                       <button onClick={() => handleDelete(v.id)} style={{ background: '#ef4444', color: '#fff', border: 'none', padding: '4px 8px', borderRadius: '4px', fontSize: '11px', fontWeight: 'bold', cursor: 'pointer' }}>Xóa</button>
                     </td>
                   </tr>
@@ -982,7 +724,7 @@ export default function CategoryManager() {
                       </td>
                       <td className="whitespace-nowrap" style={{ padding: '10px', color: '#64748b', verticalAlign: 'middle' }}>{item.note}</td>
                       <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'center', verticalAlign: 'middle' }}>
-                        <button data-category-row-action="edit" onClick={() => handleOpenForm(item)} style={{ background: '#f59e0b', color: '#fff', border: 'none', padding: '4px 8px', borderRadius: '4px', fontSize: '11px', fontWeight: 'bold', cursor: 'pointer', marginRight: '4px' }}>Sửa</button>
+                        <button onClick={() => handleOpenForm(item)} style={{ background: '#f59e0b', color: '#fff', border: 'none', padding: '4px 8px', borderRadius: '4px', fontSize: '11px', fontWeight: 'bold', cursor: 'pointer', marginRight: '4px' }}>Sửa</button>
                         <button onClick={() => handleDelete(item.id)} style={{ background: '#ef4444', color: '#fff', border: 'none', padding: '4px 8px', borderRadius: '4px', fontSize: '11px', fontWeight: 'bold', cursor: 'pointer' }}>Xóa</button>
                       </td>
                     </tr>

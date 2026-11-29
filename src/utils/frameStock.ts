@@ -188,9 +188,9 @@ export const getFrameStockRows = (
   products: CategoryItem[],
   contracts: ContractItem[],
   slips: SlipItem[],
-  month: string
+  startDate: string,
+  endDate: string
 ): FrameStockRow[] => {
-  const periodStart = `${month}-01`;
   const movements = getMovements(contracts, slips);
   const productsByCode = new Map<string, { productCode: string; productName: string }>();
 
@@ -238,7 +238,7 @@ export const getFrameStockRows = (
     const key = normalize(movement.productCode);
     const row = rows.get(key);
     if (movement.date && movement.reconciliationContractId && movement.reconciliationDirection &&
-      movement.date.slice(0, 7) <= month) {
+      movement.date <= endDate) {
       const progressKey = movement.reconciliationContractId;
       const progress = artisanProgress.get(progressKey) || { productKey: key, received: 0, exported: 0 };
       if (movement.reconciliationDirection === 'in') progress.received += movement.quantity;
@@ -246,9 +246,9 @@ export const getFrameStockRows = (
       artisanProgress.set(progressKey, progress);
     }
     if (!row || !normalizeDate(movement.date)) return;
-    if (movement.date < periodStart) {
+    if (movement.date < startDate) {
       row.opening += movement.direction === 'in' ? movement.quantity : -movement.quantity;
-    } else if (movement.date.slice(0, 7) === month) {
+    } else if (movement.date <= endDate) {
       if (movement.direction === 'in') row.inbound += movement.quantity;
       else row.outbound += movement.quantity;
       const note = [

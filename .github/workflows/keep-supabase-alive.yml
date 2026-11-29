@@ -2,7 +2,7 @@ name: Keep Supabase Alive
 
 on:
   schedule:
-    - cron: '0 1 * * *'
+    - cron: '0 1 */3 * *'
   workflow_dispatch:
 
 jobs:
@@ -22,7 +22,7 @@ jobs:
 
           status=$(curl --silent --show-error --max-time 30 \
             --output /dev/null --write-out '%{http_code}' \
-            --request GET "${SUPABASE_URL%/}/rest/v1/app_data_stores?select=id&limit=1" \
+            --request GET "${SUPABASE_URL%/}/rest/v1/app_data_stores?select=key&limit=1" \
             --header "apikey: ${SUPABASE_ANON_KEY}" \
             --header "Authorization: Bearer ${SUPABASE_ANON_KEY}")
 

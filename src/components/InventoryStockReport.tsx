@@ -3,8 +3,7 @@ import type { CategoryItem, ContractItem, KnittingExportSlip, SlipItem } from '.
 import { useApp } from '../context/AppContext';
 import { usePersistentFormDraft } from '../hooks/usePersistentFormDraft';
 import { getLatestMaterialUnitPrice, normalizeMaterialSearch } from '../utils/materialSearch';
-import VoiceFillControl from './VoiceFillControl';
-import { parseVietnameseFormSpeech } from '../utils/voiceFormParser';
+import { exportTableToExcel } from '../utils/exportExcel';
 
 interface RepairFormLine {
   id: string;
@@ -414,7 +413,10 @@ export default function InventoryStockReport() {
     [defectiveGoodsImportSlipsData]
   );
   const expenses = useMemo(() => Array.isArray(expensesData) ? expensesData.filter(Boolean) : [], [expensesData]);
-  const [reportMonth, setReportMonth] = useState(getToday().slice(0, 7));
+  const [reportStartDate, setReportStartDate] = useState(() => `${getToday().slice(0, 7)}-01`);
+  const [reportEndDate, setReportEndDate] = useState(getToday);
+  const [productCodeFilter, setProductCodeFilter] = useState('');
+  const stockTableRef = useRef<HTMLTableElement | null>(null);
   const [activeReportTab, setActiveReportTab] = useState<InventoryReportTab>('stock');
   const [date, setDate] = useState(getToday());
   const [discountPercent, setDiscountPercent] = useState('20');
@@ -640,13 +642,6 @@ export default function InventoryStockReport() {
 
   const updateLine = (id: string, updates: Partial<RepairFormLine>) => {
     setLines(current => current.map(line => line.id === id ? { ...line, ...updates } : line));
-  };
-
-  const getFocusedRepairLine = () => {
-    const activeElement = document.activeElement;
-    if (!(activeElement instanceof HTMLElement)) return undefined;
-    const lineId = activeElement.closest<HTMLElement>('[data-repair-product-line-id]')?.dataset.repairProductLineId;
-    return lines.find(line => line.id === lineId);
   };
 
   const isRepairLineFromSource = (line: RepairStockLine | RepairFormLine, source: DefectiveRepairSource) =>
@@ -965,7 +960,11 @@ export default function InventoryStockReport() {
     return bundleAmount + sizeAmount;
   };
 
-  const buildStock = useCallback((excludeRepairId?: number | string, monthFilter = reportMonth) => {
+  const buildStock = useCallback((
+    excludeRepairId?: number | string,
+    periodStart = reportStartDate,
+    periodEnd = reportEndDate
+  ) => {
     const stock = new Map<string, StockCounts>();
     const getEntry = (productCode: string, productName = '', contract?: ContractItem) => {
       const code = String(productCode || '').trim();
@@ -1052,10 +1051,10 @@ export default function InventoryStockReport() {
     contracts.forEach(contract => {
       const sizeCount = getPiecesPerSet(contract.productCode);
       (Array.isArray(contract.receivedGoodsLogs) ? contract.receivedGoodsLogs : []).filter(Boolean).forEach(log => {
-        const month = String(log.receivedDate || '').slice(0, 7);
-        const beforeMonth = Boolean(monthFilter && month < monthFilter);
-        if (monthFilter && month > monthFilter) return;
-        const bucket = beforeMonth ? buckets.opening : buckets.incoming;
+        const date = String(log.receivedDate || '').slice(0, 10);
+        const beforePeriod = Boolean(periodStart && (!date || date < periodStart));
+        if (periodEnd && date && date > periodEnd) return;
+        const bucket = beforePeriod ? buckets.opening : buckets.incoming;
         const sizes = normalizeSizeCounts(log.sizeQuantities, getSizeKeys(contract, sizeCount));
         const detailCount = Object.values(sizes).reduce((sum, count) => sum + count, 0);
         const explicitBundles = Number(log.sizeQuantities?.['Bộ']) || 0;
@@ -1106,8 +1105,8 @@ export default function InventoryStockReport() {
     repairSlips
       .filter(slip => {
         if (String(slip.id) === String(excludeRepairId ?? '')) return false;
-        const repairMonth = String(slip.date || '').slice(0, 7);
-        return !monthFilter || repairMonth <= monthFilter;
+        const repairDate = String(slip.date || '').slice(0, 10);
+        return !periodEnd || !repairDate || repairDate <= periodEnd;
       })
       .forEach(slip => {
         getRepairLines(slip).forEach(line => {
@@ -1196,10 +1195,10 @@ export default function InventoryStockReport() {
       ordinaryQuantity: number;
     }> = [];
     knittingExportSlips.forEach(slip => {
-      const month = String(slip.date || '').slice(0, 7);
-      const beforeMonth = Boolean(monthFilter && month < monthFilter);
-      if (monthFilter && month > monthFilter) return;
-      const bucket = beforeMonth ? buckets.opening : buckets.outgoing;
+      const date = String(slip.date || '').slice(0, 10);
+      const beforePeriod = Boolean(periodStart && (!date || date < periodStart));
+      if (periodEnd && date && date > periodEnd) return;
+      const bucket = beforePeriod ? buckets.opening : buckets.outgoing;
       const contract = sourceContracts.get(String(slip.sourceContractId));
       const sizeCount = getPiecesPerSet(slip.productCode);
       const sizeKeys = getSizeKeys(contract, sizeCount);
@@ -1257,10 +1256,10 @@ export default function InventoryStockReport() {
       const sourceKey = `${String(slip.sourceContractId)}::${String(slip.sourceReceiptId)}`;
       // The inspection already moves this quantity into defective stock; this slip only tracks its repair flow.
       if (gradedSourceKeys.has(sourceKey)) return;
-      const month = String(slip.date || '').slice(0, 7);
-      const beforeMonth = Boolean(monthFilter && month < monthFilter);
-      if (monthFilter && month > monthFilter) return;
-      const bucket = beforeMonth ? buckets.opening : buckets.incoming;
+      const date = String(slip.date || '').slice(0, 10);
+      const beforePeriod = Boolean(periodStart && (!date || date < periodStart));
+      if (periodEnd && date && date > periodEnd) return;
+      const bucket = beforePeriod ? buckets.opening : buckets.incoming;
       const contract = sourceContracts.get(String(slip.sourceContractId));
       const sizeCount = getPiecesPerSet(slip.productCode);
       const sizeKeys = getSizeKeys(contract, sizeCount);
@@ -1287,10 +1286,10 @@ export default function InventoryStockReport() {
     });
 
     companyFrameReturnSlips.forEach(slip => {
-      const month = String(slip.date || '').slice(0, 7);
-      const beforeMonth = Boolean(monthFilter && month < monthFilter);
-      if (monthFilter && month > monthFilter) return;
-      const bucket = beforeMonth ? buckets.opening : buckets.outgoing;
+      const date = String(slip.date || '').slice(0, 10);
+      const beforePeriod = Boolean(periodStart && (!date || date < periodStart));
+      if (periodEnd && date && date > periodEnd) return;
+      const bucket = beforePeriod ? buckets.opening : buckets.outgoing;
       (slip.companyReturnLines || []).forEach(line => {
         const sizeCount = getPiecesPerSet(line.productCode);
         const rawSizes = line.sizeQuantities && typeof line.sizeQuantities === 'object'
@@ -1328,10 +1327,10 @@ export default function InventoryStockReport() {
     });
 
     repairSlips.filter(slip => String(slip.id) !== String(excludeRepairId ?? '')).forEach(slip => {
-      const month = String(slip.date || '').slice(0, 7);
-      const beforeMonth = Boolean(monthFilter && month < monthFilter);
-      if (monthFilter && month > monthFilter) return;
-      const bucket = beforeMonth ? buckets.opening : buckets.outgoing;
+      const date = String(slip.date || '').slice(0, 10);
+      const beforePeriod = Boolean(periodStart && (!date || date < periodStart));
+      if (periodEnd && date && date > periodEnd) return;
+      const bucket = beforePeriod ? buckets.opening : buckets.outgoing;
       getRepairLines(slip).forEach(line => {
         if (repairExportLineKeys.has(repairLineKey(slip.id, line.id))) return;
         const sizeCount = getPiecesPerSet(line.productCode);
@@ -1358,10 +1357,10 @@ export default function InventoryStockReport() {
     });
 
     repairReceiptSlips.forEach(slip => {
-      const month = String(slip.date || '').slice(0, 7);
-      const beforeMonth = Boolean(monthFilter && month < monthFilter);
-      if (monthFilter && month > monthFilter) return;
-      const bucket = beforeMonth ? buckets.opening : buckets.incoming;
+      const date = String(slip.date || '').slice(0, 10);
+      const beforePeriod = Boolean(periodStart && (!date || date < periodStart));
+      if (periodEnd && date && date > periodEnd) return;
+      const bucket = beforePeriod ? buckets.opening : buckets.incoming;
       getRepairLines(slip).forEach(line => {
         const contract = contracts.find(item =>
           String(item.productCode || '').trim().toLowerCase() === line.productCode.trim().toLowerCase()
@@ -1410,7 +1409,7 @@ export default function InventoryStockReport() {
     });
 
     const getInspectionSourceBucket = (slip: KnittingExportSlip) => {
-      if (!monthFilter) return buckets.incoming;
+      if (!periodStart) return buckets.incoming;
       const references = Array.isArray(slip.sourceAllocations) && slip.sourceAllocations.length > 0
         ? slip.sourceAllocations
         : [{
@@ -1430,10 +1429,10 @@ export default function InventoryStockReport() {
         );
         return repairReceipt?.date ? [String(repairReceipt.date)] : [];
       });
-      const sourceMonth = sourceDates.length > 0
-        ? sourceDates[0].slice(0, 7)
-        : String(slip.date || '').slice(0, 7);
-      return sourceMonth && sourceMonth < monthFilter ? buckets.opening : buckets.incoming;
+      const sourceDate = sourceDates.length > 0
+        ? sourceDates[0].slice(0, 10)
+        : String(slip.date || '').slice(0, 10);
+      return sourceDate && sourceDate < periodStart ? buckets.opening : buckets.incoming;
     };
 
     gradedDefectiveMovements.forEach(({ slip, contract, quantities, bundles, ordinaryQuantity }) => {
@@ -1542,7 +1541,8 @@ export default function InventoryStockReport() {
     slips,
     knittingExportSlips,
     defectiveGoodsImportSlips,
-    reportMonth,
+    reportEndDate,
+    reportStartDate,
     productNames,
     repairSlips,
     repairReceiptSlips,
@@ -1551,10 +1551,12 @@ export default function InventoryStockReport() {
 
   const report = useMemo(() => buildStock(), [buildStock]);
   const allTimeStock = useMemo(
-    () => buildStock(editingSlipId ?? undefined, ''),
+    () => buildStock(editingSlipId ?? undefined, '', ''),
     [buildStock, editingSlipId]
   );
   const displayedReportRows = report.rows.filter(row => {
+    if (!row.productCode.toLocaleLowerCase('vi')
+      .includes(productCodeFilter.trim().toLocaleLowerCase('vi'))) return false;
     const endingQualified = Object.values(row.endingQualifiedSizes)
       .reduce((sum, quantity) => sum + quantity, 0);
     const endingDefective = Object.values(row.endingDefectiveSizes)
@@ -1570,6 +1572,22 @@ export default function InventoryStockReport() {
       endingDefective
     ].some(quantity => quantity > 0);
   });
+  const handleExportStockReport = () => {
+    if (!stockTableRef.current) {
+      window.alert('Không tìm thấy bảng báo cáo để xuất Excel.');
+      return;
+    }
+    void exportTableToExcel({
+      fileNamePrefix: 'Bao_Cao_NXT_Hang_Dan',
+      sheetName: 'NXT_Hang_Dan',
+      table: stockTableRef.current,
+      filters: {
+        MaHang: productCodeFilter,
+        TuNgay: reportStartDate,
+        DenNgay: reportEndDate
+      }
+    });
+  };
 
   const selectedRepairSource = repairSlips.find(slip => String(slip.id) === receiptSourceSlipId);
   const sourceRepairLines = selectedRepairSource ? getRepairSourceLines(selectedRepairSource) : [];
@@ -2516,15 +2534,57 @@ export default function InventoryStockReport() {
         <div className="report-toolbar" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '12px' }}>
           <div>
             <h3 style={{ margin: 0, color: '#1e293b', fontSize: '16px' }}>📊 Báo Cáo NXT Hàng Đan</h3>
-            <small style={{ color: '#64748b' }}>Số liệu Nhập/Xuất theo tháng; tồn đầu là số dư trước tháng được chọn.</small>
+            <small style={{ color: '#64748b' }}>Lọc theo mã hàng và khoảng ngày; tồn đầu là số dư trước ngày bắt đầu.</small>
           </div>
-          <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', fontWeight: 700 }}>
-            Tháng báo cáo
-            <input type="month" value={reportMonth} onChange={event => setReportMonth(event.target.value)} style={inputStyle} />
-          </label>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', fontWeight: 700 }}>
+              Mã hàng
+              <input type="search" aria-label="Lọc mã hàng" placeholder="Mã hàng" value={productCodeFilter} onChange={event => setProductCodeFilter(event.target.value)} style={{ ...inputStyle, width: '120px' }} />
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', fontWeight: 700 }}>
+              Từ ngày
+              <input
+                type="date"
+                required
+                value={reportStartDate}
+                max={reportEndDate}
+                onChange={event => {
+                  const value = event.target.value;
+                  if (!value) return;
+                  setReportStartDate(value);
+                  if (value > reportEndDate) setReportEndDate(value);
+                }}
+                style={inputStyle}
+              />
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', fontWeight: 700 }}>
+              Đến ngày
+              <input
+                type="date"
+                required
+                value={reportEndDate}
+                min={reportStartDate}
+                onChange={event => {
+                  const value = event.target.value;
+                  if (!value) return;
+                  setReportEndDate(value);
+                  if (value < reportStartDate) setReportStartDate(value);
+                }}
+                style={inputStyle}
+              />
+            </label>
+            <button
+              type="button"
+              aria-label="Xuất Excel"
+              onClick={handleExportStockReport}
+              style={{ padding: '8px 12px', border: 'none', borderRadius: '6px', backgroundColor: '#16a34a', color: '#fff', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}
+            >
+              Xuất Excel
+            </button>
+          </div>
         </div>
         <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll">
-          <table className="min-w-[800px] divide-y divide-gray-200 text-sm" style={{ borderCollapse: 'collapse' }}>
+          <table ref={stockTableRef} className="min-w-[800px] divide-y divide-gray-200 text-sm" style={{ borderCollapse: 'collapse' }}>
             <colgroup>
               <col style={{ width: '10%' }} />
               <col style={{ width: '16%' }} />
@@ -2626,91 +2686,6 @@ export default function InventoryStockReport() {
         {activeReportTab === 'repair-export' && <>
         <h3 style={{ margin: '0 0 12px', color: '#1e293b', fontSize: '16px' }}>🧾 Phiếu Xuất Sửa Khoán Bên Ngoài</h3>
         <form {...repairDraft.formDraftProps} onSubmit={handleSave} style={{ display: 'grid', gap: '12px', padding: '14px', border: editingSlipId ? '2px solid #f59e0b' : '1px solid #e2e8f0', borderRadius: '8px', backgroundColor: '#f8fafc' }}>
-          <VoiceFillControl onTranscript={transcript => {
-            const parsed = parseVietnameseFormSpeech(transcript);
-            const filledFields: string[] = [];
-            const detailsToReview: string[] = [];
-            if (parsed.personName || parsed.groupName) {
-              setRepairWorkerName(parsed.personName || parsed.groupName || '');
-              filledFields.push('Người nhận sửa');
-            }
-            const focusedLine = getFocusedRepairLine();
-            const targetLine = parsed.productCode
-              ? lines.find(line => line.productCode.trim().toLowerCase() === parsed.productCode?.toLowerCase()) ||
-                focusedLine ||
-                lines.find(line => !line.productCode.trim()) ||
-                lines[0]
-              : focusedLine || lines[0];
-            if (targetLine) {
-              let productCodeForLine = targetLine.productCode;
-              if (parsed.productCode) {
-                productCodeForLine = parsed.productCode;
-                updateRepairLineCode(targetLine, productCodeForLine);
-                filledFields.push(`Mã hàng ${productCodeForLine}`);
-              }
-              const piecesPerSet = getPiecesPerSet(productCodeForLine);
-              const updates: Partial<RepairFormLine> = {};
-              if (parsed.productName) {
-                updates.productName = parsed.productName;
-                filledFields.push('Tên hàng');
-              }
-              if (parsed.quantity !== undefined) {
-                if (piecesPerSet === 1) {
-                  updates.quantity = String(parsed.quantity);
-                  filledFields.push(`Số lượng ${parsed.quantity}`);
-                } else if (parsed.unit === 'Bộ') {
-                  updates.itemTypeOption = 'CA_HAI';
-                  updates.bundleQuantity = String(parsed.quantity);
-                  filledFields.push(`Số bộ ${parsed.quantity}`);
-                } else if (parsed.unit === 'Cái') {
-                  detailsToReview.push('chưa tự phân bổ số cái theo size');
-                } else {
-                  detailsToReview.push('chưa xác định số lượng là bộ hay cái');
-                }
-              }
-              const quantityForPrice = parsed.quantity ??
-                (piecesPerSet === 1 ? Number(targetLine.quantity) : Number(targetLine.bundleQuantity));
-              const spokenUnitPrice = parsed.unitPrice ??
-                (parsed.totalAmount !== undefined && quantityForPrice > 0
-                  ? Math.round(parsed.totalAmount / quantityForPrice)
-                  : undefined);
-              if (spokenUnitPrice !== undefined) {
-                if (piecesPerSet === 1) {
-                  updates.sizeUnitPrices = {
-                    ...targetLine.sizeUnitPrices,
-                    'Cái 1': String(spokenUnitPrice)
-                  };
-                } else if (parsed.unit === 'Bộ') {
-                  updates.itemTypeOption = 'CA_HAI';
-                  updates.bundleUnitPrice = String(spokenUnitPrice);
-                } else if (parsed.unit === 'Cái') {
-                  detailsToReview.push('chưa xác định đơn giá cho size nào');
-                } else {
-                  detailsToReview.push('chưa xác định đơn giá theo bộ hay cái');
-                }
-                if (piecesPerSet === 1 || parsed.unit === 'Bộ') {
-                  filledFields.push(parsed.unitPrice !== undefined ? 'Đơn giá' : 'Đơn giá suy ra từ thành tiền');
-                }
-              }
-              if (Object.keys(updates).length) updateLine(targetLine.id, updates);
-            }
-            if (parsed.note) {
-              setReason(parsed.note);
-              filledFields.push('Ghi chú');
-            }
-            return filledFields.length
-              ? `Đã điền: ${filledFields.join(', ')}.${detailsToReview.length ? ` Vui lòng ${detailsToReview.join(', ')}.` : ''} Vui lòng kiểm tra trước khi lưu.`
-              : detailsToReview.length
-                ? `Đã nhận diện giọng nói, nhưng ${detailsToReview.join(', ')}. Vui lòng chọn quy cách trong form.`
-                : 'Chưa nhận ra trường cần điền. Nói tên thợ, mã hàng, số lượng, đơn giá hoặc ghi chú.';
-          }} onFieldFocus={(field, query) => {
-            if (field !== 'productCode') return;
-            const focusedLine = getFocusedRepairLine();
-            const targetLine = focusedLine || lines.find(line => !line.productCode.trim()) || lines[0];
-            if (!targetLine) return;
-            setRepairProductCodeDropdownLineId(targetLine.id);
-            setRepairProductCodeDropdownQuery(query ?? targetLine.productCode);
-          }} />
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '10px' }}>
             <label style={{ display: 'grid', gap: '5px', fontSize: '12px', fontWeight: 700 }}>Tên thợ / Người sửa khoán
               <input
@@ -2969,7 +2944,7 @@ export default function InventoryStockReport() {
               ), 0);
             const amount = bundleAmount + sizeAmount;
             return (
-              <div key={line.id} data-repair-product-line-id={line.id} style={{ display: 'grid', gap: '9px', padding: '12px', border: '1px solid #cbd5e1', borderRadius: '7px', backgroundColor: '#fff' }}>
+              <div key={line.id} style={{ display: 'grid', gap: '9px', padding: '12px', border: '1px solid #cbd5e1', borderRadius: '7px', backgroundColor: '#fff' }}>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '9px', alignItems: 'end' }}>
                   <label style={{ display: 'grid', gap: '5px', fontSize: '12px', fontWeight: 700, position: 'relative', zIndex: repairProductCodeDropdownLineId === line.id ? 50 : undefined }}>Mã hàng
                     <input

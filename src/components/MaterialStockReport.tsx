@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import type { CategoryItem, ContractItem, ExpenseItem, SlipItem } from '../context/AppContext';
 import { useApp } from '../context/AppContext';
+import { exportTableToExcel } from '../utils/exportExcel';
 
 type MaterialLine = {
   materialId?: number | string;
@@ -46,6 +47,11 @@ type MaterialSummary = {
 const currentMonth = () => {
   const date = new Date();
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+};
+
+const currentDate = () => {
+  const date = new Date();
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 };
 
 const toDateString = (value: unknown) => {
@@ -102,7 +108,10 @@ export default function MaterialStockReport() {
     () => Array.isArray(materialsData) ? materialsData : [],
     [materialsData]
   );
-  const [selectedMonth, setSelectedMonth] = useState(currentMonth);
+  const [startDate, setStartDate] = useState(() => `${currentMonth()}-01`);
+  const [endDate, setEndDate] = useState(currentDate);
+  const [productCodeFilter, setProductCodeFilter] = useState('');
+  const stockTableRef = useRef<HTMLTableElement | null>(null);
 
   const rows = useMemo(() => {
     const movements: Movement[] = [];
@@ -209,12 +218,8 @@ export default function MaterialStockReport() {
       });
     });
 
-    const periodStart = `${selectedMonth}-01`;
-    const periodEnd = `${selectedMonth}-${new Date(
-      Number(selectedMonth.slice(0, 4)),
-      Number(selectedMonth.slice(5, 7)),
-      0
-    ).getDate().toString().padStart(2, '0')}`;
+    const periodStart = startDate;
+    const periodEnd = endDate;
     const purchaseMovements = movements.filter(movement =>
       movement.direction === 'in' && movement.date && movement.date <= periodEnd
     );
@@ -287,15 +292,28 @@ export default function MaterialStockReport() {
         notes
       } satisfies MaterialSummary;
     }).sort((a, b) => a.name.localeCompare(b.name, 'vi'));
-  }, [contracts, expenses, materials, selectedMonth, slips]);
+  }, [contracts, endDate, expenses, materials, slips, startDate]);
 
-  const displayedRows = rows.filter(row =>
+  const filteredRows = rows.filter(row =>
+    row.code.toLocaleLowerCase('vi').includes(productCodeFilter.trim().toLocaleLowerCase('vi'))
+  );
+  const displayedRows = filteredRows.filter(row =>
     [row.opening, row.incoming, row.outgoing, row.closing].some(quantity => quantity > 0)
   );
-  const totalOpening = rows.reduce((sum, row) => sum + row.opening, 0);
-  const totalIncoming = rows.reduce((sum, row) => sum + row.incoming, 0);
-  const totalOutgoing = rows.reduce((sum, row) => sum + row.outgoing, 0);
-  const totalClosingValue = rows.reduce((sum, row) => sum + row.closingValue, 0);
+  const totalOpening = filteredRows.reduce((sum, row) => sum + row.opening, 0);
+  const totalIncoming = filteredRows.reduce((sum, row) => sum + row.incoming, 0);
+  const totalOutgoing = filteredRows.reduce((sum, row) => sum + row.outgoing, 0);
+  const totalClosingValue = filteredRows.reduce((sum, row) => sum + row.closingValue, 0);
+  const handleStartDateChange = (value: string) => {
+    if (!value) return;
+    setStartDate(value);
+    if (value > endDate) setEndDate(value);
+  };
+  const handleEndDateChange = (value: string) => {
+    if (!value) return;
+    setEndDate(value);
+    if (value < startDate) setStartDate(value);
+  };
 
   return (
     <div style={{ display: 'grid', gap: '18px' }}>
@@ -305,12 +323,50 @@ export default function MaterialStockReport() {
             <h2 style={{ margin: 0, color: '#0f172a', fontSize: '20px' }}>Báo Cáo NXT Nguyên Phụ Liệu</h2>
             <p style={{ color: '#64748b', margin: '6px 0 0' }}>Đơn giá nhập là bình quân gia quyền lũy kế; xuất dùng giá mua cao nhất đã ghi nhận.</p>
           </div>
-          <label style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#334155', fontWeight: 600 }}>
-            Kỳ báo cáo
-            <input type="month" value={selectedMonth} onChange={event => {
-              if (event.target.value) setSelectedMonth(event.target.value);
-            }} style={{ padding: '8px', border: '1px solid #cbd5e1', borderRadius: '6px' }} />
-          </label>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#334155', fontWeight: 600 }}>
+              Mã hàng
+              <input
+                type="search"
+                aria-label="Lọc mã hàng"
+                placeholder="Mã hàng"
+                value={productCodeFilter}
+                onChange={event => setProductCodeFilter(event.target.value)}
+                style={{ width: '120px', padding: '8px', border: '1px solid #cbd5e1', borderRadius: '6px' }}
+              />
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#334155', fontWeight: 600 }}>
+              Từ ngày
+              <input type="date" required value={startDate} max={endDate} onChange={event => handleStartDateChange(event.target.value)} style={{ padding: '8px', border: '1px solid #cbd5e1', borderRadius: '6px' }} />
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#334155', fontWeight: 600 }}>
+              Đến ngày
+              <input type="date" required value={endDate} min={startDate} onChange={event => handleEndDateChange(event.target.value)} style={{ padding: '8px', border: '1px solid #cbd5e1', borderRadius: '6px' }} />
+            </label>
+            <button
+              type="button"
+              aria-label="Xuất Excel"
+              onClick={() => {
+                if (!stockTableRef.current) {
+                  window.alert('Không tìm thấy bảng báo cáo để xuất Excel.');
+                  return;
+                }
+                void exportTableToExcel({
+                  fileNamePrefix: 'Bao_Cao_NXT_Nguyen_Phu_Lieu',
+                  sheetName: 'NXT_Nguyen_Phu_Lieu',
+                  table: stockTableRef.current,
+                  filters: {
+                    MaHang: productCodeFilter,
+                    TuNgay: startDate,
+                    DenNgay: endDate
+                  }
+                });
+              }}
+              style={{ padding: '8px 12px', border: 'none', borderRadius: '6px', backgroundColor: '#16a34a', color: '#fff', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}
+            >
+              Xuất Excel
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4" style={{ marginBottom: '16px' }}>
@@ -328,7 +384,7 @@ export default function MaterialStockReport() {
         </div>
 
         <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll">
-          <table className="min-w-[800px] divide-y divide-gray-200 text-sm material-stock-table" style={{ borderCollapse: 'collapse' }}>
+          <table ref={stockTableRef} className="min-w-[800px] divide-y divide-gray-200 text-sm material-stock-table" style={{ borderCollapse: 'collapse' }}>
             <thead>
               <tr style={{ background: '#eff6ff', color: '#1e3a8a' }}>
                 {['Tên Hàng', 'ĐVT', 'Tồn Đầu', 'Nhập Trong Kỳ', 'Xuất Trong Kỳ', 'Tồn Cuối Kỳ', 'Đơn Giá', 'Thành Tiền', 'Ghi Chú'].map((label, index) => (

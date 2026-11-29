@@ -9,8 +9,7 @@ import { logDailyAction } from '../utils/logger';
 import { ImageCaptureInput } from './ImageCaptureInput';
 import { saveDataStore } from '../services/supabaseDataService';
 import { ErrorBoundary } from './ErrorBoundary';
-import VoiceFillControl from './VoiceFillControl';
-import { parseVietnameseFormSpeech } from '../utils/voiceFormParser';
+import { exportTableToExcel } from '../utils/exportExcel';
 
 type MaterialUnit = string;
 
@@ -497,6 +496,8 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
   // Số lượng HĐ Tổ Đan & Tiến độ nhận khung
 
   const [searchKeyword, setSearchKeyword] = useState<string>('');
+  const [productCodeFilter, setProductCodeFilter] = useState('');
+  const contractTableRef = useRef<HTMLTableElement | null>(null);
   const [subContractSlipData, setSubContractSlipData] = useState<SubContractSlipData | null>(null);
   const [isProcessingSubContractSlipImage, setIsProcessingSubContractSlipImage] = useState(false);
   const subContractSlipImageRef = useRef<HTMLDivElement>(null);
@@ -845,12 +846,6 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
       console.error('Không thể chọn mã hàng:', error);
       window.alert('Không thể chọn mã hàng. Vui lòng thử lại.');
     }
-  };
-
-  const openProductCodeSuggestions = (field: string, query?: string) => {
-    if (field !== 'productCode') return;
-    setProductCodeDropdownQuery(query ?? productCode);
-    setIsProductCodeDropdownOpen(true);
   };
 
   useEffect(() => {
@@ -1700,19 +1695,38 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
 
   const filterList = (list: any[]) => {
     const kw = searchKeyword.trim().toLowerCase();
-    if (!kw) return list;
+    const productCode = productCodeFilter.trim().toLocaleLowerCase('vi');
+    if (!kw && !productCode) return list;
     return list.filter((item: any) => {
       const pCode = String(item.productCode || '').toLowerCase();
       const pName = String(item.productName || '').toLowerCase();
       const leader = String(item.craftGroupLeader || '').toLowerCase();
       const cNo = String(item.contractNo || '').toLowerCase();
       const parentNo = String(item.parentContractNo || '').toLowerCase();
-      return pCode.includes(kw) || pName.includes(kw) || leader.includes(kw) || cNo.includes(kw) || parentNo.includes(kw);
+      return pCode.includes(productCode) &&
+        (!kw || pCode.includes(kw) || pName.includes(kw) || leader.includes(kw) || cNo.includes(kw) || parentNo.includes(kw));
     });
   };
 
   const filteredParentContracts = filterList(parentContractsList);
   const filteredSubContracts = filterList(subContractsList);
+
+  const handleExportContracts = () => {
+    if (!contractTableRef.current) {
+      window.alert('Hãy chuyển sang chế độ Bảng để xuất đúng dữ liệu đang hiển thị.');
+      return;
+    }
+
+    void exportTableToExcel({
+      fileNamePrefix: listTab === 'PARENT_LIST' ? 'Quan_Ly_HD_CTY' : 'Quan_Ly_HD_To_Dan',
+      sheetName: listTab === 'PARENT_LIST' ? 'HD_CTY' : 'HD_To_Dan',
+      table: contractTableRef.current,
+      filters: {
+        MaHang: productCodeFilter,
+        TuKhoa: searchKeyword
+      }
+    });
+  };
 
   const depositTrackingRows = (() => {
     const parentByContractNo = new Map<string, any>();
@@ -1990,47 +2004,6 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
               {editingId ? '✏️ Cập Nhật HĐ CTY' : '➕ Tạo HĐ CTY Mới'}
             </h3>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-              <VoiceFillControl onTranscript={transcript => {
-                const parsed = parseVietnameseFormSpeech(transcript);
-                const filledFields: string[] = [];
-                if (parsed.companyName) {
-                  setCompanyName(parsed.companyName);
-                  if (!editingId) setParentContractNo(autoGenerateParentNo(parsed.companyName));
-                  filledFields.push('Công ty');
-                }
-                if (parsed.productCode) {
-                  handleProductCodeSelect(parsed.productCode);
-                  filledFields.push(`Mã hàng ${parsed.productCode}`);
-                }
-                if (parsed.productName) {
-                  setProductName(parsed.productName);
-                  filledFields.push('Tên hàng');
-                }
-                if (parsed.quantity !== undefined) {
-                  setQuantity(String(parsed.quantity));
-                  filledFields.push(`Số lượng ${parsed.quantity}`);
-                }
-                const quantityForPrice = parsed.quantity ?? Number(quantity);
-                const spokenUnitPrice = parsed.unitPrice ??
-                  (parsed.totalAmount !== undefined && quantityForPrice > 0
-                    ? Math.round(parsed.totalAmount / quantityForPrice)
-                    : undefined);
-                if (spokenUnitPrice !== undefined) {
-                  setUnitPrice(String(spokenUnitPrice));
-                  filledFields.push(parsed.unitPrice !== undefined ? 'Đơn giá' : 'Đơn giá suy ra từ thành tiền');
-                }
-                if (parsed.deposit !== undefined) {
-                  setRequiredDeposit(String(Math.round(parsed.deposit)));
-                  filledFields.push('Tiền cọc');
-                }
-                if (parsed.note) {
-                  setNote(parsed.note);
-                  filledFields.push('Ghi chú');
-                }
-                return filledFields.length
-                  ? `Đã điền: ${filledFields.join(', ')}. Vui lòng kiểm tra trước khi lưu.`
-                  : 'Chưa nhận ra trường cần điền. Hãy nói công ty, mã hàng, số lượng, đơn giá hoặc ghi chú.';
-              }} onFieldFocus={openProductCodeSuggestions} />
               <button type="button" onClick={resetForm} style={{ padding: '6px 14px', backgroundColor: '#10b981', color: '#fff', fontWeight: 'bold', borderRadius: '6px', border: 'none', cursor: 'pointer', fontSize: '13px' }}>➕ Làm Mới</button>
             </div>
           </div>
@@ -2592,73 +2565,6 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
               👜 HĐ TỔ ĐAN
             </h3>
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-              <VoiceFillControl onTranscript={transcript => {
-                const parsed = parseVietnameseFormSpeech(transcript);
-                const filledFields: string[] = [];
-                const detailsToReview: string[] = [];
-                if (parsed.productCode) {
-                  if (!editingId) {
-                    const spokenCode = String(parsed.productCode).trim();
-                    const spokenParent = parentContractsList.find((contract: any) =>
-                      contract &&
-                      String(contract.productCode || '').trim().toLowerCase() === spokenCode.toLowerCase()
-                    );
-                    if (spokenParent) {
-                      const spokenCapacity = getSubcontractFrameCapacity(
-                        String(spokenParent.contractNo || ''),
-                        spokenCode,
-                        null
-                      );
-                      if (spokenCapacity.available <= 0) {
-                        window.alert(
-                          `⛔ Mã hàng ${spokenCode} đã hết số lượng giao khoán (còn lại 0). Không thể tạo HĐ Tổ Đan mới bằng mã này.`
-                        );
-                      }
-                    }
-                  }
-                  handleSubProductCodeSelect(parsed.productCode);
-                  filledFields.push(`Mã hàng ${parsed.productCode}`);
-                }
-                if (parsed.productName) {
-                  setProductName(parsed.productName);
-                  filledFields.push('Tên hàng');
-                }
-                if (parsed.groupName) {
-                  setCraftGroupLeader(parsed.groupName);
-                  filledFields.push('Tên tổ đan');
-                }
-                if (parsed.quantity !== undefined) {
-                  setContractQty(String(parsed.quantity));
-                  setIsContractQtyManuallyEdited(true);
-                  const voiceProductCode = parsed.productCode || productCode;
-                  const voiceSizeCount = Number(/\/(\d+)\s*$/.exec(voiceProductCode.trim())?.[1]) || 1;
-                  if (parsed.unit === 'Bộ' && voiceSizeCount > 1) setItemTypeOption('BO');
-                  if (parsed.unit === 'Cái' && voiceSizeCount > 1) {
-                    detailsToReview.push('chưa tự phân bổ số cái theo size');
-                  }
-                  filledFields.push(`Số lượng ${parsed.quantity}`);
-                }
-                const quantityForPrice = parsed.quantity ?? Number(contractQty);
-                const spokenUnitPrice = parsed.unitPrice ??
-                  (parsed.totalAmount !== undefined && quantityForPrice > 0
-                    ? Math.round(parsed.totalAmount / quantityForPrice)
-                    : undefined);
-                if (spokenUnitPrice !== undefined) {
-                  setUnitPrice(String(spokenUnitPrice));
-                  filledFields.push(parsed.unitPrice !== undefined ? 'Đơn giá' : 'Đơn giá suy ra từ thành tiền');
-                }
-                if (parsed.deposit !== undefined) {
-                  setRequiredDeposit(String(Math.round(parsed.deposit)));
-                  filledFields.push('Tiền cọc');
-                }
-                if (parsed.note) {
-                  setNote(parsed.note);
-                  filledFields.push('Ghi chú');
-                }
-                return filledFields.length
-                  ? `Đã điền: ${filledFields.join(', ')}.${detailsToReview.length ? ` Vui lòng ${detailsToReview.join(', ')} trong bảng size.` : ''} Vui lòng kiểm tra trước khi lưu.`
-                  : 'Chưa nhận ra trường cần điền. Hãy nói rõ mã hàng, số lượng, đơn giá, tên tổ hoặc ghi chú.';
-              }} onFieldFocus={openProductCodeSuggestions} />
               <button type="button" onClick={resetForm} style={{ padding: '6px 14px', backgroundColor: '#10b981', color: '#fff', fontWeight: 'bold', borderRadius: '6px', border: 'none', cursor: 'pointer', fontSize: '13px' }}>➕ Làm Mới</button>
             </div>
           </div>
@@ -3583,7 +3489,23 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                 {contractViewMode === 'CARD' ? '📱 Đang xem: Thẻ' : '📊 Đang xem: Bảng'}
               </button>
             </div>
+            <input
+              type="search"
+              aria-label="Lọc mã hàng"
+              placeholder="Mã hàng"
+              value={productCodeFilter}
+              onChange={event => setProductCodeFilter(event.target.value)}
+              style={{ padding: '6px 12px', borderRadius: '6px', border: '1px solid #cbd5e1', width: '120px' }}
+            />
             <input type="text" placeholder="Tìm theo Mã hàng / HĐ..." value={searchKeyword} onChange={e => setSearchKeyword(e.target.value)} style={{ padding: '6px 12px', borderRadius: '6px', border: '1px solid #cbd5e1', width: '200px' }} />
+            <button
+              type="button"
+              onClick={handleExportContracts}
+              aria-label="Xuất Excel"
+              style={{ padding: '7px 12px', border: 'none', borderRadius: '6px', backgroundColor: '#16a34a', color: '#fff', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}
+            >
+              Xuất Excel
+            </button>
           </div>
         </div>
 
@@ -3750,7 +3672,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
               tabIndex={0}
               style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}
             >
-          <table className="min-w-[800px] divide-y divide-gray-200 text-sm" style={{ borderCollapse: 'collapse' }}>
+          <table ref={contractTableRef} className="min-w-[800px] divide-y divide-gray-200 text-sm" style={{ borderCollapse: 'collapse' }}>
               <thead>
                 <tr style={{ backgroundColor: '#eff6ff', borderBottom: '2px solid #93c5fd' }}>
                   <th className="whitespace-nowrap" style={{ padding: '10px' }}>Mã Hàng</th>
@@ -4074,7 +3996,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
 
             {/* GIAO DIỆN DẠNG BẢNG (TABLE) */}
             {contractViewMode === 'TABLE' && <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll" style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
-  <table style={{ borderCollapse: 'collapse', textAlign: 'left' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
+  <table ref={contractTableRef} style={{ borderCollapse: 'collapse', textAlign: 'left' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
               <thead>
                 <tr style={{ backgroundColor: '#faf5ff', borderBottom: '2px solid #d8b4fe' }}>
                   <th className="whitespace-nowrap" style={{ padding: '10px' }}>Mã Hàng</th>

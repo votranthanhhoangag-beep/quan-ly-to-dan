@@ -25,7 +25,6 @@ interface VoiceContextValue {
   setWakeWord: (value: string) => void;
   toggle: () => void;
 }
-
 const VoiceContext = createContext<VoiceContextValue | null>(null);
 
 const normalize = (value: string) => value
@@ -171,5 +170,3 @@ export function GlobalVoiceButton() {
     </div>
   );
 }
-
-export const useGlobalVoice = () => useContext(VoiceContext);

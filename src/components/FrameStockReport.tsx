@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { getFrameStockRows } from '../utils/frameStock';
+import { exportTableToExcel } from '../utils/exportExcel';
 import FrameCompanyReturnManager from './FrameCompanyReturnManager';
 
 const PAGE_SIZE = 30;
@@ -10,29 +11,56 @@ const currentMonth = () => {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
 };
 
+const currentDate = () => {
+  const date = new Date();
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+};
+
 const formatNumber = (value: number) =>
   value.toLocaleString('vi-VN', { maximumFractionDigits: 2 });
 
 export default function FrameStockReport() {
   const { products = [], contracts = [], slips = [] } = useApp();
-  const [selectedMonth, setSelectedMonth] = useState(currentMonth);
+  const [startDate, setStartDate] = useState(() => `${currentMonth()}-01`);
+  const [endDate, setEndDate] = useState(currentDate);
+  const [productCodeFilter, setProductCodeFilter] = useState('');
   const [activeTab, setActiveTab] = useState<'stock' | 'company-return'>('stock');
   const [page, setPage] = useState(1);
+  const stockTableRef = useRef<HTMLTableElement | null>(null);
   const rows = useMemo(
-    () => getFrameStockRows(products, contracts, slips, selectedMonth),
-    [products, contracts, selectedMonth, slips]
+    () => getFrameStockRows(products, contracts, slips, startDate, endDate),
+    [products, contracts, endDate, startDate, slips]
   );
-  const pageCount = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+  const filteredRows = rows.filter(row =>
+    row.productCode.toLocaleLowerCase('vi').includes(productCodeFilter.trim().toLocaleLowerCase('vi'))
+  );
+  const pageCount = Math.max(1, Math.ceil(filteredRows.length / PAGE_SIZE));
   const currentPage = Math.min(page, pageCount);
-  const pageRows = rows.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
-  const firstRowNumber = rows.length === 0 ? 0 : (currentPage - 1) * PAGE_SIZE + 1;
-  const lastRowNumber = Math.min(currentPage * PAGE_SIZE, rows.length);
-  const totals = rows.reduce((result, row) => ({
+  const pageRows = filteredRows.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+  const firstRowNumber = filteredRows.length === 0 ? 0 : (currentPage - 1) * PAGE_SIZE + 1;
+  const lastRowNumber = Math.min(currentPage * PAGE_SIZE, filteredRows.length);
+  const totals = filteredRows.reduce((result, row) => ({
     opening: result.opening + row.opening,
     inbound: result.inbound + row.inbound,
     outbound: result.outbound + row.outbound,
     closing: result.closing + row.closing
   }), { opening: 0, inbound: 0, outbound: 0, closing: 0 });
+  const handleStartDateChange = (value: string) => {
+    if (!value) return;
+    setStartDate(value);
+    if (value > endDate) setEndDate(value);
+    setPage(1);
+  };
+  const handleEndDateChange = (value: string) => {
+    if (!value) return;
+    setEndDate(value);
+    if (value < startDate) setStartDate(value);
+    setPage(1);
+  };
+  const handleProductCodeChange = (value: string) => {
+    setProductCodeFilter(value);
+    setPage(1);
+  };
 
   return (
     <div style={{ display: 'grid', gap: '14px' }}>
@@ -72,24 +100,52 @@ export default function FrameStockReport() {
             Sổ kho Khung Sơn riêng: gồm nhập khung từ công ty, nhận lại từ tổ đan, xuất cho tổ đan và xuất trả công ty. Tồn cuối = Tồn đầu + Nhập - Xuất.
           </p>
         </div>
-        <label style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#334155', fontWeight: 600 }}>
-          Kỳ báo cáo
-          <input
-            type="month"
-            value={selectedMonth}
-            onChange={event => {
-              if (event.target.value) {
-                setSelectedMonth(event.target.value);
-                setPage(1);
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+          <label style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#334155', fontWeight: 600 }}>
+            Mã hàng
+            <input
+              type="search"
+              value={productCodeFilter}
+              onChange={event => handleProductCodeChange(event.target.value)}
+              style={{ width: '120px', padding: '8px', border: '1px solid #cbd5e1', borderRadius: '6px' }}
+            />
+          </label>
+          <label style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#334155', fontWeight: 600 }}>
+            Từ ngày
+            <input type="date" required value={startDate} max={endDate} onChange={event => handleStartDateChange(event.target.value)} style={{ padding: '8px', border: '1px solid #cbd5e1', borderRadius: '6px' }} />
+          </label>
+          <label style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#334155', fontWeight: 600 }}>
+            Đến ngày
+            <input type="date" required value={endDate} min={startDate} onChange={event => handleEndDateChange(event.target.value)} style={{ padding: '8px', border: '1px solid #cbd5e1', borderRadius: '6px' }} />
+          </label>
+          <button
+            type="button"
+            aria-label="Xuất Excel"
+            onClick={() => {
+              if (!stockTableRef.current) {
+                window.alert('Không tìm thấy bảng báo cáo để xuất Excel.');
+                return;
               }
+              void exportTableToExcel({
+                fileNamePrefix: 'Bao_Cao_NXT_Khung_Son',
+                sheetName: 'NXT_Khung_Son',
+                table: stockTableRef.current,
+                filters: {
+                  MaHang: productCodeFilter,
+                  TuNgay: startDate,
+                  DenNgay: endDate
+                }
+              });
             }}
-            style={{ padding: '8px', border: '1px solid #cbd5e1', borderRadius: '6px' }}
-          />
-        </label>
+            style={{ padding: '8px 12px', border: 'none', borderRadius: '6px', backgroundColor: '#16a34a', color: '#fff', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}
+          >
+            Xuất Excel
+          </button>
+        </div>
       </div>
 
       <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll" style={{ marginTop: '16px' }}>
-        <table className="min-w-[800px] divide-y divide-gray-200 text-sm" style={{ borderCollapse: 'collapse' }}>
+        <table ref={stockTableRef} className="min-w-[800px] divide-y divide-gray-200 text-sm" style={{ borderCollapse: 'collapse' }}>
           <thead>
             <tr style={{ background: '#eff6ff', color: '#1e3a8a' }}>
               {['Mã Hàng', 'Tên Hàng', 'Tồn Đầu', 'Nhập', 'Xuất', 'Tồn Cuối', 'Ghi Chú'].map((label, index) => (
@@ -131,7 +187,7 @@ export default function FrameStockReport() {
                 </td>
               </tr>
             ))}
-            {rows.length > 0 && (
+            {filteredRows.length > 0 && (
               <tr style={{ background: '#f8fafc', fontWeight: 700 }}>
                 <td className="whitespace-nowrap" colSpan={2} style={{ padding: '8px', textAlign: 'left' }}>Tổng cộng</td>
                 <td className="whitespace-nowrap" style={{ padding: '8px', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{formatNumber(totals.opening)}</td>
@@ -143,19 +199,19 @@ export default function FrameStockReport() {
             )}
           </tbody>
         </table>
-        {rows.length === 0 && (
+        {filteredRows.length === 0 && (
           <p style={{ padding: '18px', textAlign: 'center', color: '#64748b', background: '#f8fafc', borderRadius: '8px' }}>
             Không có dữ liệu nhập, xuất hoặc tồn khung sơn trong kỳ báo cáo.
           </p>
         )}
       </div>
-        {rows.length > 0 && (
+        {filteredRows.length > 0 && (
           <nav
             aria-label="Phân trang báo cáo tồn kho Khung Sơn"
             style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap', padding: '12px 4px' }}
           >
             <span style={{ color: '#475569', fontSize: '13px' }}>
-              Hiển thị {firstRowNumber}-{lastRowNumber} / {rows.length} mặt hàng
+              Hiển thị {firstRowNumber}-{lastRowNumber} / {filteredRows.length} mặt hàng
             </span>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
               <button

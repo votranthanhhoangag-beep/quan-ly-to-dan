@@ -393,6 +393,7 @@ const buttonActions: Array<{ phrases: string[]; targets: string[] }> = [
   { phrases: ['luu', 'luu lai'], targets: ['lưu', 'lưu lại', 'cập nhật'] },
   { phrases: ['huy', 'huy bo'], targets: ['hủy', 'đóng'] },
   { phrases: ['lam moi', 'tai lai'], targets: ['làm mới', 'tải lại', 'refresh'] },
+  { phrases: ['xuat excel', 'xuat file excel', 'tai file excel'], targets: ['xuất excel'] },
   { phrases: ['trang tiep', 'trang sau', 'trang tiep theo'], targets: ['trang tiếp', 'trang sau', 'tiếp theo', 'next page', 'next'] },
   { phrases: ['trang truoc', 'trang truoc do'], targets: ['trang trước', 'trước đó', 'previous page', 'previous'] },
   { phrases: ['xoa', 'xoa muc'], targets: ['xóa', 'xóa mục', 'delete'] }
