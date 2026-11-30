@@ -227,6 +227,7 @@ export interface ContractItem {
   id: number | string;
   stt: number;
   contractType?: 'PARENT' | 'SUB';
+  contractGroupId?: string;
   parentContractNo?: string;
   company?: string;
   companyName?: string;
@@ -474,6 +475,7 @@ interface AppContextType {
 
   addContract: (item: ContractItem) => Promise<unknown> | void;
   updateContract: (item: ContractItem) => Promise<unknown> | void;
+  saveContractGroup: (items: ContractItem[], removeIds?: Array<number | string>) => Promise<unknown> | void;
   completeParentContract: (
     id: number | string,
     settlement: ContractSettlement
@@ -1133,6 +1135,36 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     return await persistDirectly('contracts', next);
   };
+  const saveContractGroup = async (
+    items: ContractItem[],
+    removeIds: Array<number | string> = []
+  ) => {
+    if (!canWrite('manage_contracts')) return;
+    const removedIds = new Set(removeIds.map(String));
+    const updatesById = new Map(items.map(item => [String(item.id), item]));
+    const next = contracts
+      .filter(item => !removedIds.has(String(item.id)) && !updatesById.has(String(item.id)))
+      .concat(items.map(item => {
+        const existing = contracts.find(current => String(current.id) === String(item.id));
+        return existing?.completionSettlement && !item.completionSettlement
+          ? { ...item, completionSettlement: existing.completionSettlement }
+          : item;
+      }));
+    setContracts(next);
+    if (user && items[0]) {
+      const isExistingGroup = items.some(item =>
+        contracts.some(current => String(current.id) === String(item.id))
+      );
+      logAction(
+        user,
+        isExistingGroup ? 'UPDATE' : 'CREATE',
+        getContractModule(items[0]),
+        `Lưu hợp đồng ${items[0].contractNo} gồm ${items.length} mã hàng`,
+        items[0].id
+      );
+    }
+    return await persistDirectly('contracts', next);
+  };
   const completeParentContract = async (
     id: number | string,
     settlement: ContractSettlement
@@ -1254,7 +1286,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updateInventoryLog: updateSlip,   // CHÍNH XÁC: Liên kết updateInventoryLog
         deleteInventoryLog: deleteSlip,   // CHÍNH XÁC: Liên kết deleteInventoryLog
         addExpense, updateExpense, deleteExpense, saveExpenseAllocation, addMileageLog, updateMileageLog, deleteMileageLog, addDepositSlip,
-        addContract, updateContract, completeParentContract, deleteContract, addKnittingExportSlip, updateKnittingExportSlip,
+        addContract, updateContract, saveContractGroup, completeParentContract, deleteContract, addKnittingExportSlip, updateKnittingExportSlip,
         deleteKnittingExportSlip, addDefectiveGoodsImportSlip, updateDefectiveGoodsImportSlip,
         deleteDefectiveGoodsImportSlip, saveSystemConfiguration, deleteSystemConfiguration
       }}

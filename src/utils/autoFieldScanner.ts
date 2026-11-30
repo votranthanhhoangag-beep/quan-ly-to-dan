@@ -459,7 +459,7 @@ export const processAutoFieldVoiceCommand = (
   if (!assignment) {
     const activeField = fields.find(field => field.element === document.activeElement);
     if (!activeField || !['text', 'search-dropdown'].includes(activeField.kind) ||
-      /^(?:mo|chon|bam|di den|chuyen den|quan ly|bao cao|trang chu|ngung|tam dung|xoa|sua|them|luu|dong|huy)\b/u.test(command)) {
+      /^(?:mo|chon|bam|di den|chuyen den|quan ly|bao cao|trang chu|ngung|tam dung|xac nhan|xoa|sua|them|luu|dong|huy)\b/u.test(command)) {
       return { handled: false };
     }
     const value = cleanSpokenText(rawCommand);

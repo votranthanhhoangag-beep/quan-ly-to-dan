@@ -720,6 +720,7 @@ main textarea {
     flex-wrap: wrap;
     gap: 6px;
     min-width: 0;
+    max-width: 100%;
   }
 
 .erp-voice-button {
@@ -741,17 +742,24 @@ main textarea {
   }
 
 .erp-voice-error {
-    max-width: 240px;
+    flex: 1 1 100%;
+    min-width: 0;
+    max-width: min(360px, 100%);
     color: #b91c1c;
     font-size: 11px;
     overflow-wrap: break-word;
   }
 
 .erp-voice-status {
- max-width: 280px;
- color: #334155;
- font-size: 11px;
- overflow-wrap: anywhere;
+  flex: 1 1 100%;
+  min-width: 0;
+  max-width: min(360px, 100%);
+  overflow: hidden;
+  color: #334155;
+  font-size: 11px;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 [data-voice-selected-row="true"] > td {

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-export type TroLyVoiceMode = 'off' | 'waiting_name' | 'listening_command' | 'speaking';
+export type TroLyVoiceMode = 'off' | 'requesting_permission' | 'waiting_name' | 'listening_command' | 'speaking';
 
 interface RecognitionAlternativeLike {
   transcript: string;
@@ -31,9 +31,25 @@ interface RecognitionLike {
 
 type RecognitionConstructor = new () => RecognitionLike;
 
+const getSpeechRecognitionConstructor = (): RecognitionConstructor | undefined => {
+  if (typeof window === 'undefined') return undefined;
+  const speechWindow = window as Window & {
+    SpeechRecognition?: RecognitionConstructor;
+    webkitSpeechRecognition?: RecognitionConstructor;
+  };
+  return speechWindow.SpeechRecognition || speechWindow.webkitSpeechRecognition;
+};
+
+interface ScreenWakeLockLike {
+  released: boolean;
+  release: () => Promise<void>;
+  addEventListener: (type: 'release', listener: () => void) => void;
+}
+
 const DEFAULT_WAKE_WORD = 'trợ lý';
 const WAKE_WORD_STORAGE_KEY = 'erp.voice.wakeWord';
 const WAKE_ACKNOWLEDGEMENT = 'Trợ lý nghe rõ, mời anh ra lệnh.';
+const START_ACKNOWLEDGEMENT = 'Trợ lý đã bật. Mời anh gọi Trợ lý để ra lệnh.';
 
 interface UseTroLyWakeOptions {
   onCommand: (commandText: string) => string | Promise<string>;
@@ -50,7 +66,13 @@ export const normalizeVi = (value: string) => value
   .replace(/\s+/g, ' ')
   .trim();
 
-const stopPhrases = ['ngung', 'tam dung', 'thoi khong thao tac', 'ngu di'];
+const stopPhrases = ['dung lai', 'dung tro ly', 'ngung', 'tam dung', 'thoi khong thao tac', 'ngu di'];
+const isStopCommand = (value: string) => {
+  const command = normalizeVi(value);
+  return command === 'dung' || stopPhrases.some(phrase =>
+    command === phrase || command.startsWith(`${phrase} `) || command.endsWith(` ${phrase}`)
+  );
+};
 
 const extractWakeRemainder = (transcript: string, wakeWord: string) => {
   const normalized = normalizeVi(transcript);
@@ -83,11 +105,16 @@ export function useTroLyWake({ onCommand, onLocalTranscript, getUnrecognizedMess
   });
   const modeRef = useRef<TroLyVoiceMode>('off');
   const activeRef = useRef(false);
+  const microphoneReadyRef = useRef(false);
   const recognitionRef = useRef<RecognitionLike | null>(null);
   const restartTimerRef = useRef<number | null>(null);
   const networkRetryIndexRef = useRef(0);
-  const retryAttemptCountRef = useRef(0);
-  const retryScheduledRef = useRef(false);
+  const permissionRequestIdRef = useRef(0);
+  const lastFinalTranscriptRef = useRef<{ transcript: string; at: number } | null>(null);
+  const speechRequestIdRef = useRef(0);
+  const wakeLockRef = useRef<ScreenWakeLockLike | null>(null);
+  const wakeLockRequestPendingRef = useRef(false);
+  const requestScreenWakeLockRef = useRef<() => void>(() => undefined);
   const processingRef = useRef(false);
   const onCommandRef = useRef(onCommand);
   const onLocalTranscriptRef = useRef(onLocalTranscript);
@@ -97,6 +124,7 @@ export function useTroLyWake({ onCommand, onLocalTranscript, getUnrecognizedMess
   const speakRef = useRef<(text: string, nextMode?: TroLyVoiceMode) => void>(() => undefined);
   const wakeAndListenRef = useRef<(remainder?: string) => void>(() => undefined);
   const runCommandRef = useRef<(commandText: string) => void>(() => undefined);
+  const startRecognitionRef = useRef<() => void>(() => undefined);
 
   useEffect(() => {
     onCommandRef.current = onCommand;
@@ -126,24 +154,69 @@ export function useTroLyWake({ onCommand, onLocalTranscript, getUnrecognizedMess
     setMode(nextMode);
   }, []);
 
-  const startRecognitionRef = useRef<() => void>(() => undefined);
-
-  const scheduleRecognitionRestart = useCallback(() => {
-    if (!activeRef.current || modeRef.current === 'speaking') return;
-    if (restartTimerRef.current !== null) window.clearTimeout(restartTimerRef.current);
-    if (retryAttemptCountRef.current >= 3) {
-      retryScheduledRef.current = false;
-      setError('Không thể kết nối nhận diện giọng nói sau 3 lần thử. Hãy kiểm tra kết nối rồi bật lại Trợ lý.');
-      return;
+  const clearRestartTimer = useCallback(() => {
+    if (restartTimerRef.current !== null) {
+      window.clearTimeout(restartTimerRef.current);
+      restartTimerRef.current = null;
     }
-    retryAttemptCountRef.current += 1;
-    retryScheduledRef.current = true;
-    const delay = [2000, 4000, 8000][retryAttemptCountRef.current - 1];
+  }, []);
+
+  const releaseScreenWakeLock = useCallback(() => {
+    const wakeLock = wakeLockRef.current;
+    wakeLockRef.current = null;
+    if (wakeLock && !wakeLock.released) {
+      void wakeLock.release().catch(() => {
+        if (activeRef.current) setError('Không thể nhả khóa màn hình. Hãy tắt trợ lý rồi thử lại.');
+      });
+    }
+  }, []);
+
+  const requestScreenWakeLock = useCallback(async () => {
+    const wakeLockApi = (navigator as Navigator & {
+      wakeLock?: { request: (type: 'screen') => Promise<ScreenWakeLockLike> };
+    }).wakeLock;
+    if (!activeRef.current || document.visibilityState !== 'visible' ||
+      !wakeLockApi || wakeLockRef.current && !wakeLockRef.current.released ||
+      wakeLockRequestPendingRef.current) return;
+
+    wakeLockRequestPendingRef.current = true;
+    try {
+      const wakeLock = await wakeLockApi.request('screen');
+      if (!activeRef.current || document.visibilityState !== 'visible') {
+        await wakeLock.release();
+        return;
+      }
+      wakeLockRef.current = wakeLock;
+      wakeLock.addEventListener('release', () => {
+        if (wakeLockRef.current !== wakeLock) return;
+        wakeLockRef.current = null;
+        if (activeRef.current && document.visibilityState === 'visible') {
+          window.setTimeout(() => requestScreenWakeLockRef.current(), 250);
+        }
+      });
+    } catch {
+      if (activeRef.current) {
+        setError(current => current || 'Thiết bị không cho phép giữ màn hình sáng; màn hình có thể tự khóa.');
+      }
+    } finally {
+      wakeLockRequestPendingRef.current = false;
+    }
+  }, []);
+
+  useEffect(() => {
+    requestScreenWakeLockRef.current = () => {
+      void requestScreenWakeLock();
+    };
+  }, [requestScreenWakeLock]);
+
+  const scheduleRecognitionRestart = useCallback((delay = 250) => {
+    if (!activeRef.current || !microphoneReadyRef.current || modeRef.current === 'speaking') return;
+    clearRestartTimer();
     restartTimerRef.current = window.setTimeout(() => {
       restartTimerRef.current = null;
       startRecognitionRef.current();
     }, delay);
-  }, []);
+  }, [clearRestartTimer]);
 
   const stopRecognition = useCallback(() => {
     if (!recognitionRef.current) return;
@@ -156,16 +229,16 @@ export function useTroLyWake({ onCommand, onLocalTranscript, getUnrecognizedMess
 
   const startRecognition = useCallback(() => {
     if (!activeRef.current ||
+      !microphoneReadyRef.current ||
       recognitionRef.current ||
       modeRef.current === 'speaking') return;
-    const speechWindow = window as Window & {
-      SpeechRecognition?: RecognitionConstructor;
-      webkitSpeechRecognition?: RecognitionConstructor;
-    };
-    const Recognition = speechWindow.SpeechRecognition || speechWindow.webkitSpeechRecognition;
+    const Recognition = getSpeechRecognitionConstructor();
     if (!Recognition) {
-      setError('Trình duyệt chưa hỗ trợ nhận diện giọng nói. Hãy dùng Chrome hoặc Edge mới nhất.');
+      setError('Trình duyệt này chưa hỗ trợ nhận diện giọng nói. Hãy cập nhật Safari hoặc Chrome trên thiết bị.');
       activeRef.current = false;
+      microphoneReadyRef.current = false;
+      clearRestartTimer();
+      releaseScreenWakeLock();
       updateMode('off');
       return;
     }
@@ -178,13 +251,9 @@ export function useTroLyWake({ onCommand, onLocalTranscript, getUnrecognizedMess
 
     recognition.onstart = () => {
       networkRetryIndexRef.current = 0;
-      if (retryScheduledRef.current) {
-        retryScheduledRef.current = false;
-      } else {
-        retryAttemptCountRef.current = 0;
-      }
       setError(current =>
-        current.startsWith('Mất kết nối') || current.startsWith('Đang khởi tạo lại')
+        current.startsWith('Mất kết nối') ||
+        current.startsWith('Đang khởi tạo lại')
           ? ''
           : current
       );
@@ -197,13 +266,26 @@ export function useTroLyWake({ onCommand, onLocalTranscript, getUnrecognizedMess
         if (!transcript) continue;
         networkRetryIndexRef.current = 0;
         setHeard(transcript);
+        if (!resultItem.isFinal) continue;
+
+        const normalizedTranscript = normalizeVi(transcript);
+        const now = Date.now();
+        const lastTranscript = lastFinalTranscriptRef.current;
+        if (lastTranscript?.transcript === normalizedTranscript && now - lastTranscript.at < 1500) continue;
+        lastFinalTranscriptRef.current = { transcript: normalizedTranscript, at: now };
 
         if (modeRef.current === 'waiting_name') {
-          if (!resultItem.isFinal) continue;
-          retryAttemptCountRef.current = 0;
-          retryScheduledRef.current = false;
           setError(current => current.startsWith('Mất kết nối') ? '' : current);
           const wakeRemainder = extractWakeRemainder(transcript, wakeWordRef.current);
+          if (isStopCommand(wakeRemainder ?? transcript)) {
+            activeRef.current = false;
+            microphoneReadyRef.current = false;
+            clearRestartTimer();
+            stopRecognition();
+            releaseScreenWakeLock();
+            speakRef.current('Dạ, em đã tắt trợ lý.', 'off');
+            return;
+          }
           if (wakeRemainder === null) continue;
           stopRecognition();
           wakeAndListenRef.current(
@@ -215,33 +297,31 @@ export function useTroLyWake({ onCommand, onLocalTranscript, getUnrecognizedMess
         if (modeRef.current === 'listening_command') {
           const wakeRemainder = extractWakeRemainder(transcript, wakeWordRef.current);
           if (wakeRemainder !== null && isWakeAcknowledgement(wakeRemainder)) {
-            if (!resultItem.isFinal) continue;
             stopRecognition();
             speakRef.current(WAKE_ACKNOWLEDGEMENT, 'listening_command');
             break;
           }
           const cleanCommand = wakeRemainder === null ? transcript.trim() : wakeRemainder;
           if (!cleanCommand) continue;
-          const spoken = normalizeVi(cleanCommand);
-          const localResult = onLocalTranscriptRef.current?.(cleanCommand, resultItem.isFinal);
-          if (localResult?.handled) {
-            setResult(localResult.message || '');
-            if (resultItem.isFinal) {
-              retryAttemptCountRef.current = 0;
-              retryScheduledRef.current = false;
-              setError(current => current.startsWith('Mất kết nối') ? '' : current);
-            }
-            break;
-          }
-          if (!resultItem.isFinal) continue;
-          retryAttemptCountRef.current = 0;
-          retryScheduledRef.current = false;
-          setError(current => current.startsWith('Mất kết nối') ? '' : current);
-          if (stopPhrases.some(phrase => spoken.includes(phrase))) {
+          if (isStopCommand(cleanCommand)) {
+            activeRef.current = false;
+            microphoneReadyRef.current = false;
+            clearRestartTimer();
             stopRecognition();
-            speakRef.current('Dạ, em tạm ngưng.', 'waiting_name');
+            releaseScreenWakeLock();
+            speakRef.current('Dạ, em đã tắt trợ lý.', 'off');
             break;
           }
+
+          stopRecognition();
+          const localResult = onLocalTranscriptRef.current?.(cleanCommand, true);
+          if (localResult?.handled) {
+            const response = localResult.message || 'Đã xử lý lệnh.';
+            setError(current => current.startsWith('Mất kết nối') ? '' : current);
+            speakRef.current(response, 'listening_command');
+            break;
+          }
+          setError(current => current.startsWith('Mất kết nối') ? '' : current);
           runCommandRef.current(cleanCommand);
           break;
         }
@@ -251,12 +331,22 @@ export function useTroLyWake({ onCommand, onLocalTranscript, getUnrecognizedMess
     recognition.onerror = event => {
       if (event.error === 'network') {
         networkRetryIndexRef.current += 1;
-        const nextAttempt = retryAttemptCountRef.current + 1;
-        const delay = [2000, 4000, 8000][Math.min(nextAttempt - 1, 2)];
-        setError(`Mất kết nối nhận diện giọng nói. Lần thử ${Math.min(nextAttempt, 3)} sau ${delay / 1000} giây.`);
-      } else if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
-        setError('Không có quyền sử dụng micro. Hãy cấp quyền trong trình duyệt rồi bật Trợ lý lại.');
+        const delay = Math.min(1000 * (2 ** (networkRetryIndexRef.current - 1)), 4000);
+        setError(`Mất kết nối nhận diện giọng nói. Trợ lý sẽ thử lại sau ${delay / 1000} giây.`);
+      } else if (event.error === 'not-allowed') {
+        setError('Trình duyệt đã chặn quyền micro. Hãy cho phép micro trong cài đặt trang rồi bật trợ lý lại.');
         activeRef.current = false;
+        microphoneReadyRef.current = false;
+        clearRestartTimer();
+        releaseScreenWakeLock();
+        window.speechSynthesis?.cancel();
+        updateMode('off');
+      } else if (event.error === 'service-not-allowed') {
+        setError('Dịch vụ nhận diện tiếng nói bị trình duyệt chặn. Hãy thử cập nhật trình duyệt hoặc kiểm tra mạng.');
+        activeRef.current = false;
+        microphoneReadyRef.current = false;
+        clearRestartTimer();
+        releaseScreenWakeLock();
         updateMode('off');
       } else if (event.error !== 'no-speech' && event.error !== 'aborted') {
         setError(`Không thể nhận diện giọng nói (${event.error}).`);
@@ -265,8 +355,11 @@ export function useTroLyWake({ onCommand, onLocalTranscript, getUnrecognizedMess
 
     recognition.onend = () => {
       if (recognitionRef.current === recognition) recognitionRef.current = null;
-      if (!activeRef.current || modeRef.current === 'speaking') return;
-      scheduleRecognitionRestart();
+      if (!activeRef.current || modeRef.current === 'speaking' || processingRef.current) return;
+      const delay = networkRetryIndexRef.current > 0
+        ? Math.min(1000 * (2 ** (networkRetryIndexRef.current - 1)), 4000)
+        : 250;
+      scheduleRecognitionRestart(delay);
     };
 
     recognitionRef.current = recognition;
@@ -278,16 +371,82 @@ export function useTroLyWake({ onCommand, onLocalTranscript, getUnrecognizedMess
         setError('Đang khởi tạo lại nhận diện giọng nói.');
         scheduleRecognitionRestart();
       } else {
-        setError(startError instanceof Error ? `Không thể khởi động micro: ${startError.message}` : 'Không thể khởi động micro.');
+        setError(startError instanceof Error && startError.name === 'NotAllowedError'
+          ? 'Trình duyệt đã chặn quyền micro. Hãy cho phép micro trong cài đặt trang rồi bật trợ lý lại.'
+          : startError instanceof Error
+            ? `Không thể khởi động nhận diện giọng nói: ${startError.message}`
+            : 'Không thể khởi động nhận diện giọng nói.');
         activeRef.current = false;
+        microphoneReadyRef.current = false;
+        clearRestartTimer();
+        releaseScreenWakeLock();
         updateMode('off');
       }
     }
-  }, [scheduleRecognitionRestart, stopRecognition, updateMode]);
+  }, [clearRestartTimer, releaseScreenWakeLock, scheduleRecognitionRestart, stopRecognition, updateMode]);
 
   useEffect(() => {
     startRecognitionRef.current = startRecognition;
   }, [startRecognition]);
+
+  const requestMicrophonePermission = useCallback(async (requestId: number) => {
+    const getUserMedia = navigator.mediaDevices?.getUserMedia?.bind(navigator.mediaDevices);
+    if (!getUserMedia) {
+      microphoneReadyRef.current = true;
+      if (activeRef.current && requestId === permissionRequestIdRef.current &&
+        modeRef.current !== 'speaking') {
+        updateMode('waiting_name');
+        startRecognitionRef.current();
+      }
+      return;
+    }
+
+    try {
+      const stream = await getUserMedia({ audio: true });
+      stream.getTracks().forEach(track => track.stop());
+      if (!activeRef.current || requestId !== permissionRequestIdRef.current) return;
+      microphoneReadyRef.current = true;
+      if (modeRef.current !== 'speaking') {
+        updateMode('waiting_name');
+        startRecognitionRef.current();
+      }
+    } catch (permissionError) {
+      if (!activeRef.current || requestId !== permissionRequestIdRef.current) return;
+      const errorName = permissionError instanceof Error
+        ? permissionError.name
+        : typeof permissionError === 'object' && permissionError !== null && 'name' in permissionError
+          ? String(permissionError.name)
+          : '';
+      const message = errorName === 'SecurityError'
+        ? 'Micro cần kết nối HTTPS an toàn. Hãy mở ERP bằng địa chỉ HTTPS rồi cấp quyền micro.'
+        : errorName === 'NotAllowedError'
+        ? 'Chưa được cấp quyền micro. Hãy cho phép micro trong cài đặt trình duyệt/trang web rồi bật trợ lý lại.'
+        : errorName === 'NotFoundError'
+          ? 'Không tìm thấy micro trên thiết bị. Hãy kiểm tra micro rồi thử lại.'
+          : errorName === 'NotReadableError'
+            ? 'Micro đang được ứng dụng khác sử dụng. Hãy đóng ứng dụng đó rồi thử lại.'
+            : 'Không thể truy cập micro. Hãy kiểm tra quyền micro và thử bật trợ lý lại.';
+      activeRef.current = false;
+      microphoneReadyRef.current = false;
+      clearRestartTimer();
+      stopRecognition();
+      releaseScreenWakeLock();
+      speechRequestIdRef.current += 1;
+      window.speechSynthesis?.cancel();
+      setError(message);
+      updateMode('off');
+    }
+  }, [clearRestartTimer, releaseScreenWakeLock, stopRecognition, updateMode]);
+
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible' && activeRef.current) {
+        void requestScreenWakeLock();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
+  }, [requestScreenWakeLock]);
 
   const playWakeTone = useCallback(() => {
     const AudioContextConstructor = window.AudioContext ||
@@ -314,31 +473,43 @@ export function useTroLyWake({ onCommand, onLocalTranscript, getUnrecognizedMess
     }
   }, []);
 
-  const finishSpeech = useCallback((nextMode: TroLyVoiceMode) => {
-    updateMode(nextMode);
-    if (activeRef.current && nextMode !== 'off') scheduleRecognitionRestart();
+  const finishSpeech = useCallback((nextMode: TroLyVoiceMode, requestId: number) => {
+    if (requestId !== speechRequestIdRef.current) return;
+    if (!activeRef.current && nextMode !== 'off') return;
+    updateMode(activeRef.current && !microphoneReadyRef.current ? 'requesting_permission' : nextMode);
+    if (activeRef.current && microphoneReadyRef.current && nextMode !== 'off') {
+      scheduleRecognitionRestart();
+    }
   }, [scheduleRecognitionRestart, updateMode]);
 
   const speak = useCallback((text: string, nextMode: TroLyVoiceMode = 'listening_command') => {
     stopRecognition();
     recognitionRef.current = null;
+    const requestId = ++speechRequestIdRef.current;
     updateMode('speaking');
     setResult(text);
 
     const synthesis = window.speechSynthesis;
     if (!synthesis) {
       setError('Trình duyệt chưa hỗ trợ đọc phản hồi bằng giọng nói.');
-      finishSpeech(nextMode);
+      finishSpeech(nextMode, requestId);
       return;
     }
+    synthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = 'vi-VN';
     const vietnameseVoice = synthesis.getVoices().find(voice =>
       voice.lang.toLocaleLowerCase('vi').startsWith('vi'));
     if (vietnameseVoice) utterance.voice = vietnameseVoice;
-    utterance.onend = () => finishSpeech(nextMode);
-    utterance.onerror = () => finishSpeech(nextMode);
-    synthesis.speak(utterance);
+    utterance.onend = () => finishSpeech(nextMode, requestId);
+    utterance.onerror = () => finishSpeech(nextMode, requestId);
+    try {
+      synthesis.speak(utterance);
+    } catch (speechError) {
+      const message = speechError instanceof Error ? speechError.message : 'Trình duyệt từ chối phát âm thanh.';
+      setError(`Không phát được phản hồi giọng nói: ${message}`);
+      finishSpeech(nextMode, requestId);
+    }
   }, [finishSpeech, stopRecognition, updateMode]);
 
   const wakeAndListen = useCallback((remainder?: string) => {
@@ -348,15 +519,14 @@ export function useTroLyWake({ onCommand, onLocalTranscript, getUnrecognizedMess
       updateMode('listening_command');
       const localResult = onLocalTranscriptRef.current?.(command, true);
       if (localResult?.handled) {
-        setResult(localResult.message || '');
-        scheduleRecognitionRestart();
+        speakRef.current(localResult.message || 'Đã xử lý lệnh.', 'listening_command');
         return;
       }
       runCommandRef.current(command);
       return;
     }
     speak(WAKE_ACKNOWLEDGEMENT, 'listening_command');
-  }, [playWakeTone, scheduleRecognitionRestart, speak, updateMode]);
+  }, [playWakeTone, speak, updateMode]);
 
   const runCommand = useCallback((commandText: string) => {
     if (processingRef.current) return;
@@ -366,6 +536,7 @@ export function useTroLyWake({ onCommand, onLocalTranscript, getUnrecognizedMess
         if (response.startsWith('Chưa nhận ra')) {
           setResult(getUnrecognizedMessageRef.current?.() ||
             'Nghe chưa rõ — giữ nguyên ô hiện tại, chờ lệnh tiếp theo.');
+          scheduleRecognitionRestart();
           return;
         }
         setResult(response);
@@ -380,7 +551,7 @@ export function useTroLyWake({ onCommand, onLocalTranscript, getUnrecognizedMess
       .finally(() => {
         processingRef.current = false;
       });
-  }, []);
+  }, [scheduleRecognitionRestart]);
 
   useEffect(() => {
     speakRef.current = speak;
@@ -391,33 +562,54 @@ export function useTroLyWake({ onCommand, onLocalTranscript, getUnrecognizedMess
   const toggle = useCallback(() => {
     if (activeRef.current) {
       activeRef.current = false;
+      microphoneReadyRef.current = false;
+      permissionRequestIdRef.current += 1;
       stopRecognition();
       recognitionRef.current = null;
-      if (restartTimerRef.current !== null) {
-        window.clearTimeout(restartTimerRef.current);
-        restartTimerRef.current = null;
-      }
+      clearRestartTimer();
+      releaseScreenWakeLock();
+      speechRequestIdRef.current += 1;
       window.speechSynthesis?.cancel();
       setError('');
       updateMode('off');
+      return;
+    }
+    if (!getSpeechRecognitionConstructor()) {
+      setError('Trình duyệt này chưa hỗ trợ nhận diện giọng nói. Hãy cập nhật Safari hoặc Chrome trên thiết bị.');
       return;
     }
     setError('');
     setHeard('');
     setResult('');
     activeRef.current = true;
-    updateMode('waiting_name');
-    startRecognition();
-  }, [startRecognition, stopRecognition, updateMode]);
+    microphoneReadyRef.current = false;
+    lastFinalTranscriptRef.current = null;
+    const requestId = ++permissionRequestIdRef.current;
+    updateMode('requesting_permission');
+    void requestScreenWakeLock();
+    speakRef.current(START_ACKNOWLEDGEMENT, 'waiting_name');
+    void requestMicrophonePermission(requestId);
+  }, [
+    clearRestartTimer,
+    releaseScreenWakeLock,
+    requestMicrophonePermission,
+    requestScreenWakeLock,
+    stopRecognition,
+    updateMode
+  ]);
 
   useEffect(() => () => {
     activeRef.current = false;
+    microphoneReadyRef.current = false;
+    permissionRequestIdRef.current += 1;
     stopRecognition();
     recognitionRef.current = null;
-    if (restartTimerRef.current !== null) window.clearTimeout(restartTimerRef.current);
+    clearRestartTimer();
+    releaseScreenWakeLock();
+    speechRequestIdRef.current += 1;
     window.speechSynthesis?.cancel();
     void audioContextRef.current?.close();
-  }, [stopRecognition]);
+  }, [clearRestartTimer, releaseScreenWakeLock, stopRecognition]);
 
   return {
     mode,

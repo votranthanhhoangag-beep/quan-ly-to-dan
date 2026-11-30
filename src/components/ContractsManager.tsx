@@ -10,6 +10,7 @@ import { ImageCaptureInput } from './ImageCaptureInput';
 import { saveDataStore } from '../services/supabaseDataService';
 import { ErrorBoundary } from './ErrorBoundary';
 import { exportTableToExcel } from '../utils/exportExcel';
+import { generateCompanyContractNumber } from '../utils/companyContractNumber';
 import { matchesDateRange, normalizeFilterText } from '../utils/listFilters';
 
 type MaterialUnit = string;
@@ -27,6 +28,12 @@ const getReceivedDeposit = (contract: ContractItem) => {
     ? Number(contract.initialRequiredDeposit) || 0
     : Math.max(0, (Number(contract.requiredDeposit) || 0) - loggedDeposits);
   return Math.max(Number(contract.requiredDeposit) || 0, initialDeposit + loggedDeposits);
+};
+
+const getParentContractGrossAmount = (contract: ContractItem) => {
+  const baseAmount = Number(contract.totalAmount) ||
+    (Number(contract.quantity) || 0) * (Number(contract.unitPrice) || 0);
+  return Math.round(baseAmount * (1 + Math.max(0, Number(contract.vatRatePercent) || 0) / 100));
 };
 
 const calculateParentSettlement = (
@@ -95,6 +102,31 @@ interface AccompanyingMaterialFormRow {
   quantityManuallyEdited: boolean;
   unitPriceManuallyEdited?: boolean;
 }
+
+interface AdditionalProductLineDraft {
+  id: string;
+  recordId?: number | string;
+  productCode: string;
+  productName: string;
+  quantity: string;
+  unitPrice: string;
+}
+
+const createAdditionalProductLine = (): AdditionalProductLineDraft => ({
+  id: createUniqueId('contract-line-'),
+  productCode: '',
+  productName: '',
+  quantity: '',
+  unitPrice: ''
+});
+
+const contractLineInputStyle: React.CSSProperties = {
+  width: '100%',
+  boxSizing: 'border-box',
+  padding: '7px 8px',
+  border: '1px solid #cbd5e1',
+  borderRadius: '5px'
+};
 
 const createAccompanyingMaterialRow = (): AccompanyingMaterialFormRow => ({
   id: `contract-material-${Date.now()}-${Math.random()}`,
@@ -167,8 +199,8 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
     dataLoadError,
     reloadData,
     reloadDataInBackground,
-    addContract,
     updateContract,
+    saveContractGroup,
     completeParentContract,
     deleteContract
   } = appContext;
@@ -402,6 +434,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
   const [parentContractNo, setParentContractNo] = useState<string>('');
   const [depositDateParent, setDepositDateParent] = useState<string>(minDateString);
   const [companyVatRatePercent, setCompanyVatRatePercent] = useState('');
+  const [parentAdditionalLines, setParentAdditionalLines] = useState<AdditionalProductLineDraft[]>([]);
   const depositInputRef = useRef<HTMLInputElement>(null);
   const [settlementContract, setSettlementContract] = useState<ContractItem | null>(null);
   const [settlementAmount, setSettlementAmount] = useState('');
@@ -414,6 +447,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
   const [productCode, setProductCode] = useState<string>('');
   const [selectedParentNo, setSelectedParentNo] = useState<string>('');
   const [productName, setProductName] = useState<string>('');
+  const [subAdditionalLines, setSubAdditionalLines] = useState<AdditionalProductLineDraft[]>([]);
   const [craftGroupLeader, setCraftGroupLeader] = useState<string>('');
   const [houseNumber, setHouseNumber] = useState<string>('');
   const [ward, setWard] = useState<string>('');
@@ -593,9 +627,58 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
   // Tính toán Thành Tiền & Số tiền còn lại cho HĐ Cty
   const parentQtyNum = Number(quantity) || 0;
   const parentPriceNum = Number(unitPrice) || 0;
-  const parentTotalAmount = parentQtyNum * parentPriceNum;
+  const parentBaseAmount = parentQtyNum * parentPriceNum +
+    parentAdditionalLines.reduce((sum, line) =>
+      sum + (Number(line.quantity) || 0) * (Number(line.unitPrice) || 0), 0);
+  const parentTotalAmount = Math.round(parentBaseAmount *
+    (1 + Math.max(0, Number(companyVatRatePercent) || 0) / 100));
   const parentDepositNum = Number(requiredDeposit) || 0;
   const parentRemainingAmount = Math.max(0, parentTotalAmount - parentDepositNum);
+  const parentMaterialTotals = useMemo(() => {
+    const totals = new Map<string, { name: string; unit: string; quantity: number; amount: number }>();
+    const addMaterial = (name: string, unit: string, quantity: number, amount: number, identity: string) => {
+      if (!name || quantity <= 0) return;
+      const key = `${identity || name}-${unit}`.toLowerCase();
+      const existing = totals.get(key);
+      totals.set(key, {
+        name,
+        unit,
+        quantity: (existing?.quantity || 0) + quantity,
+        amount: (existing?.amount || 0) + amount
+      });
+    };
+    parentContractMaterials.forEach(row => {
+      const quantity = Number(row.quantity) || 0;
+      const unitPrice = Number(row.unitPrice) || 0;
+      addMaterial(
+        row.materialName || row.materialCode,
+        row.unit || 'kg',
+        quantity,
+        quantity * unitPrice,
+        String(row.materialId ?? row.materialCode ?? row.materialName)
+      );
+    });
+    parentAdditionalLines.forEach(line => {
+      const product = productItems.find((item: CategoryItem) =>
+        String(item.code || item.id).trim().toLowerCase() === line.productCode.trim().toLowerCase()
+      );
+      (Array.isArray(product?.materialNorms) ? product.materialNorms : []).forEach((norm: any) => {
+        const material = materialItems.find((item: CategoryItem) =>
+          item.id === norm.materialId || item.code === norm.materialCode || item.name === norm.materialName
+        );
+        const quantity = (Number(line.quantity) || 0) * (parseDecimalInput(norm.normPerUnit) || 0);
+        const unitPrice = material ? getLatestMaterialUnitPrice(material, slips, expenses) : 0;
+        addMaterial(
+          material?.name || norm.materialName || norm.materialCode || '',
+          norm.unit || material?.unit || 'kg',
+          quantity,
+          quantity * unitPrice,
+          String(material?.id ?? norm.materialId ?? norm.materialCode ?? norm.materialName)
+        );
+      });
+    });
+    return Array.from(totals.values()).sort((first, second) => first.name.localeCompare(second.name, 'vi'));
+  }, [parentContractMaterials, parentAdditionalLines, productItems, materialItems, slips, expenses]);
 
   // Danh sách hợp đồng
   const parentContractsList = useMemo(
@@ -969,6 +1052,25 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
     (total, row) => total + (Number(row.quantity) || 0) * parseDecimalInput(row.unitPrice),
     0
   );
+  const subAdditionalMaterialTotal = subAdditionalLines.reduce((total, line) => {
+    const product = productItems.find((item: CategoryItem) =>
+      String(item.code || item.id).trim().toLowerCase() === line.productCode.trim().toLowerCase()
+    );
+    const norms = Array.isArray(product?.materialNorms) ? product.materialNorms : [];
+    return total + norms.reduce((lineTotal: number, norm: any) => {
+      const material = materialItems.find((item: CategoryItem) =>
+        item.id === norm.materialId || item.code === norm.materialCode || item.name === norm.materialName
+      );
+      const unitPrice = material ? getLatestMaterialUnitPrice(material, slips, expenses) : 0;
+      return lineTotal + (Number(line.quantity) || 0) *
+        (parseDecimalInput(norm.normPerUnit) || 0) * unitPrice;
+    }, 0);
+  }, 0);
+  const subGroupMaterialTotal = accompanyingMaterialTotal + subAdditionalMaterialTotal;
+  const subGroupTotalAmount = calculatedTotalAmount + subAdditionalLines.reduce(
+    (total, line) => total + (Number(line.quantity) || 0) * (Number(line.unitPrice) || 0),
+    0
+  );
 
   const safeExportLogs = Array.isArray(exportLogs) ? exportLogs : [];
   const savedExportedTotal = safeExportLogs.reduce((sum, item) => sum + (Number(item.actualQty) || 0), 0);
@@ -982,7 +1084,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
   const depositNum = Number(requiredDeposit) || 0;
   const remainingPaymentAmount = Math.max(
     0,
-    calculatedTotalAmount - depositNum - accompanyingMaterialTotal
+    subGroupTotalAmount - depositNum - subGroupMaterialTotal
   );
 
   const generatedSubNo = () => {
@@ -1195,13 +1297,15 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
         typeof name === 'string' && Boolean(name.trim()) && name !== 'Nội bộ Tổ Đan'))
   );
 
-  const parentContractCount = parentContractsList.length;
-  const autoGenerateParentNo = useCallback((compName: string = companyName): string => {
+  const parentContractCount = new Set(parentContractsList.map((contract: any) =>
+    String(contract.contractGroupId || contract.contractNo || contract.id)
+  )).size;
+  const autoGenerateParentNo = useCallback((
+    compName: string = companyName,
+    sequence: number = parentContractCount + 1
+  ): string => {
     const yearShort = new Date().getFullYear().toString().slice(-2);
-    const count = parentContractCount + 1;
-    const seq = count < 10 ? `0${count}` : `${count}`;
-    const compCode = compName ? compName.toUpperCase().replace(/(CTY|CÔNG TY|CP|CỔ PHẦN|TNHH)/g, '').trim().split(/\s+/)[0] || 'CTY' : 'CTY';
-    return `HĐ-${seq}-${compCode}-${yearShort}`;
+    return generateCompanyContractNumber(compName, sequence, yearShort);
   }, [companyName, parentContractCount]);
 
   useEffect(() => {
@@ -1218,9 +1322,11 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
     setFrameExportContract(null);
     setCompanyName('');
     setParentContractNo(autoGenerateParentNo(''));
+    setParentAdditionalLines([]);
     setSelectedParentNo('');
     setProductCode('');
     setProductName('');
+    setSubAdditionalLines([]);
     setCraftGroupLeader('');
     setHouseNumber('');
     setWard('');
@@ -1596,6 +1702,20 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
   const handleEdit = (item: any) => {
     try {
     setEditingId(item.id);
+    const groupId = String(item.contractGroupId || item.id);
+    const groupItems = contractItems.filter((contract: any) =>
+      String(contract.contractGroupId || contract.id) === groupId
+    );
+    const additionalLines = groupItems
+      .filter((contract: any) => String(contract.id) !== String(item.id))
+      .map((contract: any) => ({
+        id: createUniqueId('contract-line-'),
+        recordId: contract.id,
+        productCode: String(contract.productCode || ''),
+        productName: String(contract.productName || ''),
+        quantity: String(Number(contract.quantity) || 0),
+        unitPrice: String(Number(contract.unitPrice) || 0)
+      }));
     if (item.contractType === 'SUB') {
       setActiveTab('SUB');
       setSelectedParentNo(item.parentContractNo || '');
@@ -1607,7 +1727,9 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
       setProvince(item.province || '');
       setPhone(item.phone || '');
       setZalo(item.zalo || '');
-      setRequiredDeposit(String(item.requiredDeposit || ''));
+      setRequiredDeposit(String(groupItems.reduce((sum: number, contract: any) =>
+        sum + (Number(contract.requiredDeposit) || 0), 0)));
+      setSubAdditionalLines(additionalLines);
       setDepositMethod(item.depositMethod || 'TIEN_MAT');
       setItemTypeOption(item.itemTypeOption || 'BO');
       setSizeQuantities(item.sizeQuantities || {});
@@ -1639,10 +1761,12 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
       setActiveTab('PARENT');
       setCompanyName(item.companyName || item.company || '');
       setParentContractNo(item.contractNo);
+      setParentAdditionalLines(additionalLines);
       setProductCode(item.productCode || '');
       setProductName(item.productName || '');
       setCompanyVatRatePercent(String(Number(item.vatRatePercent) || 0));
-      setRequiredDeposit(String(item.requiredDeposit || ''));
+      setRequiredDeposit(String(groupItems.reduce((sum: number, contract: any) =>
+        sum + (Number(contract.requiredDeposit) || 0), 0)));
       setDepositMethod(item.depositMethod || 'TIEN_MAT');
       setDepositDateParent(formatInputDate(getParentDepositDate(item) || minDateString));
       const savedParentMaterials = Array.isArray(item.accompanyingMaterials)
@@ -1713,8 +1837,12 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
     const targetContractCode = String(item.contractCode || item.contractNo || '')
       .trim()
       .toLocaleLowerCase('vi');
+    const targetGroupId = item.contractGroupId ? String(item.contractGroupId) : '';
     const currentContracts = contractItems;
     const nextContracts = currentContracts.filter(contract => {
+      if (targetGroupId) {
+        return String(contract.contractGroupId || contract.id) !== targetGroupId;
+      }
       const matchesId = item.id !== undefined && item.id !== null &&
         String(contract.id) === String(item.id);
       const contractCode = String(contract.contractCode || contract.contractNo || '')
@@ -1734,7 +1862,10 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
       deleteContract(item.id, item.contractCode || item.contractNo, nextContracts);
       reloadDataInBackground();
       alert('🗑️ Đã xóa hợp đồng và lưu thành công lên cơ sở dữ liệu!');
-      if (editingId === item.id) resetForm();
+      if (currentContracts.some(contract =>
+        String(contract.contractGroupId || contract.id) === String(item.contractGroupId || item.id) &&
+        String(contract.id) === String(editingId)
+      )) resetForm();
     } catch (error) {
       console.error('Không thể lưu trạng thái xóa hợp đồng:', error);
       const message = error instanceof Error ? error.message : String(error);
@@ -1762,7 +1893,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
   const filteredSubContracts = filterList(subContractsList);
   const parentContractListTotals = filteredParentContracts.reduce((totals, item: any) => {
     const quantity = Number(item.quantity) || 0;
-    const amount = Number(item.totalAmount) || quantity * (Number(item.unitPrice) || 0);
+    const amount = getParentContractGrossAmount(item);
     const depositReceived = getReceivedDeposit(item);
     const received = item.completionSettlement
       ? Number(item.completionSettlement.totalReceived) || 0
@@ -2089,10 +2220,33 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
           try {
           const qty = Number(quantity) || 0;
           const price = Number(unitPrice) || 0;
-          const existingParent = contractItems.find((item: any) =>
-            (item && String(item.id) === String(editingId)) ||
-            (!editingId && item && String(item.contractNo || '') === String(parentContractNo || ''))
+          const parentLines = [
+            { id: String(editingId || 'primary'), productCode, productName, quantity: qty, unitPrice: price, primary: true },
+            ...parentAdditionalLines.map(line => ({
+              ...line,
+              quantity: Number(line.quantity) || 0,
+              unitPrice: Number(line.unitPrice) || 0,
+              primary: false
+            }))
+          ];
+          if (parentLines.some(line => !line.productCode.trim() || line.quantity <= 0 || line.unitPrice < 0)) {
+            alert('Vui lòng chọn mã hàng và nhập số lượng lớn hơn 0, đơn giá không âm cho từng dòng.');
+            return;
+          }
+          const parentLineCodes = parentLines.map(line => line.productCode.trim().toLowerCase());
+          if (new Set(parentLineCodes).size !== parentLineCodes.length) {
+            alert('Mỗi mã hàng chỉ được xuất hiện một lần trong cùng hợp đồng.');
+            return;
+          }
+          const existingParent = editingId
+            ? contractItems.find((item: any) => item && String(item.id) === String(editingId))
+            : null;
+          const contractGroupId = String(existingParent?.contractGroupId || existingParent?.id || createUniqueId('CTR-P-GROUP-'));
+          const previousGroupItems = contractItems.filter((item: any) =>
+            String(item.contractGroupId || item.id) === contractGroupId
           );
+          const totalDeposit = depositNum;
+          const totalLineBase = parentLines.reduce((sum, line) => sum + line.quantity * line.unitPrice, 0);
           const previousDeposit = Number(existingParent?.requiredDeposit) || 0;
           const depositReceivedAt = depositNum > 0
             ? depositNum > previousDeposit || !existingParent?.depositReceivedAt
@@ -2128,40 +2282,73 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
               unit: row.unit
             }];
           });
-          const payload = {
-            id: editingId || createUniqueId('CTR-P-'),
-            contractType: 'PARENT',
-            companyName,
-            contractNo: parentContractNo || autoGenerateParentNo(companyName),
-            productCode,
-            productName,
-            unit,
-            quantity: qty,
-            unitPrice: price,
-            totalAmount: parentTotalAmount,
-            requiredDeposit: depositNum,
-            depositReceivedAt,
-            depositMethod,
-            depositDate: depositDateParent,
-            remainingPayment: parentRemainingAmount,
-            dueDate,
-            vatRatePercent: Number(companyVatRatePercent) || 0,
-            contractImage,
-            note,
-            accompanyingMaterials: savedParentMaterials
-          };
-          if (editingId) {
-            await updateContract(payload);
-          } else {
-            await addContract(payload);
-            if (depositNum > 0) {
-              void logDailyAction({
-                actionType: 'CREATE_RECEIPT',
-                title: `Thu tiền cọc hợp đồng ${payload.contractNo}`,
-                description: `Đã ghi nhận ${depositNum.toLocaleString('vi-VN')} đ tiền cọc${companyName ? ` từ ${companyName}` : ''}.`,
-                referenceId: payload.id
-              }).catch(error => console.error('Đã lưu hợp đồng nhưng không thể ghi nhật ký phiếu thu:', error));
-            }
+          const savedGroup = parentLines.map(line => {
+            const existingLine = previousGroupItems.find((item: any) =>
+              String(item.productCode || '').trim().toLowerCase() === line.productCode.trim().toLowerCase()
+            );
+            const lineBaseAmount = line.quantity * line.unitPrice;
+            const lineDeposit = totalLineBase > 0 ? totalDeposit * lineBaseAmount / totalLineBase : 0;
+            const product = productItems.find((item: CategoryItem) =>
+              String(item.code || item.id).trim().toLowerCase() === line.productCode.trim().toLowerCase()
+            );
+            const normMaterials: AccompanyingMaterial[] = line.primary ? savedParentMaterials :
+              (Array.isArray(product?.materialNorms) ? product.materialNorms : []).map(norm => {
+                const material = materialItems.find((item: CategoryItem) =>
+                  item.id === norm.materialId || item.code === norm.materialCode || item.name === norm.materialName
+                );
+                const materialQuantity = line.quantity * (parseDecimalInput(norm.normPerUnit) || 0);
+                const materialPrice = material
+                  ? getLatestMaterialUnitPrice(material, slips, expenses)
+                  : 0;
+                return {
+                  materialId: material?.id ?? norm.materialId ?? 0,
+                  materialCode: material?.code || norm.materialCode || '',
+                  materialName: material?.name || norm.materialName || '',
+                  quantity: materialQuantity,
+                  normPerUnit: parseDecimalInput(norm.normPerUnit),
+                  unitPrice: materialPrice,
+                  amount: materialQuantity * materialPrice,
+                  unit: norm.unit || material?.unit || 'kg'
+                };
+              });
+            return {
+              ...(existingLine || {}),
+              id: line.primary ? (editingId || createUniqueId('CTR-P-')) :
+                line.recordId || existingLine?.id || createUniqueId('CTR-P-'),
+              contractGroupId,
+              contractType: 'PARENT',
+              companyName,
+              contractNo: parentContractNo || autoGenerateParentNo(companyName),
+              productCode: line.productCode,
+              productName: line.primary ? line.productName : (line.productName || getProductDisplayName(product)),
+              unit: getUnitFromProductCode(line.productCode) || (line.primary ? unit : 'Bộ'),
+              quantity: line.quantity,
+              unitPrice: line.unitPrice,
+              totalAmount: lineBaseAmount,
+              requiredDeposit: lineDeposit,
+              depositReceivedAt,
+              depositMethod,
+              depositDate: depositDateParent,
+              remainingPayment: Math.max(0, lineBaseAmount * (1 + (Number(companyVatRatePercent) || 0) / 100) - lineDeposit),
+              dueDate,
+              vatRatePercent: Number(companyVatRatePercent) || 0,
+              contractImage,
+              note,
+              accompanyingMaterials: normMaterials
+            };
+          });
+          const keptIds = new Set(savedGroup.map((item: any) => String(item.id)));
+          await saveContractGroup(
+            savedGroup,
+            previousGroupItems.filter((item: any) => !keptIds.has(String(item.id))).map((item: any) => item.id)
+          );
+          if (!previousGroupItems.length && depositNum > 0) {
+            void logDailyAction({
+              actionType: 'CREATE_RECEIPT',
+              title: `Thu tiền cọc hợp đồng ${parentContractNo}`,
+              description: `Đã ghi nhận ${depositNum.toLocaleString('vi-VN')} đ tiền cọc${companyName ? ` từ ${companyName}` : ''}.`,
+              referenceId: savedGroup[0].id
+            }).catch(error => console.error('Đã lưu hợp đồng nhưng không thể ghi nhật ký phiếu thu:', error));
           }
           alert('💾 Lưu HĐ CTY thành công!');
           resetForm();
@@ -2187,10 +2374,21 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px' }}>
             <div>
               <label style={{ display: 'block', fontSize: '13px', fontWeight: '600', marginBottom: '6px' }}>Tên Công Ty Đối Tác:</label>
-              <input type="text" required list="companyList" placeholder="VD: CTY CP ARTEX ĐỒNG THÁP" value={companyName} onChange={e => { setCompanyName(e.target.value); if (!editingId) setParentContractNo(autoGenerateParentNo(e.target.value)); }} style={{ width: '100%', padding: '8px', borderRadius: '6px', border: '1px solid #cbd5e1', boxSizing: 'border-box' }} />
+              <input type="text" required list="companyList" placeholder="VD: CTY CP ARTEX ĐỒNG THÁP" value={companyName} onChange={e => {
+                const nextCompanyName = e.target.value;
+                const currentContractNo = contractItems.find((item: any) =>
+                  String(item.id) === String(editingId)
+                )?.contractNo;
+                const currentSequence = Number(/^HĐ-(\d+)-/u.exec(String(currentContractNo || ''))?.[1]);
+                setCompanyName(nextCompanyName);
+                setParentContractNo(autoGenerateParentNo(
+                  nextCompanyName,
+                  currentSequence > 0 ? currentSequence : parentContractCount + 1
+                ));
+              }} style={{ width: '100%', padding: '8px', borderRadius: '6px', border: '1px solid #cbd5e1', boxSizing: 'border-box' }} />
             </div>
             <div>
-              <label style={{ display: 'block', fontSize: '13px', fontWeight: '600', marginBottom: '6px' }}>Số HĐ CTY (Tự sinh):</label>
+              <label style={{ display: 'block', fontSize: '13px', fontWeight: '600', marginBottom: '6px' }}>Số HĐ CTY:</label>
               <input type="text" required value={parentContractNo} onChange={e => setParentContractNo(e.target.value)} style={{ width: '100%', padding: '8px', borderRadius: '6px', border: '1px solid #cbd5e1', fontWeight: 'bold', color: '#1e40af', boxSizing: 'border-box' }} />
             </div>
             <div>
@@ -2249,6 +2447,63 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
             </div>
           </div>
 
+          <section style={{ padding: '12px', border: '1px solid #bfdbfe', borderRadius: '8px', backgroundColor: '#fff' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <strong style={{ color: '#1d4ed8', fontSize: '13px' }}>Danh sách mã hàng trong hợp đồng</strong>
+              <button type="button" onClick={() => setParentAdditionalLines(lines => [...lines, createAdditionalProductLine()])}
+                style={{ padding: '7px 10px', border: 0, borderRadius: '5px', backgroundColor: '#2563eb', color: '#fff', fontWeight: 700, cursor: 'pointer' }}>
+                + Thêm mã hàng
+              </button>
+            </div>
+            {parentAdditionalLines.length > 0 && (
+              <div style={{ display: 'grid', gap: '8px', marginTop: '10px' }}>
+                {parentAdditionalLines.map((line, index) => (
+                  <div key={line.id} style={{ display: 'grid', gridTemplateColumns: 'minmax(180px, 2fr) repeat(2, minmax(100px, 1fr)) minmax(130px, 1fr) 40px', gap: '8px', alignItems: 'center' }}>
+                    <label style={{ fontSize: '11px', fontWeight: 700 }}>
+                      Mã hàng {index + 2}
+                      <select required value={line.productCode} onChange={event => {
+                        const code = event.target.value;
+                        const product = productItems.find((item: CategoryItem) =>
+                          String(item.code || item.id).trim().toLowerCase() === code.trim().toLowerCase()
+                        );
+                        setParentAdditionalLines(lines => lines.map(item => item.id === line.id
+                          ? { ...item, productCode: code, productName: getProductDisplayName(product) }
+                          : item));
+                      }} style={{ ...contractLineInputStyle, marginTop: '4px' }}>
+                        <option value="">-- Chọn mã hàng --</option>
+                        {productItems.map((item: CategoryItem) => {
+                          const code = String(item.code || item.id);
+                          return <option key={`${item.id}-${code}`} value={code}>{code} · {getProductDisplayName(item) || item.name}</option>;
+                        })}
+                      </select>
+                      {line.productName && <small style={{ display: 'block', marginTop: '3px', color: '#64748b' }}>{line.productName}</small>}
+                    </label>
+                    <label style={{ fontSize: '11px', fontWeight: 700 }}>
+                      Số lượng
+                      <input required type="number" min="0" step="any" value={line.quantity}
+                        onChange={event => setParentAdditionalLines(lines => lines.map(item =>
+                          item.id === line.id ? { ...item, quantity: event.target.value } : item
+                        ))} style={{ ...contractLineInputStyle, marginTop: '4px' }} />
+                    </label>
+                    <label style={{ fontSize: '11px', fontWeight: 700 }}>
+                      Đơn giá (VNĐ)
+                      <input required inputMode="numeric" value={line.unitPrice ? formatCurrency(line.unitPrice) : ''}
+                        onChange={event => setParentAdditionalLines(lines => lines.map(item =>
+                          item.id === line.id ? { ...item, unitPrice: event.target.value.replace(/\D/g, '') } : item
+                        ))} style={{ ...contractLineInputStyle, marginTop: '4px' }} />
+                    </label>
+                    <div style={{ fontSize: '12px', fontWeight: 700, color: '#15803d', textAlign: 'right' }}>
+                      Thành tiền dòng<br />{formatCurrency((Number(line.quantity) || 0) * (Number(line.unitPrice) || 0))} đ
+                    </div>
+                    <button type="button" aria-label={`Xóa mã hàng ${index + 2}`} onClick={() =>
+                      setParentAdditionalLines(lines => lines.filter(item => item.id !== line.id))
+                    } style={{ border: 0, borderRadius: '5px', padding: '8px', background: '#fee2e2', color: '#b91c1c', cursor: 'pointer' }}>×</button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '16px', alignItems: 'flex-end' }}>
             <div>
               <label style={{ display: 'block', fontSize: '13px', fontWeight: '600', marginBottom: '6px' }}>
@@ -2258,10 +2513,13 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                 <input type="number" inputMode="numeric" pattern="[0-9]*" placeholder={`SL (${getUnitFromProductCode(productCode) || unit})`} value={quantity} onChange={e => setQuantity(e.target.value)} style={{ width: '50%', padding: '8px', border: '1px solid #cbd5e1', borderRadius: '6px' }} />
                 <input type="text" inputMode="decimal" pattern="[0-9.,]*" placeholder="Đơn giá" value={unitPrice ? formatCurrency(unitPrice) : ''} onChange={e => setUnitPrice(e.target.value.replace(/\D/g, ''))} style={{ width: '50%', padding: '8px', border: '1px solid #cbd5e1', borderRadius: '6px' }} />
               </div>
+              <small style={{ display: 'block', marginTop: '5px', color: '#15803d', fontWeight: 700 }}>
+                Thành tiền dòng 1: {formatCurrency(parentQtyNum * parentPriceNum)} đ
+              </small>
             </div>
 
             <div>
-              <label style={{ display: 'block', fontSize: '13px', fontWeight: 'bold', marginBottom: '6px', color: '#15803d' }}>📊 Thành Tiền Tổng:</label>
+              <label style={{ display: 'block', fontSize: '13px', fontWeight: 'bold', marginBottom: '6px', color: '#15803d' }}>📊 Thành Tiền Tổng (gồm VAT):</label>
               <input
                 type="text"
                 readOnly
@@ -2484,6 +2742,18 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                 </div>
               );
             })}
+            <div style={{ marginTop: '12px', padding: '10px', borderRadius: '6px', backgroundColor: '#eff6ff', color: '#334155', fontSize: '12px' }}>
+              <strong style={{ color: '#1d4ed8' }}>Tổng định mức NPL theo tất cả mã hàng:</strong>
+              {parentMaterialTotals.length > 0
+                ? parentMaterialTotals.map(material => (
+                  <div key={`${material.name}-${material.unit}`} style={{ marginTop: '4px' }}>
+                    {material.name}: <strong>{material.quantity.toLocaleString('vi-VN')} {material.unit}</strong>
+                    {' · '}Đơn giá {formatCurrency(material.amount / material.quantity)} đ/{material.unit}
+                    {' · '}Thành tiền {formatCurrency(material.amount)} đ
+                  </div>
+                ))
+                : <div style={{ marginTop: '4px', color: '#64748b' }}>Chưa có định mức NPL cho các mã hàng đã chọn.</div>}
+            </div>
           </section>
 
           <button type="submit" disabled={isSubmitting} style={{ padding: '12px', backgroundColor: isSubmitting ? '#94a3b8' : '#2563eb', color: '#fff', fontWeight: 'bold', fontSize: '14px', borderRadius: '6px', border: 'none', cursor: isSubmitting ? 'wait' : 'pointer' }}>
@@ -2621,7 +2891,43 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
           const cleanPhone = phone;
           const cleanZalo = zalo;
 
-          if (depositNum > calculatedTotalAmount) { alert('⚠️ Tiền cọc cao hơn số thành tiền!'); return; }
+          const subLineDrafts = [
+            { recordId: undefined, productCode, productName, quantity: targetContractQtyNum, unitPrice: Number(unitPrice) || 0, primary: true },
+            ...subAdditionalLines.map(line => ({
+              ...line,
+              quantity: Number(line.quantity) || 0,
+              unitPrice: Number(line.unitPrice) || 0,
+              primary: false
+            }))
+          ];
+          if (subLineDrafts.some(line => !line.productCode.trim() || line.quantity <= 0 || line.unitPrice < 0)) {
+            alert('Vui lòng chọn mã hàng và nhập số lượng lớn hơn 0, đơn giá không âm cho từng dòng.');
+            return;
+          }
+          const subLineCodes = subLineDrafts.map(line => line.productCode.trim().toLowerCase());
+          if (new Set(subLineCodes).size !== subLineCodes.length) {
+            alert('Mỗi mã hàng chỉ được xuất hiện một lần trong cùng hợp đồng.');
+            return;
+          }
+          for (const line of subLineDrafts.slice(1)) {
+            const parent = parentContractsList.find((contract: any) =>
+              String(contract.productCode || '').trim().toLowerCase() === line.productCode.trim().toLowerCase()
+            );
+            if (!parent) {
+              alert(`Mã hàng ${line.productCode} chưa có HĐ Cty tương ứng.`);
+              return;
+            }
+            const capacity = getSubcontractFrameCapacity(
+              String(parent.contractNo || ''),
+              line.productCode,
+              line.recordId || editingId
+            );
+            if (line.quantity > capacity.available + Number.EPSILON) {
+              alert(`Mã hàng ${line.productCode} chỉ còn khả năng giao tối đa ${capacity.available.toLocaleString('vi-VN')}.`);
+              return;
+            }
+          }
+          if (depositNum > subGroupTotalAmount) { alert('⚠️ Tiền cọc cao hơn tổng thành tiền!'); return; }
 
           if (isExceeded) {
             alert(`⛔ CHẶN LƯU VƯỢT SỐ LƯỢNG HỢP ĐỒNG ĐAN!\n\n- Tổng SL HĐ: ${targetContractQtyNum}\n- Đã nhận trước đó: ${savedExportedTotal}\n- Đang nhập hôm nay: ${inputNewQtyNum}\n- Vượt quá hạn mức hợp đồng!`);
@@ -2669,13 +2975,14 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
           const existingSubContract = editingId
             ? contractItems.find((contract: any) => contract && String(contract.id) === String(editingId))
             : null;
+          const contractGroupId = String(existingSubContract?.contractGroupId || existingSubContract?.id || createUniqueId('CTR-S-GROUP-'));
+          const previousGroupItems = contractItems.filter((contract: any) =>
+            String(contract.contractGroupId || contract.id) === contractGroupId
+          );
           const existingDepositLogs: DepositLog[] = Array.isArray(existingSubContract?.depositLogs)
             ? existingSubContract.depositLogs
             : [];
           const existingLaterDeposits = existingDepositLogs.reduce((sum, log) => sum + (Number(log.amount) || 0), 0);
-          const initialDeposit = existingSubContract?.initialRequiredDeposit !== undefined
-            ? Number(existingSubContract.initialRequiredDeposit) || 0
-            : Math.max(0, (Number(existingSubContract?.requiredDeposit) || depositNum) - existingLaterDeposits);
           const preservedReceivedTotal = Math.max(
             totalActualExported,
             Number(existingSubContract?.totalActualExported) || 0,
@@ -2683,6 +2990,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
           );
           const payload = {
             id: editingId || createUniqueId('CTR-S-'),
+            contractGroupId,
             contractType: 'SUB',
             parentContractNo: selectedParentNo,
             companyName: 'Nội bộ Tổ Đan',
@@ -2695,19 +3003,22 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
             fullAddress: [houseNumber, ward, province].filter(Boolean).join(', '),
             phone: cleanPhone,
             zalo: cleanZalo,
-            requiredDeposit: existingSubContract
-              ? Math.max(depositNum, initialDeposit + existingLaterDeposits)
+            requiredDeposit: subGroupTotalAmount > 0
+              ? depositNum * calculatedTotalAmount / subGroupTotalAmount
               : depositNum,
             depositMethod,
             itemTypeOption: !isSetItem ? 'CAI' : itemTypeOption,
             sizeQuantities: !isSetItem ? {} : sizeQuantities,
             sizePrices: !isSetItem ? {} : sizePrices,
             boQuantity: !isSetItem ? '' : boQuantity,
-            contractNo: generatedSubNo(),
+            contractNo: existingSubContract?.contractNo || generatedSubNo(),
             quantity: Math.max(targetContractQtyNum, preservedReceivedTotal),
             totalActualExported: preservedReceivedTotal,
             exportLogs: updatedLogs,
-            initialRequiredDeposit: initialDeposit,
+            initialRequiredDeposit: Math.max(0,
+              (subGroupTotalAmount > 0 ? depositNum * calculatedTotalAmount / subGroupTotalAmount : depositNum) -
+                existingLaterDeposits
+            ),
             depositLogs: existingDepositLogs,
             summaryText,
             unitPrice: Number(unitPrice) || 0,
@@ -2719,11 +3030,87 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
             accompanyingMaterialsIssuedDate: existingSubContract?.accompanyingMaterialsIssuedDate ||
               (editingId ? undefined : minDateString)
           };
-          if (editingId) {
-            await updateContract(payload);
-          } else {
-            await addContract(payload);
+          const savedGroup: any[] = [payload];
+          for (const line of subLineDrafts.slice(1)) {
+            const parent = parentContractsList.find((contract: any) =>
+              String(contract.productCode || '').trim().toLowerCase() === line.productCode.trim().toLowerCase()
+            );
+            const existingLine = previousGroupItems.find((contract: any) =>
+              String(contract.productCode || '').trim().toLowerCase() === line.productCode.trim().toLowerCase()
+            );
+            const lineTotal = line.quantity * line.unitPrice;
+            const lineDeposit = subGroupTotalAmount > 0 ? depositNum * lineTotal / subGroupTotalAmount : 0;
+            const laterDeposits = existingLine && Array.isArray(existingLine.depositLogs) ? existingLine.depositLogs : [];
+            const laterDepositTotal = laterDeposits.reduce((sum: number, log: DepositLog) => sum + (Number(log.amount) || 0), 0);
+            const lineExportLogs = existingLine?.exportLogs || [];
+            const lineReceived = Math.max(
+              Number(existingLine?.totalActualExported) || 0,
+              lineExportLogs.reduce((sum, log) => sum + (Number(log.actualQty) || 0), 0)
+            );
+            const lineProduct = productItems.find((item: CategoryItem) =>
+              String(item.code || item.id).trim().toLowerCase() === line.productCode.trim().toLowerCase()
+            );
+            const lineMaterials = (Array.isArray(lineProduct?.materialNorms) ? lineProduct.materialNorms : [])
+              .map((norm: any) => {
+                const material = materialItems.find((item: CategoryItem) =>
+                  item.id === norm.materialId || item.code === norm.materialCode || item.name === norm.materialName
+                );
+                const materialQuantity = line.quantity * (parseDecimalInput(norm.normPerUnit) || 0);
+                const materialPrice = material ? getLatestMaterialUnitPrice(material, slips, expenses) : 0;
+                return {
+                  materialId: material?.id ?? norm.materialId ?? 0,
+                  materialCode: material?.code || norm.materialCode || '',
+                  materialName: material?.name || norm.materialName || '',
+                  quantity: materialQuantity,
+                  normPerUnit: parseDecimalInput(norm.normPerUnit),
+                  unitPrice: materialPrice,
+                  amount: materialQuantity * materialPrice,
+                  unit: norm.unit || material?.unit || 'kg'
+                };
+              });
+            savedGroup.push({
+              ...(existingLine || {}),
+              id: line.recordId || existingLine?.id || createUniqueId('CTR-S-'),
+              contractGroupId,
+              contractType: 'SUB',
+              parentContractNo: String(parent?.contractNo || ''),
+              companyName: 'Nội bộ Tổ Đan',
+              productCode: line.productCode,
+              productName: line.productName,
+              craftGroupLeader,
+              houseNumber,
+              ward,
+              province,
+              fullAddress: [houseNumber, ward, province].filter(Boolean).join(', '),
+              phone: cleanPhone,
+              zalo: cleanZalo,
+              requiredDeposit: lineDeposit,
+              depositMethod,
+              itemTypeOption: 'BO',
+              sizeQuantities: {},
+              sizePrices: {},
+              boQuantity: '',
+              contractNo: payload.contractNo,
+              quantity: Math.max(line.quantity, lineReceived),
+              totalActualExported: lineReceived,
+              exportLogs: lineExportLogs,
+              initialRequiredDeposit: Math.max(0, lineDeposit - laterDepositTotal),
+              depositLogs: laterDeposits,
+              summaryText: `${line.quantity} ${getUnitFromProductCode(line.productCode) || 'Bộ'}`,
+              unitPrice: line.unitPrice,
+              unit: getUnitFromProductCode(line.productCode) || 'Bộ',
+              totalAmount: lineTotal,
+              dueDate,
+              contractImage,
+              accompanyingMaterials: lineMaterials,
+              accompanyingMaterialsIssuedDate: existingLine?.accompanyingMaterialsIssuedDate || minDateString
+            });
           }
+          const keptIds = new Set(savedGroup.map(item => String(item.id)));
+          await saveContractGroup(
+            savedGroup,
+            previousGroupItems.filter((item: any) => !keptIds.has(String(item.id))).map((item: any) => item.id)
+          );
           alert(`🧺 Lưu Hợp Đồng Tổ Đan thành công!`);
           resetForm();
           } catch (saveError) {
@@ -2804,6 +3191,76 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
               <input type="text" placeholder="Tên sản phẩm..." value={productName} onChange={e => setProductName(e.target.value)} style={{ width: '100%', padding: '9px 12px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '14px', boxSizing: 'border-box' }} />
             </div>
           </div>
+
+          <section style={{ padding: '12px', border: '1px solid #d8b4fe', borderRadius: '8px', backgroundColor: '#fff' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <strong style={{ color: '#6d28d9', fontSize: '13px' }}>Danh sách mã hàng trong hợp đồng</strong>
+              <button type="button" onClick={() => setSubAdditionalLines(lines => [...lines, createAdditionalProductLine()])}
+                style={{ padding: '7px 10px', border: 0, borderRadius: '5px', backgroundColor: '#7c3aed', color: '#fff', fontWeight: 700, cursor: 'pointer' }}>
+                + Thêm mã hàng
+              </button>
+            </div>
+            {subAdditionalLines.length > 0 && (
+              <div style={{ display: 'grid', gap: '8px', marginTop: '10px' }}>
+                {subAdditionalLines.map((line, index) => (
+                  <div key={line.id} style={{ display: 'grid', gridTemplateColumns: 'minmax(180px, 2fr) repeat(2, minmax(100px, 1fr)) minmax(130px, 1fr) 40px', gap: '8px', alignItems: 'center' }}>
+                    <label style={{ fontSize: '11px', fontWeight: 700 }}>
+                      Mã hàng {index + 2}
+                      <select required value={line.productCode} onChange={event => {
+                        const code = event.target.value;
+                        const product = productItems.find((item: CategoryItem) =>
+                          String(item.code || item.id).trim().toLowerCase() === code.trim().toLowerCase()
+                        );
+                        const parent = parentContractsList.find((contract: any) =>
+                          String(contract.productCode || '').trim().toLowerCase() === code.trim().toLowerCase()
+                        );
+                        setSubAdditionalLines(lines => lines.map(item => item.id === line.id
+                          ? {
+                            ...item,
+                            productCode: code,
+                            productName: getProductDisplayName(product) || String(parent?.productName || ''),
+                            unitPrice: Number(parent?.unitPrice) > 0
+                              ? String(Math.round(Number(parent?.unitPrice) * 0.8))
+                              : ''
+                          }
+                          : item));
+                      }} style={{ ...contractLineInputStyle, marginTop: '4px' }}>
+                        <option value="">-- Chọn mã hàng --</option>
+                        {productItems.map((item: CategoryItem) => {
+                          const code = String(item.code || item.id);
+                          return <option key={`${item.id}-${code}`} value={code}>{code} · {getProductDisplayName(item) || item.name}</option>;
+                        })}
+                      </select>
+                      {line.productName && <small style={{ display: 'block', marginTop: '3px', color: '#64748b' }}>{line.productName}</small>}
+                      {line.productCode && !parentContractsList.some((contract: any) =>
+                        String(contract.productCode || '').trim().toLowerCase() === line.productCode.trim().toLowerCase()
+                      ) && <small style={{ color: '#b91c1c' }}>Chưa có HĐ Cty cho mã hàng này</small>}
+                    </label>
+                    <label style={{ fontSize: '11px', fontWeight: 700 }}>
+                      Số lượng
+                      <input required type="number" min="0" step="any" value={line.quantity}
+                        onChange={event => setSubAdditionalLines(lines => lines.map(item =>
+                          item.id === line.id ? { ...item, quantity: event.target.value } : item
+                        ))} style={{ ...contractLineInputStyle, marginTop: '4px' }} />
+                    </label>
+                    <label style={{ fontSize: '11px', fontWeight: 700 }}>
+                      Đơn giá (VNĐ)
+                      <input required inputMode="numeric" value={line.unitPrice ? formatCurrency(line.unitPrice) : ''}
+                        onChange={event => setSubAdditionalLines(lines => lines.map(item =>
+                          item.id === line.id ? { ...item, unitPrice: event.target.value.replace(/\D/g, '') } : item
+                        ))} style={{ ...contractLineInputStyle, marginTop: '4px' }} />
+                    </label>
+                    <div style={{ fontSize: '12px', fontWeight: 700, color: '#15803d', textAlign: 'right' }}>
+                      Thành tiền dòng<br />{formatCurrency((Number(line.quantity) || 0) * (Number(line.unitPrice) || 0))} đ
+                    </div>
+                    <button type="button" aria-label={`Xóa mã hàng ${index + 2}`} onClick={() =>
+                      setSubAdditionalLines(lines => lines.filter(item => item.id !== line.id))
+                    } style={{ border: 0, borderRadius: '5px', padding: '8px', background: '#fee2e2', color: '#b91c1c', cursor: 'pointer' }}>×</button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
 
           {isSetItem && maxAllowedSizes > 1 && (
             <div style={{ backgroundColor: '#ffffff', padding: '14px', borderRadius: '8px', border: '2px solid #7c3aed' }}>
@@ -2981,6 +3438,10 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                 </button>
               </div>
             )}
+          </div>
+
+          <div style={{ color: '#15803d', fontSize: '12px', fontWeight: 700 }}>
+            Thành tiền dòng 1: {formatCurrency(calculatedTotalAmount)} đ
           </div>
 
           {/* Cấu hình đợt nhận hàng */}
@@ -3173,17 +3634,17 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
             </div>
             <div>
               <label style={{ display: 'block', fontSize: '13px', fontWeight: '600', marginBottom: '6px' }}>Thành Tiền Tổng:</label>
-              <input type="text" readOnly value={`${formatCurrency(calculatedTotalAmount)} VNĐ`} style={{ width: '100%', padding: '8px', backgroundColor: '#f0fdf4', fontWeight: 'bold', color: '#15803d', border: '1px solid #cbd5e1', borderRadius: '6px' }} />
+              <input type="text" readOnly value={`${formatCurrency(subGroupTotalAmount)} VNĐ`} style={{ width: '100%', padding: '8px', backgroundColor: '#f0fdf4', fontWeight: 'bold', color: '#15803d', border: '1px solid #cbd5e1', borderRadius: '6px' }} />
             </div>
             <div>
               <label style={{ display: 'block', fontSize: '13px', fontWeight: '600', marginBottom: '6px' }}>Tổng nguyên phụ liệu:</label>
-              <input type="text" readOnly value={`${formatCurrency(accompanyingMaterialTotal)} VNĐ`} style={{ width: '100%', padding: '8px', backgroundColor: '#f0fdfa', fontWeight: 'bold', color: '#0f766e', border: '1px solid #cbd5e1', borderRadius: '6px' }} />
+              <input type="text" readOnly value={`${formatCurrency(subGroupMaterialTotal)} VNĐ`} style={{ width: '100%', padding: '8px', backgroundColor: '#f0fdfa', fontWeight: 'bold', color: '#0f766e', border: '1px solid #cbd5e1', borderRadius: '6px' }} />
             </div>
             <div>
               <label style={{ display: 'block', fontSize: '13px', fontWeight: '600', marginBottom: '6px' }}>Thanh toán sau cọc:</label>
               <input type="text" readOnly value={`${formatCurrency(remainingPaymentAmount)} VNĐ`} style={{ width: '100%', padding: '8px', backgroundColor: '#eff6ff', fontWeight: 'bold', color: '#1e40af', border: '1px solid #cbd5e1', borderRadius: '6px' }} />
               <small style={{ display: 'block', marginTop: '5px', color: '#475569' }}>
-                {formatCurrency(calculatedTotalAmount)} − cọc {formatCurrency(depositNum)} − nguyên phụ liệu {formatCurrency(accompanyingMaterialTotal)}
+                {formatCurrency(subGroupTotalAmount)} − cọc {formatCurrency(depositNum)} − nguyên phụ liệu {formatCurrency(subGroupMaterialTotal)}
               </small>
             </div>
           </div>
@@ -3715,7 +4176,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
             {/* GIAO DIỆN DẠNG THẺ (CARD) - TỰ ĐỘNG VỪA KHÍT 100% MÀN HÌNH ĐIỆN THOẠI */}
             {contractViewMode === 'CARD' && <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {filteredParentContracts.map((item: any) => {
-                const tAmt = Number(item.totalAmount) || (Number(item.quantity) * Number(item.unitPrice)) || 0;
+                const tAmt = getParentContractGrossAmount(item);
                 const depAmt = Number(item.requiredDeposit) || 0;
                 const remAmt = Math.max(0, tAmt - depAmt);
                 const targetQty = Number(item.quantity) || 0;
@@ -3926,7 +4387,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                   <th className="whitespace-nowrap" style={{ padding: '10px' }}>Nguyên Phụ Liệu HĐ</th>
                   <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right' }}>Tiền Cọc Đã Nhận</th>
                   <th className="whitespace-nowrap" style={{ padding: '10px' }}>Ngày Nhận Cọc</th>
-                  <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right' }}>Thành Tiền</th>
+                  <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right' }}>Thành Tiền (gồm VAT)</th>
                   <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right' }}>Còn Lại Thanh Toán</th>
                   <th className="whitespace-nowrap" style={{ padding: '10px' }}>Hạn Giao Hàng</th>
                   <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right' }}>Tổng Tiền Thực Nhận</th>
@@ -3937,7 +4398,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
               </thead>
               <tbody>
                 {filteredParentContracts.map((item: any) => {
-                  const tAmt = Number(item.totalAmount) || (Number(item.quantity) * Number(item.unitPrice)) || 0;
+                  const tAmt = getParentContractGrossAmount(item);
                   const depAmt = Number(item.requiredDeposit) || 0;
                   const remAmt = Math.max(0, tAmt - depAmt);
                   const targetQty = Number(item.quantity) || 0;

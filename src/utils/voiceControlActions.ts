@@ -368,6 +368,44 @@ const controlLabel = (element: HTMLElement) => normalizeVi([
   element instanceof HTMLInputElement ? element.value : ''
 ].join(' '));
 
+const confirmationActions: Array<{ phrases: string[]; targets: string[]; label: string }> = [
+  { phrases: ['xac nhan luu', 'xac nhan sua'], targets: ['xac nhan', 'dong y', 'luu', 'cap nhat'], label: 'lưu thay đổi' },
+  { phrases: ['xac nhan xoa'], targets: ['xac nhan xoa', 'dong y xoa', 'xac nhan', 'dong y', 'xoa', 'delete'], label: 'xóa' }
+];
+
+export const confirmVoiceAction = (transcript: string): string | null => {
+  const command = normalizeVi(transcript);
+  const action = confirmationActions.find(item => item.phrases.includes(command));
+  if (!action) return null;
+
+  const dialogs = Array.from(document.querySelectorAll<HTMLElement>(
+    'dialog[open], [role="dialog"], [aria-modal="true"]'
+  )).filter(isVisible);
+  const dialog = dialogs[dialogs.length - 1];
+  if (!dialog) return `Không có hộp thoại xác nhận để ${action.label}.`;
+
+  const controls = Array.from(dialog.querySelectorAll<HTMLElement>(
+    'button, [role="button"], input[type="submit"], a[role="button"]'
+  )).filter(element => isVisible(element) &&
+    !(element as HTMLButtonElement).disabled &&
+    element.getAttribute('aria-disabled') !== 'true');
+  const matches = controls.filter(control => {
+    const label = controlLabel(control);
+    if (/\b(khong|huy|bo qua|cancel|tu choi)\b/u.test(label)) return false;
+    return action.targets.some(target =>
+      label === target || target !== 'xac nhan' && label.includes(target)
+    );
+  });
+  if (matches.length !== 1) {
+    return matches.length
+      ? 'Có nhiều nút xác nhận phù hợp. Hãy chọn rõ thao tác cần xác nhận.'
+      : `Không tìm thấy nút xác nhận để ${action.label} trong hộp thoại.`;
+  }
+
+  matches[0].click();
+  return `Đã xác nhận ${action.label}.`;
+};
+
 const clickUniqueControl = (query: string, selector: string, kind: string) => {
   const normalizedQuery = normalizeVi(query);
   if (!normalizedQuery) return `Hãy nói rõ tên ${kind} cần chọn.`;

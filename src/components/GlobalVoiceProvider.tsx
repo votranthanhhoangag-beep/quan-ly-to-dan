@@ -4,6 +4,7 @@ import {
   clickMatchingTabOrFilter,
   executeTableRowCommand,
   fillOrSelectDirect,
+  confirmVoiceAction,
   selectDropdownOption
 } from '../utils/voiceControlActions';
 import { useTroLyWake, type TroLyVoiceMode } from '../hooks/useTroLyWake';
@@ -56,6 +57,8 @@ const destinations: Array<{ tabId: string; phrases: string[]; label: string }> =
 
 const runAllVoiceTasks = (transcript: string): string | Promise<string> => {
   const normalized = normalize(transcript);
+  const confirmationResult = confirmVoiceAction(transcript);
+  if (confirmationResult) return confirmationResult;
   const directFillResult = fillOrSelectDirect(transcript);
   if (directFillResult) return directFillResult;
   const rowResult = executeTableRowCommand(transcript);
@@ -122,12 +125,14 @@ export function GlobalVoiceButton() {
   if (!voice) throw new Error('GlobalVoiceButton must be rendered inside GlobalVoiceProvider.');
   const labels: Record<VoiceMode, string> = {
     off: 'Tắt',
+    requesting_permission: 'Đang xin quyền micro',
     waiting_name: 'Chờ gọi “Trợ lý”',
     listening_command: 'Đang nghe lệnh',
     speaking: 'Đang phản hồi'
   };
   const colors: Record<VoiceMode, string> = {
     off: '#475569',
+    requesting_permission: '#0369a1',
     waiting_name: '#0f766e',
     listening_command: '#b91c1c',
     speaking: '#7c3aed'
@@ -161,9 +166,14 @@ export function GlobalVoiceButton() {
           />
         </label>
       </details>
-      {voice.result && (
-        <span role="status" aria-live="polite" className="erp-voice-status">
-          {voice.result}
+      {(voice.mode === 'speaking' ? voice.result : voice.heard || voice.result) && (
+        <span
+          role="status"
+          aria-live="polite"
+          className="erp-voice-status"
+          title={voice.mode === 'speaking' ? voice.result : voice.heard || voice.result}
+        >
+          {voice.mode === 'speaking' ? voice.result : voice.heard ? `Nghe: ${voice.heard}` : voice.result}
         </span>
       )}
       {voice.error && <span className="erp-voice-error" role="status">{voice.error}</span>}

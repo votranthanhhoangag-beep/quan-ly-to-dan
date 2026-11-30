@@ -1,6 +1,27 @@
 {
   "version": 2,
   "skills": {
+    "ai-multimodal": {
+      "source": "mrgoonie/claudekit-skills",
+      "commit": "80113d86bc4407f105af40a2c4ea58194f7c370a",
+      "sourceType": "github",
+      "skillPath": ".claude/skills/ai-multimodal/SKILL.md",
+      "computedHash": "9d81dcbd20f760be79d090e595ddb998ae7ca76c78b9d50376cdfa1b6075402f"
+    },
+    "playwright-best-practices": {
+      "source": "EdwinStep/playwright-best-practices-skill",
+      "commit": "0752275e89ed23655fe8e2b14bd45f8e8c17aec0",
+      "sourceType": "github",
+      "skillPath": "SKILL.md",
+      "computedHash": "a90fe119b5fac16053845507492bd690415fa980fb5ea56a6e65adeb1da69f2e"
+    },
+    "soniox": {
+      "source": "bbssppllvv/essential-skills",
+      "commit": "af605d00c32abaf6d5ac7656758c34de3f105884",
+      "sourceType": "github",
+      "skillPath": "soniox/SKILL.md",
+      "computedHash": "f870766fce3e5c0aec180a4cc942f0f9804a98ce79539133a312942ecd73fa02"
+    },
     "supabase": {
       "source": "supabase/agent-skills",
       "sourceType": "github",
@@ -12,6 +33,13 @@
       "sourceType": "github",
       "skillPath": "skills/supabase-postgres-best-practices/SKILL.md",
       "computedHash": "3eb972c2d7c818e544e35cc33ea8d7147d4d78ae08142ef40037b0fbac7a2505"
+    },
+    "syncfusion-react-speech-to-text": {
+      "source": "syncfusion/react-ui-components-skills",
+      "commit": "7ebe4ffbea47091607dc2b1524b0cdd88b7eb5f6",
+      "sourceType": "github",
+      "skillPath": "skills/syncfusion-react-speech-to-text/SKILL.md",
+      "computedHash": "e636417c5e12ba97e2a683cb52926e7df2b7556163b6953eedfa201a3dcc73f5"
     }
   }
 }
