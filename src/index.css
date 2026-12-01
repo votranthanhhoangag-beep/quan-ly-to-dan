@@ -21,7 +21,9 @@ body,
   max-width: 100%;
   min-width: 0;
   min-height: 100%;
-  overflow-x: clip;
+  overflow-x: hidden;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 
 .erp-app-shell,
@@ -30,7 +32,7 @@ body,
   width: 100%;
   max-width: 100%;
   min-width: 0;
-  overflow-x: clip;
+  overflow-x: hidden;
 }
 
 .erp-content-shell > * {

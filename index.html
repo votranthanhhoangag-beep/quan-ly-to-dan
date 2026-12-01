@@ -3,8 +3,92 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>ERP Lục Bình Crafts-Quản Lý Tổ Đan</title>
+    <script>
+      (() => {
+        const buildId = '__ERP_BUILD_ID__';
+        const reloadParam = '__erp_reload_build';
+        const reloadUrl = new URL(window.location.href);
+        let reloadAttemptedFor = reloadUrl.searchParams.get(reloadParam);
+
+        if (reloadAttemptedFor) {
+          reloadUrl.searchParams.delete(reloadParam);
+          window.history.replaceState(window.history.state, '', reloadUrl);
+        }
+
+        let lastCheckAt = 0;
+        let versionRequest;
+
+        function reloadOnce(serverBuildId) {
+          if (reloadAttemptedFor === serverBuildId) return;
+          reloadAttemptedFor = serverBuildId;
+
+          const nextUrl = new URL(window.location.href);
+          nextUrl.searchParams.set(reloadParam, serverBuildId);
+          window.location.replace(nextUrl);
+        }
+
+        function getServerBuildId() {
+          if (!versionRequest) {
+            versionRequest = fetch(`/version.json?check=${Date.now()}`, { cache: 'no-store' })
+              .then((response) => {
+                if (!response.ok) throw new Error(`Build check returned ${response.status}`);
+                return response.json();
+              })
+              .then((payload) => {
+                if (!payload || typeof payload.version !== 'string' || !payload.version) {
+                  throw new Error('Build check returned an invalid version');
+                }
+                return payload.version;
+              })
+              .finally(() => {
+                versionRequest = undefined;
+              });
+          }
+          return versionRequest;
+        }
+
+        async function checkForBuildUpdate(reloadOnAssetError = false, forceCheck = false) {
+          if (document.visibilityState === 'hidden') return;
+          if (!forceCheck && Date.now() - lastCheckAt < 30000) return;
+          lastCheckAt = Date.now();
+
+          try {
+            const serverBuildId = await getServerBuildId();
+            if (serverBuildId !== buildId || reloadOnAssetError) {
+              reloadOnce(serverBuildId);
+            }
+          } catch (error) {
+            console.warn('Không thể kiểm tra phiên bản ERP mới:', error);
+          }
+        }
+
+        function checkWhenVisible() {
+          if (document.visibilityState === 'visible') {
+            void checkForBuildUpdate();
+          }
+        }
+
+        window.addEventListener('vite:preloadError', (event) => {
+          event.preventDefault();
+          void checkForBuildUpdate(true, true);
+        });
+
+        window.addEventListener('error', (event) => {
+          const target = event.target;
+          const isStylesheet = target instanceof HTMLLinkElement &&
+            (target.rel === 'stylesheet' || target.rel === 'modulepreload');
+          const isScript = target instanceof HTMLScriptElement;
+          if (isStylesheet || isScript) {
+            void checkForBuildUpdate(true, true);
+          }
+        }, true);
+
+        document.addEventListener('visibilitychange', checkWhenVisible);
+        window.addEventListener('focus', checkWhenVisible);
+      })();
+    </script>
   </head>
   <body class="bg-gray-100 text-gray-900">
     <div id="root"></div>

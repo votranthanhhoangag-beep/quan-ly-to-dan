@@ -426,7 +426,7 @@ function AppContent({ initialTab }: { initialTab: string }) {
   }
 
   return (
-<div className="erp-app-shell w-full max-w-full" style={{ display: 'flex', minHeight: '100vh', width: '100%', maxWidth: '100%', overflowX: 'clip', backgroundColor: '#f8fafc', margin: 0, padding: 0, boxSizing: 'border-box' }}>
+<div className="erp-app-shell w-full max-w-full" style={{ display: 'flex', minHeight: '100vh', width: '100%', maxWidth: '100%', overflowX: 'hidden', backgroundColor: '#f8fafc', margin: 0, padding: 0, boxSizing: 'border-box' }}>
       {syncNotice && (syncNotice.status === 'error' || syncNotice.status === 'offline') && (
         <div
           role={syncNotice.status === 'error' ? 'alert' : 'status'}
@@ -508,8 +508,8 @@ function AppContent({ initialTab }: { initialTab: string }) {
         {/* ========================================== */}
         {/* KHU VỰC NỘI DUNG CHÍNH BÊN PHẢI (CONTENT AREA) */}
         {/* ========================================== */}
-        <main className="erp-main w-full max-w-full" style={{ flex: '1 1 0%', minWidth: 0, width: '100%', maxWidth: '100%', padding: '24px', backgroundColor: '#f8fafc', boxSizing: 'border-box', overflowX: 'clip' }}>
-          <div className="erp-content-shell w-full max-w-full" style={{ width: '100%', maxWidth: '100%', minWidth: 0, overflowX: 'clip' }}>
+        <main className="erp-main w-full max-w-full" style={{ flex: '1 1 0%', minWidth: 0, width: '100%', maxWidth: '100%', padding: '24px', backgroundColor: '#f8fafc', boxSizing: 'border-box', overflowX: 'hidden' }}>
+          <div className="erp-content-shell w-full max-w-full" style={{ width: '100%', maxWidth: '100%', minWidth: 0, overflowX: 'hidden' }}>
             <header className="erp-topbar">
               <button
                 type="button"
