@@ -244,6 +244,8 @@ function SyncStatusIndicator() {
   return (
     <div
       title={syncState.message}
+      role="status"
+      aria-live="polite"
       style={{
         display: 'inline-flex',
         alignItems: 'center',
@@ -541,7 +543,7 @@ function AppContent({ initialTab }: { initialTab: string }) {
                 >
                   Tài khoản
                 </button>
-                <button type="button" className="erp-header-account-action" onClick={reloadData} disabled={isRefreshing} style={{ padding: '7px 10px', border: '1px solid #cbd5e1', borderRadius: '6px', backgroundColor: '#fff', color: '#334155', fontWeight: 700, cursor: isRefreshing ? 'wait' : 'pointer' }}>
+                <button type="button" className="erp-header-account-action" onClick={reloadData} disabled={isRefreshing} aria-busy={isRefreshing} style={{ padding: '7px 10px', border: '1px solid #cbd5e1', borderRadius: '6px', backgroundColor: '#fff', color: '#334155', fontWeight: 700, cursor: isRefreshing ? 'wait' : 'pointer' }}>
                   {isRefreshing ? 'Đang tải...' : 'Làm mới'}
                 </button>
                 <button type="button" className="erp-header-account-action" onClick={() => void signOut()} style={{ padding: '7px 10px', border: '1px solid #cbd5e1', borderRadius: '6px', backgroundColor: '#fff', color: '#334155', fontWeight: 700, cursor: 'pointer' }}>Đăng xuất</button>
@@ -549,7 +551,7 @@ function AppContent({ initialTab }: { initialTab: string }) {
                 {isMobileAccountMenuOpen && (
                   <div className="erp-mobile-account-menu">
                     <span>{user?.username} · {roleLabels[user?.role || 'kho_to_dan']}</span>
-                    <button type="button" onClick={() => { setIsMobileAccountMenuOpen(false); reloadData(); }} disabled={isRefreshing}>
+                    <button type="button" onClick={() => { setIsMobileAccountMenuOpen(false); reloadData(); }} disabled={isRefreshing} aria-busy={isRefreshing}>
                       {isRefreshing ? 'Đang tải...' : 'Làm mới'}
                     </button>
                     <button type="button" onClick={() => void signOut()}>Đăng xuất</button>

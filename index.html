@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="vi">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
@@ -9,8 +9,40 @@
       (() => {
         const buildId = '__ERP_BUILD_ID__';
         const reloadParam = '__erp_reload_build';
+        const cacheCleanupKey = 'erp_cache_cleanup_build';
         const reloadUrl = new URL(window.location.href);
         let reloadAttemptedFor = reloadUrl.searchParams.get(reloadParam);
+        let cacheCleanup = Promise.resolve();
+
+        try {
+          if (window.sessionStorage.getItem(cacheCleanupKey) !== buildId) {
+            const cleanupLegacyCaches = async () => {
+              const cleanupTasks = [];
+              if ('serviceWorker' in navigator) {
+                cleanupTasks.push(
+                  navigator.serviceWorker.getRegistrations().then(registrations =>
+                    Promise.all(registrations.map(registration => registration.unregister()))
+                  )
+                );
+              }
+              if ('caches' in window) {
+                cleanupTasks.push(
+                  window.caches.keys().then(cacheNames =>
+                    Promise.all(cacheNames.map(cacheName => window.caches.delete(cacheName)))
+                  )
+                );
+              }
+              await Promise.all(cleanupTasks);
+            };
+            cacheCleanup = cleanupLegacyCaches()
+              .then(() => window.sessionStorage.setItem(cacheCleanupKey, buildId))
+              .catch((error) => {
+                console.warn('Không thể dọn cache giao diện ERP cũ:', error);
+              });
+          }
+        } catch (error) {
+          console.warn('Không thể kiểm tra trạng thái dọn cache ERP:', error);
+        }
 
         if (reloadAttemptedFor) {
           reloadUrl.searchParams.delete(reloadParam);
@@ -55,6 +87,7 @@
           lastCheckAt = Date.now();
 
           try {
+            await cacheCleanup;
             const serverBuildId = await getServerBuildId();
             if (serverBuildId !== buildId || reloadOnAssetError) {
               reloadOnce(serverBuildId);
@@ -87,6 +120,7 @@
 
         document.addEventListener('visibilitychange', checkWhenVisible);
         window.addEventListener('focus', checkWhenVisible);
+        void checkForBuildUpdate();
       })();
     </script>
   </head>

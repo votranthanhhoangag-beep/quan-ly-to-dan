@@ -552,8 +552,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const persistenceEffectsMounted = useRef(false);
   const suppressedSaveSnapshots = useRef(new Map<string, unknown>());
   const lastFetchedSnapshots = useRef(new Map<string, string>());
-  const [loadAttempt, setLoadAttempt] = useState(0);
-  const [isBackgroundLoad, setIsBackgroundLoad] = useState(false);
+  const initDataRef = useRef<((isBackground?: boolean, isManual?: boolean) => Promise<void>) | null>(null);
 
   const applySheetSnapshot = useCallback((sheetName: string, rawValue: unknown[]) => {
     if (!user?.id) return;
@@ -662,22 +661,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let fetchInFlight = false;
     const userId = user?.id;
 
-    async function initData(isBackground = false) {
+    async function initData(isBackground = false, isManual = false) {
       if (fetchInFlight) return;
       fetchInFlight = true;
       const wasLoaded = isLoaded.current && loadedUserId.current === userId;
+      setIsRefreshing(true);
       if (!isBackground) {
-        setIsRefreshing(true);
         if (!wasLoaded) setIsDataLoaded(false);
         setDataLoadError('');
         setIsSystemConfigurationLoaded(false);
         suppressedSaveSnapshots.current.clear();
         lastFetchedSnapshots.current.clear();
+        if (isManual) {
+          window.dispatchEvent(new CustomEvent('erp:sync-status', {
+            detail: { status: 'syncing', message: 'Đang làm mới dữ liệu...' }
+          }));
+        }
       }
       if (!userId) {
         isLoaded.current = false;
         loadedUserId.current = null;
-        if (!isBackground) setIsRefreshing(false);
+        setIsRefreshing(false);
         fetchInFlight = false;
         return;
       }
@@ -707,7 +711,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       } finally {
         fetchInFlight = false;
-        if (active && !isBackground) setIsRefreshing(false);
+        if (active) setIsRefreshing(false);
       }
 
       if (!active || failed) return;
@@ -715,8 +719,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       loadedUserId.current = userId;
       setIsDataLoaded(true);
       setIsSystemConfigurationLoaded(true);
+      if (isManual) {
+        window.dispatchEvent(new CustomEvent('erp:sync-status', {
+          detail: { status: 'synced', message: `Đã làm mới dữ liệu lúc ${new Date().toLocaleTimeString('vi-VN')}` }
+        }));
+      }
     }
-    void initData(isBackgroundLoad);
+    initDataRef.current = initData;
+    void initData();
 
     const intervalId = userId
       ? window.setInterval(() => {
@@ -730,20 +740,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     return () => {
       active = false;
+      if (initDataRef.current === initData) initDataRef.current = null;
       if (intervalId !== null) window.clearInterval(intervalId);
       if (userId) document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [applyAvailableSnapshots, isBackgroundLoad, loadAttempt, user?.id]);
+  }, [applyAvailableSnapshots, user?.id]);
 
   const reloadData = useCallback(() => {
-    setIsBackgroundLoad(false);
-    suppressedSaveSnapshots.current.clear();
-    lastFetchedSnapshots.current.clear();
-    setLoadAttempt(attempt => attempt + 1);
+    void initDataRef.current?.(false, true);
   }, []);
   const reloadDataInBackground = useCallback(() => {
-    setIsBackgroundLoad(true);
-    setLoadAttempt(attempt => attempt + 1);
+    void initDataRef.current?.(true);
   }, []);
   const userId = user?.id;
 
