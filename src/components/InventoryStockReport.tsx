@@ -1,3 +1,4 @@
+import ExcelExportTable from './ExcelExportTable';
 import { useCallback, useMemo, useRef, useState, type FormEvent } from 'react';
 import type { CategoryItem, ContractItem, KnittingExportSlip, SlipItem } from '../context/AppContext';
 import { useApp } from '../context/AppContext';
@@ -2582,16 +2583,16 @@ export default function InventoryStockReport() {
             </button>
             <button
               type="button"
-              aria-label="Xuất Excel"
+              className="erp-excel-export-button"
+              aria-label="Xuất bảng này ra Excel (.xlsx)"
               onClick={handleExportStockReport}
-              style={{ padding: '8px 12px', border: 'none', borderRadius: '6px', backgroundColor: '#16a34a', color: '#fff', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}
             >
               Xuất Excel
             </button>
           </div>
         </div>
         <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll">
-          <table ref={stockTableRef} className="min-w-[800px] divide-y divide-gray-200 text-sm" style={{ borderCollapse: 'collapse' }}>
+          <ExcelExportTable ref={stockTableRef} className="min-w-[800px] divide-y divide-gray-200 text-sm" style={{ borderCollapse: 'collapse' }} showExportButton={false}>
             <colgroup>
               <col style={{ width: '10%' }} />
               <col style={{ width: '16%' }} />
@@ -2683,7 +2684,7 @@ export default function InventoryStockReport() {
                 );
               })}
             </tbody>
-          </table>
+          </ExcelExportTable>
         </div>
       </section>
       )}
@@ -3208,7 +3209,7 @@ export default function InventoryStockReport() {
             {selectedRepairSource && (
               <>
                 <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll" style={{ overflowX: 'auto', backgroundColor: '#fff' }}>
-                  <table style={{ borderCollapse: 'collapse' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
+                  <ExcelExportTable style={{ borderCollapse: 'collapse' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
                     <thead>
                       <tr>{['Mã hàng', 'Lũy kế đã nhận', 'Còn thiếu để nhận đủ'].map(label => (
                         <th className="whitespace-nowrap" key={label} style={tableHeaderStyle}>{label}</th>
@@ -3251,7 +3252,7 @@ export default function InventoryStockReport() {
                         );
                       })}
                     </tbody>
-                  </table>
+                  </ExcelExportTable>
                 </div>
 
                 {receiptLines.map(line => {
@@ -3391,7 +3392,7 @@ export default function InventoryStockReport() {
           </form>
 
           <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll" style={{ marginTop: '14px', backgroundColor: '#fff' }}>
-            <table style={{ borderCollapse: 'collapse' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
+            <ExcelExportTable style={{ borderCollapse: 'collapse' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
               <thead><tr>{['Số phiếu / Ngày', 'Phiếu xuất đối ứng', 'Người sửa', 'Tiền công', 'Trừ nguyên phụ liệu', 'Tạm ứng trừ', 'Còn phải trả', 'Hạn trả nợ', 'Ghi chú', 'Thao tác'].map(label => <th className="whitespace-nowrap" key={label} style={tableHeaderStyle}>{label}</th>)}</tr></thead>
               <tbody>
                 {repairReceiptSlips.length === 0 ? (
@@ -3421,14 +3422,14 @@ export default function InventoryStockReport() {
                   );
                 })}
               </tbody>
-            </table>
+            </ExcelExportTable>
           </div>
         </section>
         </>}
 
         {activeReportTab === 'repair-export' && <>
         <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll" style={{ marginTop: '14px' }}>
-          <table style={{ borderCollapse: 'collapse' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
+          <ExcelExportTable style={{ borderCollapse: 'collapse' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
             <thead><tr>{['Số Phiếu / Ngày', 'Người nhận sửa / Zalo', 'Mã hàng / Tên hàng', 'Chi tiết xuất sửa', 'Thành tiền công', 'Nguyên phụ liệu kèm theo', 'Tạm ứng', 'Ghi chú / Lý do', 'Thao tác'].map(label => <th className="whitespace-nowrap" key={label} style={tableHeaderStyle}>{label}</th>)}</tr></thead>
             <tbody>
               {repairSlips.length === 0 ? (
@@ -3485,7 +3486,7 @@ export default function InventoryStockReport() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </ExcelExportTable>
         </div>
         </>}
       </section>
@@ -3526,7 +3527,7 @@ export default function InventoryStockReport() {
           {shareSlip.type === 'NHAN_SUA_KHOAN' ? (
             <p><strong>Phiếu xuất đối ứng:</strong> {repairSlips.find(item => String(item.id) === String(shareSlip.sourceRepairSlipId || ''))?.slipNo || shareSlip.contractNo || '—'}</p>
           ) : null}
-          <table className="min-w-[800px] divide-y divide-gray-200 text-sm" style={{ borderCollapse: 'collapse' }}>
+          <ExcelExportTable className="min-w-[800px] divide-y divide-gray-200 text-sm" style={{ borderCollapse: 'collapse' }}>
             <thead><tr>{(shareSlip.type === 'NHAN_SUA_KHOAN'
               ? ['Mã hàng', 'Tên hàng', 'Số lượng nhận quy đổi', 'Thành tiền']
               : ['Mã hàng', 'Tên hàng', 'Số lượng / Size lỗi', 'Đơn giá theo bộ / size', 'Thành tiền']
@@ -3566,7 +3567,7 @@ export default function InventoryStockReport() {
               </tr>
               );
             })}</tbody>
-          </table>
+          </ExcelExportTable>
           {shareSlip.type === 'NHAN_SUA_KHOAN' ? (
             <>
             <p><strong>Tiền công:</strong> {formatCurrency(Number(shareSlip.repairTotal) || 0)} · <strong>Nguyên phụ liệu đã trừ:</strong> {formatCurrency(Number(shareSlip.repairMaterialDeducted) || 0)} · <strong>Tạm ứng đã trừ:</strong> {formatCurrency(Number(shareSlip.repairAdvanceApplied) || 0)}</p>

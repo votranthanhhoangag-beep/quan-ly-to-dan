@@ -1,3 +1,4 @@
+import ExcelExportTable from './ExcelExportTable';
 import React, { useState } from 'react';
 import ImageUploader from './ImageUploader';
 import { useApp } from '../context/AppContext';
@@ -199,7 +200,7 @@ export default function DefectiveRepairManager() {
       )}
 
       <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll" style={{ overflowX: 'auto' }}>
-        <table style={{ borderCollapse: 'collapse' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
+        <ExcelExportTable style={{ borderCollapse: 'collapse' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
           <thead>
             <tr style={{ background: '#f1f5f9', textAlign: 'left', color: '#334155' }}>
               <th className="whitespace-nowrap" style={{ padding: '10px' }}>Số Phiếu Sửa</th>
@@ -230,7 +231,7 @@ export default function DefectiveRepairManager() {
               <tr><td className="whitespace-nowrap" colSpan={8} style={{ textAlign: 'center', padding: '20px', color: '#94a3b8' }}>Chưa có phiếu xuất hàng lỗi giao hộ đan sửa nào!</td></tr>
             )}
           </tbody>
-        </table>
+        </ExcelExportTable>
       </div>
     </div>
   );

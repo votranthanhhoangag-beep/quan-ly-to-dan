@@ -1,3 +1,4 @@
+import ExcelExportTable from './ExcelExportTable';
 import { useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useApp, type CategoryItem, type ExpenseItem } from '../context/AppContext';
 import { usePersistentFormDraft } from '../hooks/usePersistentFormDraft';
@@ -530,7 +531,7 @@ export const ExpenseForm = () => {
             </button>
           </div>
           <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll">
-            <table style={{ borderCollapse: 'collapse' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
+            <ExcelExportTable style={{ borderCollapse: 'collapse' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
               <thead>
                 <tr style={{ backgroundColor: '#f1f5f9', color: '#475569', textAlign: 'left' }}>
                   <th className="whitespace-nowrap" style={{ padding: '10px 12px' }}>Tên Nguyên Liệu / Khoản Chi</th>
@@ -724,7 +725,7 @@ export const ExpenseForm = () => {
                   <td className="whitespace-nowrap" />
                 </tr>
               </tfoot>
-            </table>
+            </ExcelExportTable>
             <datalist id="expense-unit-options">
               {['cái', 'bộ', 'kg', 'lít', 'lọn', 'con', 'cuộn', 'chiếc', 'mét', 'tấm', 'thùng', 'bao', 'chai', 'hộp'].map(unit => (
                 <option key={unit} value={unit} />
@@ -890,14 +891,15 @@ export const ExpenseForm = () => {
           </button>
           <button
             type="button"
+            className="erp-excel-export-button"
             onClick={exportFilteredExpenses}
-            style={{ minHeight: '38px', padding: '8px 12px', border: 0, borderRadius: '6px', backgroundColor: '#15803d', color: '#fff', fontWeight: 700, cursor: 'pointer' }}
+            aria-label="Xuất bảng này ra Excel (.xlsx)"
           >
             Xuất Excel
           </button>
         </div>
         <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll" style={{ overflowX: 'auto' }}>
-          <table ref={expenseTableRef} style={{ borderCollapse: 'collapse', textAlign: 'left' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
+          <ExcelExportTable ref={expenseTableRef} style={{ borderCollapse: 'collapse', textAlign: 'left' }} className="min-w-[800px] divide-y divide-gray-200 text-sm" showExportButton={false}>
             <thead>
               <tr style={{ backgroundColor: '#f1f5f9', color: '#475569' }}>
                 <th className="whitespace-nowrap" style={{ padding: '9px' }}>Ngày Chi</th>
@@ -946,7 +948,7 @@ export const ExpenseForm = () => {
                 <tr data-empty-state><td className="whitespace-nowrap" colSpan={8} style={{ padding: '20px', textAlign: 'center', color: '#64748b' }}>Không có phiếu chi phù hợp với bộ lọc.</td></tr>
               )}
             </tbody>
-          </table>
+          </ExcelExportTable>
         </div>
       </section>
     </section>

@@ -1,3 +1,4 @@
+import ExcelExportTable from './ExcelExportTable';
 import React, { useCallback, useMemo, useState, useEffect } from 'react';
 import { useApp, type CategoryItem } from '../context/AppContext';
 import { ImageCaptureInput } from './ImageCaptureInput';
@@ -833,7 +834,7 @@ export const InventoryManager: React.FC<Props> = ({ onNavigateToTab }) => {
         </div>
 
         <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll" style={{ overflowX: 'auto' }}>
-          <table style={{ borderCollapse: 'collapse', textAlign: 'left' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
+          <ExcelExportTable style={{ borderCollapse: 'collapse', textAlign: 'left' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
             <thead>
               <tr style={{ backgroundColor: '#f1f5f9', borderBottom: '2px solid #cbd5e1' }}>
                 <th className="whitespace-nowrap" style={{ padding: '10px' }}>Số Phiếu</th>
@@ -913,7 +914,7 @@ export const InventoryManager: React.FC<Props> = ({ onNavigateToTab }) => {
                 })
               )}
             </tbody>
-          </table>
+          </ExcelExportTable>
         </div>
       </div>
     </div>

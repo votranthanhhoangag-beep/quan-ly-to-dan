@@ -1,3 +1,4 @@
+import ExcelExportTable from './ExcelExportTable';
 import { useMemo, useRef, useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { getFrameStockRows } from '../utils/frameStock';
@@ -126,7 +127,8 @@ export default function FrameStockReport() {
           </button>
           <button
             type="button"
-            aria-label="Xuất Excel"
+            className="erp-excel-export-button"
+            aria-label="Xuất bảng này ra Excel (.xlsx)"
             onClick={() => {
               if (!stockTableRef.current) {
                 window.alert('Không tìm thấy bảng báo cáo để xuất Excel.');
@@ -136,6 +138,31 @@ export default function FrameStockReport() {
                 fileNamePrefix: 'Bao_Cao_NXT_Khung_Son',
                 sheetName: 'NXT_Khung_Son',
                 table: stockTableRef.current,
+                rows: [
+                  ...filteredRows.map(row => [
+                    row.productCode,
+                    row.productName || '—',
+                    formatNumber(row.opening),
+                    formatNumber(row.inbound),
+                    formatNumber(row.outbound),
+                    formatNumber(row.closing),
+                    [
+                      row.exceedsArtisanExports ? '⚠️ Vượt quá số khung' : '',
+                      row.note || ''
+                    ].filter(Boolean).join('\n') || '—'
+                  ]),
+                  ...(filteredRows.length > 0
+                    ? [[
+                      'Tổng cộng',
+                      '',
+                      formatNumber(totals.opening),
+                      formatNumber(totals.inbound),
+                      formatNumber(totals.outbound),
+                      formatNumber(totals.closing),
+                      ''
+                    ]]
+                    : [])
+                ],
                 filters: {
                   MaHang: productCodeFilter,
                   TuNgay: startDate,
@@ -143,7 +170,6 @@ export default function FrameStockReport() {
                 }
               });
             }}
-            style={{ padding: '8px 12px', border: 'none', borderRadius: '6px', backgroundColor: '#16a34a', color: '#fff', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}
           >
             Xuất Excel
           </button>
@@ -151,7 +177,7 @@ export default function FrameStockReport() {
       </div>
 
       <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll" style={{ marginTop: '16px' }}>
-        <table ref={stockTableRef} className="min-w-[800px] divide-y divide-gray-200 text-sm" style={{ borderCollapse: 'collapse' }}>
+        <ExcelExportTable ref={stockTableRef} className="min-w-[800px] divide-y divide-gray-200 text-sm" style={{ borderCollapse: 'collapse' }} showExportButton={false}>
           <thead>
             <tr style={{ background: '#eff6ff', color: '#1e3a8a' }}>
               {['Mã Hàng', 'Tên Hàng', 'Tồn Đầu', 'Nhập', 'Xuất', 'Tồn Cuối', 'Ghi Chú'].map((label, index) => (
@@ -204,7 +230,7 @@ export default function FrameStockReport() {
               </tr>
             )}
           </tbody>
-        </table>
+        </ExcelExportTable>
         {filteredRows.length === 0 && (
           <p style={{ padding: '18px', textAlign: 'center', color: '#64748b', background: '#f8fafc', borderRadius: '8px' }}>
             Không có dữ liệu nhập, xuất hoặc tồn khung sơn trong kỳ báo cáo.

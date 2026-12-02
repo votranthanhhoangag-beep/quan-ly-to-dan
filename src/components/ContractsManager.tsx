@@ -1,3 +1,4 @@
+import ExcelExportTable from './ExcelExportTable';
 import React, { useCallback, useEffectEvent, useMemo, useState, useEffect, useRef } from 'react';
 import { useApp, type CategoryItem, type ContractItem, type ContractSettlement } from '../context/AppContext';
 import { filterPhoneDigits, isValidVietnamMobileNumber } from '../utils/vietnamPhone';
@@ -2765,7 +2766,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
         </h3>
 
         <div style={{ overflowX: 'auto' }}>
-  <table style={{ width: '100%', minWidth: '800px', borderCollapse: 'collapse', fontSize: '13px', textAlign: 'left' }}>
+  <ExcelExportTable style={{ width: '100%', minWidth: '800px', borderCollapse: 'collapse', fontSize: '13px', textAlign: 'left' }}>
             <thead>
               <tr style={{ background: '#f1f5f9', borderBottom: '2px solid #cbd5e1' }}>
                 <th style={{ padding: '10px' }}>Số HĐ CTY</th>
@@ -2847,7 +2848,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                 ));
               })()}
             </tbody>
-          </table>
+          </ExcelExportTable>
         </div>
       </div>
       {/* FORM 2: HĐ TỔ ĐAN */}
@@ -3732,7 +3733,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
 
             <section style={{ marginBottom: '36px' }}>
               <h3 style={{ fontSize: '15px', fontWeight: '800', borderBottom: '1px solid #cbd5e1', paddingBottom: '8px', marginBottom: '12px' }}>II. SỐ LƯỢNG VÀ TÀI CHÍNH</h3>
-              <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll"><table style={{ borderCollapse: 'collapse' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
+              <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll"><ExcelExportTable style={{ borderCollapse: 'collapse' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
                 <tbody>
                   {[
                     ['Tổng số lượng giao', `${formatCurrency(subContractSlipData.quantity)} ${subContractSlipData.quantityUnit}`],
@@ -3748,7 +3749,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                     </tr>
                   ))}
                 </tbody>
-              </table></div>
+              </ExcelExportTable></div>
             </section>
 
             <section style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '24px', textAlign: 'center', marginTop: '48px', fontSize: '14px' }}>
@@ -3821,7 +3822,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
           </div>
 
           <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll" style={{ overflowX: 'auto' }}>
-  <table style={{ borderCollapse: 'collapse', textAlign: 'left' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
+  <ExcelExportTable style={{ borderCollapse: 'collapse', textAlign: 'left' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
               <thead>
                 <tr style={{ backgroundColor: '#e0f2fe', borderBottom: '2px solid #7dd3fc' }}>
                   <th className="whitespace-nowrap" style={{ padding: '10px' }}>Mã Hàng</th>
@@ -3882,7 +3883,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                 )}
 
               </tbody>
-            </table>
+            </ExcelExportTable>
           </div>
         </div>
       )}
@@ -3922,7 +3923,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
           </div>
 
           <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll" style={{ overflowX: 'auto', backgroundColor: '#fff' }}>
-            <table style={{ borderCollapse: 'collapse', textAlign: 'left' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
+            <ExcelExportTable style={{ borderCollapse: 'collapse', textAlign: 'left' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
               <thead style={{ backgroundColor: '#ecfdf5', color: '#065f46' }}>
                 <tr>
                   <th className="whitespace-nowrap" style={{ padding: '11px' }}>Số HĐ Cty</th>
@@ -3995,7 +3996,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                   </td>
                 </tr>
               </tfoot>
-            </table>
+            </ExcelExportTable>
           </div>
         </section>
       )}
@@ -4162,9 +4163,9 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
             </button>
             <button
               type="button"
+              className="erp-excel-export-button"
               onClick={handleExportContracts}
-              aria-label="Xuất Excel"
-              style={{ padding: '7px 12px', border: 'none', borderRadius: '6px', backgroundColor: '#16a34a', color: '#fff', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}
+              aria-label="Xuất bảng này ra Excel (.xlsx)"
             >
               Xuất Excel
             </button>
@@ -4372,7 +4373,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
               tabIndex={0}
               style={{ display: contractViewMode === 'TABLE' ? 'block' : 'none', overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}
             >
-          <table ref={contractTableRef} className="min-w-[800px] divide-y divide-gray-200 text-sm" style={{ borderCollapse: 'collapse' }}>
+          <ExcelExportTable ref={contractTableRef} className="min-w-[800px] divide-y divide-gray-200 text-sm" style={{ borderCollapse: 'collapse' }} showExportButton={false}>
               <thead>
                 <tr style={{ backgroundColor: '#eff6ff', borderBottom: '2px solid #93c5fd' }}>
                   <th className="whitespace-nowrap" style={{ padding: '10px' }}>Mã Hàng</th>
@@ -4566,7 +4567,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                   <td />
                 </tr>
               </tfoot>
-            </table>
+            </ExcelExportTable>
           </div>
         </>
         )}
@@ -4777,7 +4778,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
 
             {/* GIAO DIỆN DẠNG BẢNG (TABLE) */}
             <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll" style={{ display: contractViewMode === 'TABLE' ? 'block' : 'none', overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
-  <table ref={contractTableRef} style={{ borderCollapse: 'collapse', textAlign: 'left' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
+  <ExcelExportTable ref={contractTableRef} style={{ borderCollapse: 'collapse', textAlign: 'left' }} className="min-w-[800px] divide-y divide-gray-200 text-sm" showExportButton={false}>
               <thead>
                 <tr style={{ backgroundColor: '#faf5ff', borderBottom: '2px solid #d8b4fe' }}>
                   <th className="whitespace-nowrap" style={{ padding: '10px' }}>Mã Hàng</th>
@@ -4988,7 +4989,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                   </>}
                 </tr>
               </tfoot>
-            </table>
+            </ExcelExportTable>
           </div>
         </>
         )}

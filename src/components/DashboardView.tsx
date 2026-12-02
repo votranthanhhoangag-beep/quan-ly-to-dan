@@ -1,4 +1,5 @@
-import { useCallback, useMemo } from 'react';
+import ExcelExportTable from './ExcelExportTable';
+import { useCallback, useMemo, type ReactNode } from 'react';
 import { useApp } from '../context/AppContext';
 import {
   getContractFinancialSummary,
@@ -40,7 +41,15 @@ const cardStyle = {
   minWidth: 0
 } as const;
 
-export default function DashboardView() {
+type DashboardDestination = 'contracts' | 'inventory' | 'materialStockReport';
+
+export default function DashboardView({
+  onNavigate,
+  canNavigate
+}: {
+  onNavigate: (destination: DashboardDestination) => void;
+  canNavigate: (destination: DashboardDestination) => boolean;
+}) {
   const {
     contracts: loadedContracts,
     slips: loadedSlips,
@@ -98,7 +107,7 @@ export default function DashboardView() {
     <article style={{ ...cardStyle, backgroundColor: '#fff', borderColor: '#fecaca' }}>
       <h3 style={{ margin: '0 0 10px', color: accent, fontSize: '15px' }}>{title}</h3>
       <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll" style={{ overflowX: 'auto' }}>
-        <table style={{ borderCollapse: 'collapse' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
+        <ExcelExportTable style={{ borderCollapse: 'collapse' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
           <thead>
             <tr>
               {['Tên xe', 'Biển số xe', 'Ngày hết hạn', 'Trạng thái'].map(header => (
@@ -120,7 +129,7 @@ export default function DashboardView() {
               );
             })}
           </tbody>
-        </table>
+        </ExcelExportTable>
       </div>
     </article>
   ) : null;
@@ -556,6 +565,27 @@ export default function DashboardView() {
   const subProgressPercent = totalSubQty > 0
     ? Math.min(100, Math.round((totalSubReceived / totalSubQty) * 100))
     : 0;
+  const renderSummaryCard = (
+    destination: DashboardDestination,
+    actionLabel: string,
+    ariaLabel: string,
+    backgroundColor: string,
+    borderColor: string,
+    content: ReactNode
+  ) => canNavigate(destination) ? (
+    <button
+      type="button"
+      className="erp-dashboard-action-card"
+      aria-label={ariaLabel}
+      onClick={() => onNavigate(destination)}
+      style={{ ...cardStyle, width: '100%', backgroundColor, borderColor }}
+    >
+      {content}
+      <span className="erp-dashboard-card-action">{actionLabel}<span aria-hidden="true">→</span></span>
+    </button>
+  ) : (
+    <article style={{ ...cardStyle, backgroundColor, borderColor }}>{content}</article>
+  );
 
   return (
     <section aria-label="Tổng quan hoạt động xưởng" style={{ display: 'grid', gap: '18px' }}>
@@ -611,7 +641,7 @@ export default function DashboardView() {
             ⚠️ Phiếu Xuất Hàng Đan Quá 3 Ngày Chưa Có Kết Quả Đạt/Loại
           </h3>
           <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll" style={{ overflowX: 'auto' }}>
-            <table style={{ borderCollapse: 'collapse' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
+            <ExcelExportTable style={{ borderCollapse: 'collapse' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
               <thead>
                 <tr>
                   {['Mã phiếu', 'Ngày xuất', 'Mã hàng / Tên hàng', 'Cảnh báo'].map(header => (
@@ -631,13 +661,19 @@ export default function DashboardView() {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </ExcelExportTable>
           </div>
         </section>
       )}
 
       <section aria-label="Tiến độ hợp đồng" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: '12px' }}>
-        <article style={{ ...cardStyle, backgroundColor: '#eff6ff', borderColor: '#bfdbfe' }}>
+        {renderSummaryCard(
+          'contracts',
+          'Mở Quản Lý HĐ Đan',
+          'Mở Quản Lý HĐ Đan để xử lý hợp đồng công ty chưa nhận cọc',
+          '#eff6ff',
+          '#bfdbfe',
+          <>
           <div style={{ color: '#1d4ed8', fontSize: '12px', fontWeight: 800, letterSpacing: '0.04em' }}>HĐ CTY CHƯA NHẬN CỌC</div>
           <div className="erp-dashboard-stat text-2xl sm:text-3xl" style={{ marginTop: '10px', color: '#1e3a8a', fontWeight: 800 }}>{formatNumber(parentContractCount)}</div>
           <div style={{ marginTop: '4px', color: '#475569', fontSize: '13px' }}>Tổng số hợp đồng chưa nhận cọc · {formatNumber(totalParentQty)} sản phẩm</div>
@@ -650,9 +686,16 @@ export default function DashboardView() {
           <small style={{ display: 'block', marginTop: '5px', color: '#64748b' }}>
             {parentProgressPercent}% tiến độ · {completeParentContracts} hợp đồng đã nhận đủ khung
           </small>
-        </article>
+          </>
+        )}
 
-        <article style={{ ...cardStyle, backgroundColor: '#faf5ff', borderColor: '#e9d5ff' }}>
+        {renderSummaryCard(
+          'contracts',
+          'Mở Quản Lý HĐ Đan',
+          'Mở Quản Lý HĐ Đan để xử lý hợp đồng tổ đan chưa nhận cọc',
+          '#faf5ff',
+          '#e9d5ff',
+          <>
           <div style={{ color: '#7e22ce', fontSize: '12px', fontWeight: 800, letterSpacing: '0.04em' }}>HĐ TỔ ĐAN CHƯA NHẬN CỌC</div>
           <div className="erp-dashboard-stat text-2xl sm:text-3xl" style={{ marginTop: '10px', color: '#581c87', fontWeight: 800 }}>{formatNumber(displaySubContracts.length)}</div>
           <div style={{ marginTop: '4px', color: '#475569', fontSize: '13px' }}>Tổng số hợp đồng chưa nhận cọc · {formatNumber(totalSubQty)} sản phẩm</div>
@@ -665,13 +708,25 @@ export default function DashboardView() {
           <small style={{ display: 'block', marginTop: '5px', color: '#64748b' }}>
             {subProgressPercent}% tiến độ · {completeSubContracts} hợp đồng đã nhận đủ
           </small>
-        </article>
+          </>
+        )}
       </section>
 
       <section aria-label="Tình hình kho" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '12px' }}>
         <article style={{ ...cardStyle, backgroundColor: '#f0f9ff', borderColor: '#bae6fd', display: 'flex', flexDirection: 'column' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
-            <div style={{ color: '#0369a1', fontSize: '12px', fontWeight: 800, letterSpacing: '0.04em' }}>KHO KHUNG SƠN</div>
+            {canNavigate('inventory') ? (
+              <button
+                type="button"
+                className="erp-dashboard-inline-action"
+                onClick={() => onNavigate('inventory')}
+                aria-label="Mở phân hệ Báo Cáo NXT Khung Sơn"
+              >
+                KHO KHUNG SƠN <span aria-hidden="true">Mở kho →</span>
+              </button>
+            ) : (
+              <div style={{ color: '#0369a1', fontSize: '12px', fontWeight: 800, letterSpacing: '0.04em' }}>KHO KHUNG SƠN</div>
+            )}
             {unallocatedFrames.length > 0 ? (
               <span style={{ fontSize: '11px', backgroundColor: '#e0f2fe', color: '#0369a1', padding: '2px 8px', borderRadius: '999px', fontWeight: 700 }}>
                 {unallocatedFrames.length} mã còn khung
@@ -740,7 +795,18 @@ export default function DashboardView() {
         </article>
 
         <article style={{ ...cardStyle, backgroundColor: '#f0fdf4', borderColor: '#bbf7d0' }}>
-          <div style={{ color: '#15803d', fontSize: '12px', fontWeight: 800, letterSpacing: '0.04em' }}>TỔNG NGUYÊN PHỤ LIỆU HĐ CTY</div>
+          {canNavigate('materialStockReport') ? (
+            <button
+              type="button"
+              className="erp-dashboard-inline-action"
+              onClick={() => onNavigate('materialStockReport')}
+              aria-label="Mở Báo Cáo NXT Nguyên Phụ Liệu"
+            >
+              TỔNG NGUYÊN PHỤ LIỆU HĐ CTY <span aria-hidden="true">Mở báo cáo →</span>
+            </button>
+          ) : (
+            <div style={{ color: '#15803d', fontSize: '12px', fontWeight: 800, letterSpacing: '0.04em' }}>TỔNG NGUYÊN PHỤ LIỆU HĐ CTY</div>
+          )}
           {topMaterials.length > 0 ? (
             <div style={{ display: 'grid', gap: '8px', marginTop: '12px' }}>
               {topMaterials.map(material => (
@@ -787,7 +853,7 @@ export default function DashboardView() {
         <section aria-label="Cảnh báo bảo dưỡng xe" style={{ ...cardStyle, backgroundColor: '#fffbeb', borderColor: '#fbbf24' }}>
           <h3 style={{ margin: '0 0 10px', color: '#92400e', fontSize: '16px' }}>⚠️ Cảnh Báo Bảo Dưỡng / Thay Nhớt Xe</h3>
           <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll" style={{ overflowX: 'auto' }}>
-            <table style={{ borderCollapse: 'collapse' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
+            <ExcelExportTable style={{ borderCollapse: 'collapse' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
               <thead>
                 <tr>
                   {['Biển số xe', 'Km hiện tại', 'Km mốc cần bảo dưỡng', 'Km còn lại', 'Trung bình Km/ngày', 'Thao tác'].map(header => (
@@ -817,7 +883,7 @@ export default function DashboardView() {
                   );
                 })}
               </tbody>
-            </table>
+            </ExcelExportTable>
           </div>
         </section>
       )}
@@ -836,7 +902,7 @@ export default function DashboardView() {
                   <span>{formatNumber(group.rows.length)} mốc hạn</span>
                 </h4>
                 <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll" style={{ overflowX: 'auto' }}>
-                  <table style={{ borderCollapse: 'collapse' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
+                  <ExcelExportTable style={{ borderCollapse: 'collapse' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
                     <thead>
                       <tr>
                         {['Loại hợp đồng', 'Số hợp đồng', 'Công ty / Tổ đan', 'Số lượng', 'Điện thoại / Zalo', 'Ngày giao', 'Trạng thái', 'Liên hệ'].map(header => (
@@ -893,7 +959,7 @@ export default function DashboardView() {
                         );
                       })}
                     </tbody>
-                  </table>
+                  </ExcelExportTable>
                 </div>
               </article>
             ))}
@@ -921,7 +987,7 @@ export default function DashboardView() {
           ))}
         </div>
         <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll" style={{ overflowX: 'auto' }}>
-            <table style={{ borderCollapse: 'collapse' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
+            <ExcelExportTable style={{ borderCollapse: 'collapse' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
               <thead>
                 <tr>
                   {['Tổ Đan / Hợp Đồng', 'Mã Hàng', 'Công Nợ Còn Lại', 'Hạn Trả Nợ', 'Cảnh Báo'].map(header => (
@@ -947,7 +1013,7 @@ export default function DashboardView() {
                   );
                 })}
               </tbody>
-            </table>
+            </ExcelExportTable>
         </div>
       </section>
       )}
@@ -1063,7 +1129,7 @@ export default function DashboardView() {
             📋 Bảng Chi Tiết Doanh Thu Thực Tế Theo Từng Hợp Đồng
           </h4>
           <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-2 shadow-sm rounded-lg border border-gray-100 erp-table-scroll" style={{ overflowX: 'auto' }}>
-            <table style={{ borderCollapse: 'collapse' }} className="min-w-[850px] divide-y divide-gray-200 text-sm">
+            <ExcelExportTable style={{ borderCollapse: 'collapse' }} className="min-w-[850px] divide-y divide-gray-200 text-sm">
               <thead>
                 <tr style={{ backgroundColor: '#f8fafc' }}>
                   {['Hợp Đồng / Đối Tác', 'Mã Hàng / Tên Hàng', 'Khung Nhận HĐ Cty', 'Tổng HĐ (Dự kiến)', 'Đơn Giá HĐ', 'Tổng Xuất Cty (Đạt / Loại)', 'Doanh Thu Thực Tế (Đạt)', 'Tiến Độ Xuất'].map(header => (
@@ -1148,7 +1214,7 @@ export default function DashboardView() {
                   </tr>
                 </tfoot>
               )}
-            </table>
+            </ExcelExportTable>
           </div>
         </div>
       </section>

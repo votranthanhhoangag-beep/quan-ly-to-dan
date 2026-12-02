@@ -1,3 +1,4 @@
+import ExcelExportTable from './ExcelExportTable';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchAuditLogs, type AuditLogEntry } from '../services/auditLog';
 
@@ -113,7 +114,7 @@ export default function AuditLogView() {
         {serverError && <p role="alert" style={{ flexBasis: '100%', margin: 0, color: '#b91c1c', fontSize: '13px' }}>{serverError}</p>}
       </header>
       <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll" style={{ overflowX: 'auto', backgroundColor: '#fff' }}>
-        <table style={{ borderCollapse: 'collapse' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
+        <ExcelExportTable style={{ borderCollapse: 'collapse' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
           <thead>
             <tr>
               {['Thời gian', 'Người thực hiện', 'Vai trò', 'Thao tác', 'Phân hệ', 'Mã đối tượng', 'Chi tiết'].map(label => (
@@ -135,7 +136,7 @@ export default function AuditLogView() {
             ))}
             {!isLoading && logs.length === 0 && !serverError && <tr><td className="whitespace-nowrap" colSpan={7} style={{ padding: '24px', textAlign: 'center', color: '#64748b' }}>Chưa có thao tác được ghi nhận.</td></tr>}
           </tbody>
-        </table>
+        </ExcelExportTable>
       </div>
     </section>
   );

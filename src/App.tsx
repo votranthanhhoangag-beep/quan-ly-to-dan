@@ -566,7 +566,10 @@ function AppContent({ initialTab }: { initialTab: string }) {
                   onOpen={() => setIsAssistantOpen(true)}
                 />
                 <div style={{ backgroundColor: '#ffffff', padding: '24px', borderRadius: '12px', boxShadow: '0 1px 3px rgba(0,0,0,0.1)', border: '1px solid #e2e8f0' }}>
-                  <DashboardView />
+                  <DashboardView
+                    onNavigate={navigateToTab}
+                    canNavigate={tabId => visibleMenuItems.some(item => item.id === tabId)}
+                  />
                 </div>
                 <FrameReceiptDashboard onOpenInventory={() => {
                   setInventoryInitialTab('KS_INCOMPLETE');

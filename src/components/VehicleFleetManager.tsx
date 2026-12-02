@@ -1,3 +1,4 @@
+import ExcelExportTable from './ExcelExportTable';
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useApp, type MileageLog, type VehicleCategoryItem } from '../context/AppContext';
 import { getVehicleMaintenanceWarnings, recordVehicleMaintenance } from '../utils/vehicleMaintenance';
@@ -546,7 +547,7 @@ export default function VehicleFleetManager() {
           </>}
         </div>
         <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll" style={{ overflowX: 'auto' }}>
-          <table style={{ borderCollapse: 'collapse' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
+          <ExcelExportTable style={{ borderCollapse: 'collapse' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
             <thead><tr style={{ backgroundColor: '#f1f5f9', textAlign: 'left' }}>
               <th className="whitespace-nowrap" style={{ padding: '10px' }}>Xe</th>
               <th className="whitespace-nowrap" style={{ padding: '10px' }}>Biển số</th>
@@ -561,14 +562,14 @@ export default function VehicleFleetManager() {
                 </tr>
               )) : <tr><td className="whitespace-nowrap" colSpan={3} style={{ padding: '14px', textAlign: 'center', color: '#64748b' }}>Chưa có xe trong danh mục.</td></tr>}
             </tbody>
-          </table>
+          </ExcelExportTable>
         </div>
       </section>
 
       <section style={{ display: 'grid', gap: '10px' }}>
         <h3 style={{ margin: 0, color: '#1e293b', fontSize: '15px' }}>Chi tiết nhật trình{month ? ` · ${monthLabel}` : ''}</h3>
         <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll" style={{ overflowX: 'auto' }}>
-          <table style={{ borderCollapse: 'collapse' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
+          <ExcelExportTable style={{ borderCollapse: 'collapse' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
             <colgroup>
               {[9, 13, 10, 8, 8, 10, 10, 9, 13, 10].map((width, index) => <col key={index} style={{ width: `${width}%` }} />)}
             </colgroup>
@@ -608,7 +609,7 @@ export default function VehicleFleetManager() {
                 <tr><td className="whitespace-nowrap" colSpan={10} style={{ padding: '16px', textAlign: 'center', color: '#64748b' }}>Chưa có nhật trình{month ? ' trong tháng này' : ''}.</td></tr>
               )}
             </tbody>
-          </table>
+          </ExcelExportTable>
         </div>
       </section>
     </section>

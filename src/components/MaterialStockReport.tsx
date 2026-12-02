@@ -1,3 +1,4 @@
+import ExcelExportTable from './ExcelExportTable';
 import { useMemo, useRef, useState } from 'react';
 import type { CategoryItem, ContractItem, ExpenseItem, SlipItem } from '../context/AppContext';
 import { useApp } from '../context/AppContext';
@@ -336,7 +337,8 @@ export default function MaterialStockReport() {
             </button>
             <button
               type="button"
-              aria-label="Xuất Excel"
+              className="erp-excel-export-button"
+              aria-label="Xuất bảng này ra Excel (.xlsx)"
               onClick={() => {
                 if (!stockTableRef.current) {
                   window.alert('Không tìm thấy bảng báo cáo để xuất Excel.');
@@ -353,7 +355,6 @@ export default function MaterialStockReport() {
                   }
                 });
               }}
-              style={{ padding: '8px 12px', border: 'none', borderRadius: '6px', backgroundColor: '#16a34a', color: '#fff', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}
             >
               Xuất Excel
             </button>
@@ -375,7 +376,7 @@ export default function MaterialStockReport() {
         </div>
 
         <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll">
-          <table ref={stockTableRef} className="min-w-[800px] divide-y divide-gray-200 text-sm material-stock-table" style={{ borderCollapse: 'collapse' }}>
+          <ExcelExportTable ref={stockTableRef} className="min-w-[800px] divide-y divide-gray-200 text-sm material-stock-table" style={{ borderCollapse: 'collapse' }} showExportButton={false}>
             <thead>
               <tr style={{ background: '#eff6ff', color: '#1e3a8a' }}>
                 {['Tên Hàng', 'ĐVT', 'Tồn Đầu', 'Nhập Trong Kỳ', 'Xuất Trong Kỳ', 'Tồn Cuối Kỳ', 'Đơn Giá', 'Thành Tiền', 'Ghi Chú'].map((label, index) => (
@@ -420,7 +421,7 @@ export default function MaterialStockReport() {
                 <tr><td className="whitespace-nowrap" colSpan={9} style={{ padding: '16px', textAlign: 'center', color: '#64748b' }}>Chưa có danh mục hoặc phát sinh nguyên phụ liệu.</td></tr>
               )}
             </tbody>
-          </table>
+          </ExcelExportTable>
         </div>
       </section>
     </div>

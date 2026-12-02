@@ -1,3 +1,4 @@
+import ExcelExportTable from './ExcelExportTable';
 import { useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import type {
   KnittingExportSlip,
@@ -1394,7 +1395,7 @@ export default function KnittingExportManager() {
                 </label>
               </div>
             )}
-            <table style={{ borderCollapse: 'collapse' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
+            <ExcelExportTable style={{ borderCollapse: 'collapse' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
               <thead>
                 <tr>
                   <th className="whitespace-nowrap" style={tableHeaderStyle}>{isSetProduct ? 'Size 1' : 'ĐVT'}</th>
@@ -1418,7 +1419,7 @@ export default function KnittingExportManager() {
                   );
                 })}
               </tbody>
-            </table>
+            </ExcelExportTable>
             <div style={{ padding: '10px 12px', color: '#475569', fontSize: '12px', backgroundColor: '#f8fafc' }}>
               Quy đổi Đạt: <strong style={{ color: '#166534' }}>{formatNumber(currentGoodQuantity)} {isSetProduct ? 'Bộ' : 'Cái'}</strong>
               {' · '}Loại: <strong style={{ color: '#b91c1c' }}>{formatNumber(currentDefectiveQuantity)} {isSetProduct ? 'Bộ' : 'Cái'}</strong>
@@ -1511,12 +1512,12 @@ export default function KnittingExportManager() {
             }} style={{ minHeight: '38px', padding: '8px 12px', border: '1px solid #cbd5e1', borderRadius: '6px', backgroundColor: '#fff', color: '#334155', fontWeight: 700, cursor: 'pointer' }}>
               Đặt lại
             </button>
-            <button type="button" onClick={exportFilteredSlips} style={{ minHeight: '38px', padding: '8px 12px', border: 0, borderRadius: '6px', backgroundColor: '#15803d', color: '#fff', fontWeight: 700, cursor: 'pointer' }}>
+            <button type="button" className="erp-excel-export-button" onClick={exportFilteredSlips} aria-label="Xuất bảng này ra Excel (.xlsx)">
               Xuất Excel
             </button>
           </div>
         </div>
-        <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll"><table style={{ borderCollapse: 'collapse' }} className="min-w-[1400px] divide-y divide-gray-200 text-sm">
+        <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll"><ExcelExportTable showExportButton={false} style={{ borderCollapse: 'collapse' }} className="min-w-[1400px] divide-y divide-gray-200 text-sm">
           <thead><tr>{['Phiếu / Ngày', 'Mã hàng', 'HĐ CTY', 'HĐ Công ty A', 'Tài xế nhận hàng', 'Tổng giao (cái)', 'Đạt', 'Loại', 'Trạng thái kiểm định', 'HĐ đối chiếu B-A', 'Ghi chú', 'Chứng từ / Hình ảnh', 'Thao tác'].map(label => <th className="whitespace-nowrap" key={label} style={tableHeaderStyle}>{label}</th>)}</tr></thead>
           <tbody>
             {filteredSlips.map(slip => (
@@ -1548,7 +1549,7 @@ export default function KnittingExportManager() {
             ))}
             {filteredSlips.length === 0 && <tr><td className="whitespace-nowrap" colSpan={13} style={{ padding: '20px', textAlign: 'center', color: '#64748b' }}>Không có phiếu xuất hàng đan phù hợp với bộ lọc.</td></tr>}
           </tbody>
-        </table></div>
+        </ExcelExportTable></div>
       </section>
 
       {actionError && <div role="alert" style={{ color: '#b91c1c', fontSize: '13px', fontWeight: 700 }}>{actionError}</div>}
@@ -1607,7 +1608,7 @@ export default function KnittingExportManager() {
                 <div><strong>HĐ đối chiếu Công ty B - A:</strong> {printSlip.companyBContractNo || '—'}</div>
                 <div><strong>ĐVT:</strong> {printSlip.unit}</div>
               </div>
-              <table style={{ borderCollapse: 'collapse', marginBottom: '20px' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
+              <ExcelExportTable style={{ borderCollapse: 'collapse', marginBottom: '20px' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
                 <thead><tr>{['Phân loại', 'Bộ', 'Cái', 'Quy đổi'].map(label => <th className="whitespace-nowrap" key={label} style={{ border: '1px solid #94a3b8', padding: '9px', textAlign: 'left' }}>{label}</th>)}</tr></thead>
                 <tbody>
                   {printSlip.is_graded === false ? (
@@ -1623,7 +1624,7 @@ export default function KnittingExportManager() {
                     </>
                   )}
                 </tbody>
-              </table>
+              </ExcelExportTable>
               <div style={{ minHeight: '48px' }}><strong>Ghi chú:</strong> {printSlip.note || '—'}</div>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '24px', marginTop: '40px', textAlign: 'center' }}>
                 <div><strong>BÊN GIAO</strong><div style={{ height: '70px' }} />Ký, ghi rõ họ tên</div>

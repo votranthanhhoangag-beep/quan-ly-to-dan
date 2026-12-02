@@ -1,3 +1,4 @@
+import ExcelExportTable from './ExcelExportTable';
 import React, { useState } from 'react';
 import { normalizeFilterText } from '../utils/listFilters';
 
@@ -312,7 +313,7 @@ export default function ArtisanImportManager() {
 
       {/* BẢNG LỊCH SỬ PHIẾU NHẬP HÀNG & TRẢ TIỀN */}
       <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll" style={{ overflowX: 'auto' }}>
-        <table style={{ borderCollapse: 'collapse' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
+        <ExcelExportTable style={{ borderCollapse: 'collapse' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
           <thead>
             <tr style={{ background: '#f1f5f9', textAlign: 'left', color: '#334155' }}>
               <th className="whitespace-nowrap" style={{ padding: '10px' }}>Số Phiếu</th>
@@ -355,7 +356,7 @@ export default function ArtisanImportManager() {
               </tr>
             )}
           </tbody>
-        </table>
+        </ExcelExportTable>
       </div>
 
     </div>
