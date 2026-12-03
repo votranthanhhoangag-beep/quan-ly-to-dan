@@ -3665,6 +3665,26 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
         >
           <style>{`
             @page { size: A4 portrait; margin: 10mm; }
+            .erp-content-shell .sub-contract-slip-finance-table-wrapper {
+              box-sizing: border-box !important;
+              width: 100% !important;
+              min-width: 0 !important;
+              max-width: 100% !important;
+              overflow-x: hidden !important;
+              overflow-y: visible !important;
+            }
+            .erp-content-shell .sub-contract-slip-finance-table {
+              display: table !important;
+              width: 100% !important;
+              min-width: 0 !important;
+              max-width: 100% !important;
+              table-layout: fixed !important;
+              border-collapse: collapse !important;
+            }
+            .erp-content-shell .sub-contract-slip-finance-table td {
+              white-space: normal !important;
+              overflow-wrap: anywhere !important;
+            }
             @media print {
               body * { visibility: hidden !important; }
               .sub-contract-slip-overlay,
@@ -3733,6 +3753,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
               .sub-contract-slip-finance-table {
                 width: 100% !important;
                 min-width: 0 !important;
+                max-width: 100% !important;
                 table-layout: fixed !important;
                 border-collapse: collapse !important;
               }
@@ -3804,7 +3825,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
 
             <section className="sub-contract-slip-finance-section" style={{ marginBottom: '16px' }}>
               <h3 style={{ fontSize: '13px', fontWeight: '800', borderBottom: '1px solid #cbd5e1', paddingBottom: '5px', marginBottom: '8px' }}>II. SỐ LƯỢNG VÀ TÀI CHÍNH</h3>
-              <div className="w-full my-2 border border-gray-200 erp-table-scroll">
+              <div className="sub-contract-slip-finance-table-wrapper w-full my-2 border border-gray-200" style={{ width: '100%', minWidth: 0, overflowX: 'hidden' }}>
                 <ExcelExportTable
                   showExportButton={false}
                   className="sub-contract-slip-finance-table text-sm"
