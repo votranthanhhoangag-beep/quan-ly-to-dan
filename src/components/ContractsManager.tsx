@@ -1151,7 +1151,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
 
         const clonedPaper = clonedSlip.closest<HTMLElement>('.sub-contract-slip-paper');
         if (clonedPaper) {
-          clonedPaper.style.width = '820px';
+          clonedPaper.style.width = '794px';
           clonedPaper.style.maxWidth = 'none';
           clonedPaper.style.maxHeight = 'none';
           clonedPaper.style.height = 'auto';
@@ -1160,12 +1160,12 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
           clonedPaper.style.scrollbarWidth = 'none';
         }
 
-        clonedSlip.style.width = '820px';
-        clonedSlip.style.maxWidth = '820px';
+        clonedSlip.style.width = '794px';
+        clonedSlip.style.maxWidth = '794px';
         clonedSlip.style.maxHeight = 'none';
         clonedSlip.style.height = 'auto';
         clonedSlip.style.overflow = 'visible';
-        clonedSlip.style.padding = '40px 48px';
+        clonedSlip.style.padding = '24px 32px';
         clonedSlip.style.scrollbarWidth = 'none';
 
         clonedSlip.querySelectorAll<HTMLElement>('.erp-table-scroll').forEach(tableWrapper => {
@@ -3664,8 +3664,8 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
           style={{ position: 'fixed', inset: 0, zIndex: 1000, display: 'flex', justifyContent: 'center', alignItems: 'center', padding: '20px', backgroundColor: 'rgba(15, 23, 42, 0.65)' }}
         >
           <style>{`
+            @page { size: A4 portrait; margin: 10mm; }
             @media print {
-              @page { size: A4; margin: 16mm; }
               body * { visibility: hidden !important; }
               .sub-contract-slip-overlay,
               .sub-contract-slip-overlay * { visibility: visible !important; }
@@ -3678,14 +3678,85 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                 background: #fff !important;
               }
               .sub-contract-slip-paper {
-                width: 100% !important;
-                max-width: none !important;
+                width: 190mm !important;
+                max-width: 190mm !important;
                 min-height: 0 !important;
+                max-height: none !important;
+                height: auto !important;
                 padding: 0 !important;
                 border: 0 !important;
+                border-radius: 0 !important;
                 box-shadow: none !important;
+                overflow: visible !important;
+                break-inside: avoid !important;
+                page-break-inside: avoid !important;
               }
-              .sub-contract-slip-actions { display: none !important; }
+              .sub-contract-slip-image-content {
+                width: 100% !important;
+                padding: 0 !important;
+                font-size: 10pt !important;
+                break-inside: avoid !important;
+                page-break-inside: avoid !important;
+              }
+              .sub-contract-slip-image-content > header {
+                padding-bottom: 4mm !important;
+                margin-bottom: 5mm !important;
+                break-inside: avoid !important;
+              }
+              .sub-contract-slip-image-content h2 {
+                font-size: 18pt !important;
+                margin: 3mm 0 2mm !important;
+              }
+              .sub-contract-slip-info-section,
+              .sub-contract-slip-finance-section,
+              .sub-contract-slip-signatures {
+                break-inside: avoid !important;
+                page-break-inside: avoid !important;
+              }
+              .sub-contract-slip-info-section {
+                margin-bottom: 5mm !important;
+              }
+              .sub-contract-slip-info-section h3,
+              .sub-contract-slip-finance-section h3 {
+                padding-bottom: 2mm !important;
+                margin-bottom: 3mm !important;
+                font-size: 10pt !important;
+              }
+              .sub-contract-slip-info-grid {
+                grid-template-columns: 1fr 1fr !important;
+                gap: 2mm 5mm !important;
+                font-size: 9pt !important;
+              }
+              .sub-contract-slip-finance-section {
+                margin-bottom: 5mm !important;
+              }
+              .sub-contract-slip-finance-table {
+                width: 100% !important;
+                min-width: 0 !important;
+                table-layout: fixed !important;
+                border-collapse: collapse !important;
+              }
+              .sub-contract-slip-finance-table td {
+                padding: 2mm 3mm !important;
+                white-space: normal !important;
+                overflow-wrap: anywhere !important;
+              }
+              .sub-contract-slip-signatures {
+                margin-top: 8mm !important;
+                gap: 8mm !important;
+                font-size: 10pt !important;
+              }
+              .sub-contract-slip-signature-space {
+                height: 18mm !important;
+              }
+              .sub-contract-slip-actions,
+              .erp-excel-export-button { display: none !important; }
+              .sub-contract-slip-overlay,
+              .sub-contract-slip-paper,
+              .sub-contract-slip-image-content {
+                break-after: avoid !important;
+                page-break-after: avoid !important;
+              }
             }
             @media screen and (max-width: 600px) {
               .sub-contract-slip-overlay {
@@ -3706,22 +3777,22 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
           <section
             className="sub-contract-slip-paper"
             onClick={e => e.stopPropagation()}
-            style={{ width: '100%', maxWidth: '820px', maxHeight: 'calc(100vh - 40px)', overflowY: 'auto', backgroundColor: '#fff', padding: '40px 48px', borderRadius: '8px', boxShadow: '0 20px 50px rgba(15, 23, 42, 0.3)', color: '#172033', boxSizing: 'border-box' }}
+            style={{ width: '100%', maxWidth: '820px', maxHeight: 'calc(100vh - 40px)', overflowY: 'auto', backgroundColor: '#fff', padding: '24px 28px', borderRadius: '8px', boxShadow: '0 20px 50px rgba(15, 23, 42, 0.3)', color: '#172033', boxSizing: 'border-box' }}
           >
             <div
               ref={subContractSlipImageRef}
               className="sub-contract-slip-image-content"
               style={{ width: '100%', backgroundColor: '#fff', boxSizing: 'border-box' }}
             >
-            <header style={{ textAlign: 'center', borderBottom: '2px solid #1e293b', paddingBottom: '18px', marginBottom: '24px' }}>
-              <div style={{ fontSize: '15px', fontWeight: '800', letterSpacing: '2px' }}>LỤC BÌNH CRAFTS</div>
-              <h2 style={{ fontSize: '25px', fontWeight: '800', margin: '14px 0 8px', letterSpacing: '1px' }}>PHIẾU HỢP ĐỒNG TỔ ĐAN</h2>
-              <div style={{ fontSize: '14px' }}>Ngày lập: {subContractSlipData.createdAt.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' })}</div>
+            <header style={{ textAlign: 'center', borderBottom: '2px solid #1e293b', paddingBottom: '12px', marginBottom: '16px' }}>
+              <div style={{ fontSize: '13px', fontWeight: '800', letterSpacing: '2px' }}>LỤC BÌNH CRAFTS</div>
+              <h2 style={{ fontSize: '21px', fontWeight: '800', margin: '8px 0 5px', letterSpacing: '1px' }}>PHIẾU HỢP ĐỒNG TỔ ĐAN</h2>
+              <div style={{ fontSize: '12px' }}>Ngày lập: {subContractSlipData.createdAt.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' })}</div>
             </header>
 
-            <section style={{ marginBottom: '24px' }}>
-              <h3 style={{ fontSize: '15px', fontWeight: '800', borderBottom: '1px solid #cbd5e1', paddingBottom: '8px', marginBottom: '12px' }}>I. THÔNG TIN HỢP ĐỒNG</h3>
-              <div className="sub-contract-slip-info-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px 24px', fontSize: '14px' }}>
+            <section className="sub-contract-slip-info-section" style={{ marginBottom: '16px' }}>
+              <h3 style={{ fontSize: '13px', fontWeight: '800', borderBottom: '1px solid #cbd5e1', paddingBottom: '5px', marginBottom: '8px' }}>I. THÔNG TIN HỢP ĐỒNG</h3>
+              <div className="sub-contract-slip-info-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px 18px', fontSize: '12px' }}>
                 <div><strong>Số hợp đồng công ty truy vết:</strong> {subContractSlipData.parentContractNo || '—'}</div>
                 <div><strong>Mã hàng:</strong> {subContractSlipData.productCode || '—'}</div>
                 <div><strong>Tên sản phẩm:</strong> {subContractSlipData.productName || '—'}</div>
@@ -3731,9 +3802,14 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
               </div>
             </section>
 
-            <section style={{ marginBottom: '36px' }}>
-              <h3 style={{ fontSize: '15px', fontWeight: '800', borderBottom: '1px solid #cbd5e1', paddingBottom: '8px', marginBottom: '12px' }}>II. SỐ LƯỢNG VÀ TÀI CHÍNH</h3>
-              <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll"><ExcelExportTable style={{ borderCollapse: 'collapse' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
+            <section className="sub-contract-slip-finance-section" style={{ marginBottom: '16px' }}>
+              <h3 style={{ fontSize: '13px', fontWeight: '800', borderBottom: '1px solid #cbd5e1', paddingBottom: '5px', marginBottom: '8px' }}>II. SỐ LƯỢNG VÀ TÀI CHÍNH</h3>
+              <div className="w-full my-2 border border-gray-200 erp-table-scroll">
+                <ExcelExportTable
+                  showExportButton={false}
+                  className="sub-contract-slip-finance-table text-sm"
+                  style={{ width: '100%', minWidth: 0, tableLayout: 'fixed', borderCollapse: 'collapse' }}
+                >
                 <tbody>
                   {[
                     ['Tổng số lượng giao', `${formatCurrency(subContractSlipData.quantity)} ${subContractSlipData.quantityUnit}`],
@@ -3744,25 +3820,26 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                     ['Thành tiền tổng cộng', `${formatCurrency(subContractSlipData.totalAmount)} VNĐ`]
                   ].map(([label, value]) => (
                     <tr key={label}>
-                      <td className="whitespace-nowrap" style={{ border: '1px solid #cbd5e1', padding: '10px 12px', fontWeight: label === 'Thành tiền tổng cộng' ? '800' : '500', backgroundColor: '#f8fafc' }}>{label}</td>
-                      <td className="whitespace-nowrap" style={{ border: '1px solid #cbd5e1', padding: '10px 12px', textAlign: 'right', fontWeight: '700', color: label === 'Thành tiền tổng cộng' ? '#166534' : '#172033' }}>{value}</td>
+                      <td style={{ width: '58%', border: '1px solid #cbd5e1', padding: '7px 10px', fontWeight: label === 'Thành tiền tổng cộng' ? '800' : '500', backgroundColor: '#f8fafc', overflowWrap: 'anywhere' }}>{label}</td>
+                      <td style={{ width: '42%', border: '1px solid #cbd5e1', padding: '7px 10px', textAlign: 'right', fontWeight: '700', color: label === 'Thành tiền tổng cộng' ? '#166534' : '#172033', overflowWrap: 'anywhere' }}>{value}</td>
                     </tr>
                   ))}
                 </tbody>
-              </ExcelExportTable></div>
+                </ExcelExportTable>
+              </div>
             </section>
 
-            <section style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '24px', textAlign: 'center', marginTop: '48px', fontSize: '14px' }}>
+            <section className="sub-contract-slip-signatures" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '18px', textAlign: 'center', marginTop: '24px', fontSize: '12px' }}>
               <div>
                 <strong>Bên Giao</strong>
                 <div style={{ fontSize: '12px', marginTop: '3px' }}>(Đại diện công ty)</div>
-                <div style={{ height: '90px' }} />
+                <div className="sub-contract-slip-signature-space" style={{ height: '60px' }} />
                 <div>............................</div>
               </div>
               <div>
                 <strong>Bên Nhận</strong>
                 <div style={{ fontSize: '12px', marginTop: '3px' }}>(Tổ đan)</div>
-                <div style={{ height: '90px' }} />
+                <div className="sub-contract-slip-signature-space" style={{ height: '60px' }} />
                 <div>{subContractSlipData.groupName || '............................'}</div>
               </div>
             </section>

@@ -1,0 +1,14 @@
+- main [ref=e3]:
+  - generic [ref=e4]:
+    - heading "Đăng nhập ERP Lục Bình" [level=1] [ref=e5]
+    - generic [ref=e6]:
+      - text: Tên đăng nhập / Tên hiển thị
+      - textbox "Tên đăng nhập / Tên hiển thị" [ref=e7]
+    - generic [ref=e8]:
+      - text: Mật khẩu
+      - textbox "Mật khẩu" [ref=e9]
+    - button "Đăng nhập" [ref=e10] [cursor=pointer]
+    - paragraph [ref=e11]:
+      - text: Chưa có xưởng?
+      - link "Đăng ký xưởng mới" [ref=e12] [cursor=pointer]:
+        - /url: /register
