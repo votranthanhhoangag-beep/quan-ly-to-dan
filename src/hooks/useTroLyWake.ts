@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { normalizeSpeechText } from '../utils/speechText';
 
 export type TroLyVoiceMode = 'off' | 'requesting_permission' | 'waiting_name' | 'listening_command' | 'speaking';
 
@@ -496,7 +497,7 @@ export function useTroLyWake({ onCommand, onLocalTranscript, getUnrecognizedMess
       return;
     }
     synthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(text);
+    const utterance = new SpeechSynthesisUtterance(normalizeSpeechText(text));
     utterance.lang = 'vi-VN';
     const vietnameseVoice = synthesis.getVoices().find(voice =>
       voice.lang.toLocaleLowerCase('vi').startsWith('vi'));

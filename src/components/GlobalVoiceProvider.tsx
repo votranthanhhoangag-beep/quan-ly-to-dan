@@ -414,7 +414,9 @@ export function GlobalVoiceProvider({ children }: { children: ReactNode }) {
         .flatMap(group => {
           const groupReminders = reminders.filter(reminder => reminder.group === group);
           if (groupReminders.length === 0) return [];
-          return [`${priorityLabels[group]}. ${groupReminders.map(reminder => `${reminder.title}. ${reminder.detail}`).join('. ')}`];
+          return [`${priorityLabels[group]}. ${groupReminders
+            .map(reminder => `${reminder.spokenTitle || reminder.title}. ${reminder.detail}`)
+            .join('. ')}`];
         })
         .join('\n');
     }

@@ -13,8 +13,10 @@ export interface AssistantReminder {
   id: string;
   group: AssistantReminderGroup;
   title: string;
+  spokenTitle?: string;
   detail: string;
   destination: AssistantDestination;
+  overdueDays?: number;
   contractId?: string | number;
   inventoryTab?: 'NK_KHUNG' | 'FRAME_STOCK';
 }
@@ -185,6 +187,33 @@ const getExportedGoodQuantityForSubcontract = (
 const formatNumber = (value: number) =>
   value.toLocaleString('vi-VN', { maximumFractionDigits: 2 });
 
+const hasContractPrefix = (contractNo: string) => /^HĐ/iu.test(contractNo.trim());
+
+const getContractNumberLabel = (value?: string) => {
+  const contractNo = value?.trim() || '—';
+  return hasContractPrefix(contractNo) ? contractNo : `HĐ ${contractNo}`;
+};
+
+const getTypedContractLabel = (contract: ContractItem) => {
+  const contractNo = contract.contractNo?.trim() || 'chưa có số';
+  const typeLabel = contract.contractType === 'SUB' ? 'Tổ Đan' : 'Công ty';
+  return hasContractPrefix(contractNo)
+    ? `${contractNo} · ${typeLabel}`
+    : `HĐ ${typeLabel} ${contractNo}`;
+};
+
+const getSpokenSubcontractLabel = (contract: ContractItem) => {
+  const contractNo = contract.contractNo?.trim() || '';
+  const sequence = /^(?:HĐ[\s-]*)?H?(\d+)/iu.exec(contractNo)?.[1]
+    ?.replace(/^0+(?=\d)/u, '');
+  const suffixGroupName = /-([^-]+)$/u.exec(contractNo)?.[1]?.trim();
+  const rawGroupName = contract.craftGroupLeader?.trim() || suffixGroupName || 'tổ đan';
+  const normalizedGroupName = rawGroupName.toLocaleLowerCase('vi');
+  const groupName = normalizedGroupName.charAt(0).toLocaleUpperCase('vi') +
+    normalizedGroupName.slice(1);
+  return `hợp đồng${sequence ? ` ${sequence}` : ''} của ${groupName}`;
+};
+
 export const analyzeAiAssistant = (
   data: AssistantData,
   now = new Date()
@@ -210,24 +239,37 @@ export const analyzeAiAssistant = (
     const group: AssistantReminderGroup = isCriticalShortfall
       ? 'urgent'
       : daysRemaining <= 7 ? 'upcoming' : 'monitoring';
-    const contractKind = contract.contractType === 'SUB' ? 'HĐ Tổ Đan' : 'HĐ Công ty';
     const recipient = contract.contractType === 'SUB'
       ? contract.craftGroupLeader || 'Tổ đan'
       : contract.companyName || contract.company || contract.partner || 'Công ty';
+    const contractLabel = getTypedContractLabel(contract);
     const deadlineText = daysRemaining < 0
       ? `Quá hạn ${formatNumber(Math.abs(daysRemaining))} ngày`
       : daysRemaining === 0
         ? 'Đến hạn hôm nay'
         : `Còn ${formatNumber(daysRemaining)} ngày`;
+    const spokenDeadlineText = daysRemaining < 0
+      ? `trễ hạn ${formatNumber(Math.abs(daysRemaining))} ngày`
+      : deadlineText;
+    const spokenContractLabel = contract.contractType === 'SUB'
+      ? getSpokenSubcontractLabel(contract)
+      : getTypedContractLabel(contract);
+    const followUpAdvice = isOverdueSubcontract
+      ? ', tổ đan trễ sẽ kéo theo hợp đồng công ty cũng trễ; gọi hoặc nhắn nhắc tổ ngay, rà soát chia bớt sản lượng hoặc điều tổ khác nếu bị kẹt, đồng thời chủ động trao đổi tiến độ với phía công ty'
+      : isCompanyShortfall
+        ? ', có nguy cơ chặn tiến độ giao hàng'
+        : ', cần theo dõi và gọi nhắc tổ khi gần hạn';
 
     reminders.push({
       id: `deadline:${contract.id}`,
       group,
       title: isCriticalShortfall
-        ? `Thiếu hụt giao hàng · ${contractKind} ${contract.contractNo || 'chưa có số'} · ${deadlineText}`
-        : `${contractKind} ${contract.contractNo || 'chưa có số'} · ${deadlineText}`,
-      detail: `${recipient} · Mã ${contract.productCode || '—'} · Còn thiếu ${formatNumber(Math.max(0, targetQuantity - completedQuantity))} trên ${formatNumber(targetQuantity)} cần giao/nhận${isCompanyShortfall ? ', có nguy cơ chặn tiến độ giao hàng' : isOverdueSubcontract ? ', đang trễ và thiếu hàng, cần xử lý ngay' : ', cần theo dõi và gọi nhắc tổ khi gần hạn'}.`,
+        ? `Thiếu hụt giao hàng · ${contractLabel} · ${deadlineText}`
+        : `${contractLabel} · ${deadlineText}`,
+      spokenTitle: `${spokenContractLabel}, ${spokenDeadlineText}`,
+      detail: `${recipient} · Mã ${contract.productCode || '—'} · Còn thiếu ${formatNumber(Math.max(0, targetQuantity - completedQuantity))} trên ${formatNumber(targetQuantity)} cần giao/nhận${followUpAdvice}.`,
       destination: 'contracts',
+      overdueDays: daysRemaining < 0 ? Math.abs(daysRemaining) : undefined,
       contractId: contract.id
     });
   };
@@ -254,7 +296,7 @@ export const analyzeAiAssistant = (
       reminders.push({
         id: `frames-unallocated:${parent.id}`,
         group: 'action',
-        title: `Còn khung chưa phát · HĐ ${parent.contractNo || '—'}`,
+        title: `Còn khung chưa phát · ${getContractNumberLabel(parent.contractNo)}`,
         detail: `Mã ${parent.productCode || '—'} còn ${formatNumber(remaining)} khung sơn đã nhận từ công ty chưa giao khoán cho tổ đan.`,
         destination: 'contracts'
       });
@@ -266,7 +308,7 @@ export const analyzeAiAssistant = (
       reminders.push({
         id: `frames-incomplete:${parent.id}`,
         group: 'urgent',
-        title: `Khẩn cấp: thiếu khung chặn tiến độ · HĐ ${parent.contractNo || '—'}`,
+        title: `Khẩn cấp: thiếu khung chặn tiến độ · ${getContractNumberLabel(parent.contractNo)}`,
         detail: `Mã ${parent.productCode || '—'} mới nhận ${formatNumber(received)}/${formatNumber(targetQuantity)}; thiếu ${formatNumber(remainingFrames)} khung để tiếp tục sản xuất và giao hàng.`,
         destination: 'inventory',
         contractId: parent.id,
@@ -282,7 +324,7 @@ export const analyzeAiAssistant = (
       reminders.push({
         id: `deposit-missing:${parent.id}`,
         group: 'monitoring',
-        title: `Chưa ghi nhận tiền cọc · HĐ ${parent.contractNo || '—'}`,
+        title: `Chưa ghi nhận tiền cọc · ${getContractNumberLabel(parent.contractNo)}`,
         detail: `Mã ${parent.productCode || '—'} chưa có khoản cọc nào được ghi nhận trong hệ thống.`,
         destination: 'contracts',
         contractId: parent.id
@@ -299,8 +341,8 @@ export const analyzeAiAssistant = (
     reminders.push({
       id: `goods-unexported:${contract.id}`,
       group: 'action',
-      title: `Hàng đạt chưa xuất giao · ${contract.craftGroupLeader || contract.contractNo || 'Tổ đan'}`,
-      detail: `HĐ ${contract.contractNo || '—'} · Mã ${contract.productCode || '—'} còn ${formatNumber(unexported)} ${contract.unit || 'đơn vị'} hàng đã nhận nhưng chưa ghi nhận xuất giao công ty.`,
+      title: `Hàng đạt chưa xuất giao · ${contract.craftGroupLeader || (contract.contractNo ? getContractNumberLabel(contract.contractNo) : 'Tổ đan')}`,
+      detail: `${getContractNumberLabel(contract.contractNo)} · Mã ${contract.productCode || '—'} còn ${formatNumber(unexported)} ${contract.unit || 'đơn vị'} hàng đã nhận nhưng chưa ghi nhận xuất giao công ty.`,
       destination: 'knittingExport',
       contractId: contract.id
     });
@@ -337,6 +379,7 @@ export const analyzeAiAssistant = (
       monitoring: 3
     };
     return groupOrder[first.group] - groupOrder[second.group] ||
+      (second.overdueDays ?? -1) - (first.overdueDays ?? -1) ||
       first.title.localeCompare(second.title, 'vi', { numeric: true });
   });
 };

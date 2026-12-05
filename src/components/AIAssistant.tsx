@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { normalizeSpeechText } from '../utils/speechText';
 import type {
   AssistantDestination,
   AssistantReminder,
@@ -247,7 +248,7 @@ export function AIAssistantPanel({
     }
 
     stopReading();
-    const utterance = new SpeechSynthesisUtterance(text);
+    const utterance = new SpeechSynthesisUtterance(normalizeSpeechText(text));
     utterance.lang = 'vi-VN';
     const vietnameseVoice = synthesis.getVoices().find(voice =>
       voice.lang.toLocaleLowerCase('vi').startsWith('vi')
@@ -314,7 +315,9 @@ export function AIAssistantPanel({
     const spokenSections = sections.flatMap(group => {
       const groupReminders = reminders.filter(reminder => reminder.group === group);
       if (groupReminders.length === 0) return [];
-      const details = groupReminders.map(reminder => `${reminder.title}. ${reminder.detail}`).join('. ');
+      const details = groupReminders
+        .map(reminder => `${reminder.spokenTitle || reminder.title}. ${reminder.detail}`)
+        .join('. ');
       return [`${groupDetails[group].spokenTitle}. ${details}`];
     });
     const text = spokenSections.join('. ') || 'Hôm nay chưa có việc cần chú ý.';
