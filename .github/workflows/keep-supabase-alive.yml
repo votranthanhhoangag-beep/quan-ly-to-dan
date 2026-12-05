@@ -2,15 +2,18 @@ name: Keep Supabase Alive
 
 on:
   schedule:
-    - cron: '0 1 */3 * *'
+    - cron: '0 1 */2 * *'
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   ping:
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - name: Ping Supabase REST API
+      - name: Query the dedicated health-check table
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
@@ -20,14 +23,16 @@ jobs:
             exit 1
           fi
 
-          status=$(curl --silent --show-error --max-time 30 \
+          if ! status=$(curl --silent --show-error --max-time 30 \
             --output /dev/null --write-out '%{http_code}' \
-            --request GET "${SUPABASE_URL%/}/rest/v1/app_data_stores?select=key&limit=1" \
+            --request GET "${SUPABASE_URL%/}/rest/v1/keepalive_healthcheck?select=id&limit=1" \
             --header "apikey: ${SUPABASE_ANON_KEY}" \
-            --header "Authorization: Bearer ${SUPABASE_ANON_KEY}")
+            --header "Authorization: Bearer ${SUPABASE_ANON_KEY}"); then
+            echo "::error::Could not reach the Supabase health-check endpoint."
+            exit 1
+          fi
 
-          echo "Supabase REST API responded with HTTP ${status}."
           case "$status" in
-            2??) ;;
-            *) echo "::warning::The ping reached Supabase, but the REST query was not successful. Check the table schema and anon-role access." ;;
+            2??) echo "Supabase health-check query succeeded (HTTP ${status})." ;;
+            *) echo "::error::Supabase health-check query failed (HTTP ${status}). Apply the health-check migration and verify the configured URL/key."; exit 1 ;;
           esac
