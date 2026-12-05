@@ -6,7 +6,7 @@ import type {
 } from '../context/AppContext';
 import { getContractReceivedDeposit } from './contractDebt';
 
-export type AssistantReminderGroup = 'urgent' | 'upcoming' | 'coordination';
+export type AssistantReminderGroup = 'urgent' | 'upcoming' | 'action' | 'monitoring';
 export type AssistantDestination = 'contracts' | 'inventory' | 'knittingExport';
 
 export interface AssistantReminder {
@@ -200,11 +200,16 @@ export const analyzeAiAssistant = (
     const dueDate = parseDate(contract.dueDate);
     if (!dueDate || contract.isLiquidated) return;
     const targetQuantity = getAmount(contract.quantity);
-    if (targetQuantity > 0 && completedQuantity >= targetQuantity) return;
+    if (targetQuantity <= 0 || completedQuantity >= targetQuantity) return;
 
     const daysRemaining = Math.round((dueDate.getTime() - today) / 86_400_000);
-    if (daysRemaining > 7) return;
-    const group: AssistantReminderGroup = daysRemaining <= 3 ? 'urgent' : 'upcoming';
+    if (daysRemaining > 14) return;
+    const isCompanyShortfall = contract.contractType !== 'SUB' && daysRemaining <= 3;
+    const isOverdueSubcontract = contract.contractType === 'SUB' && daysRemaining < 0;
+    const isCriticalShortfall = isCompanyShortfall || isOverdueSubcontract;
+    const group: AssistantReminderGroup = isCriticalShortfall
+      ? 'urgent'
+      : daysRemaining <= 7 ? 'upcoming' : 'monitoring';
     const contractKind = contract.contractType === 'SUB' ? 'HĐ Tổ Đan' : 'HĐ Công ty';
     const recipient = contract.contractType === 'SUB'
       ? contract.craftGroupLeader || 'Tổ đan'
@@ -218,8 +223,10 @@ export const analyzeAiAssistant = (
     reminders.push({
       id: `deadline:${contract.id}`,
       group,
-      title: `${contractKind} ${contract.contractNo || 'chưa có số'} · ${deadlineText}`,
-      detail: `${recipient} · Mã ${contract.productCode || '—'} · Đã hoàn thành ${formatNumber(completedQuantity)}/${formatNumber(targetQuantity)}.`,
+      title: isCriticalShortfall
+        ? `Thiếu hụt giao hàng · ${contractKind} ${contract.contractNo || 'chưa có số'} · ${deadlineText}`
+        : `${contractKind} ${contract.contractNo || 'chưa có số'} · ${deadlineText}`,
+      detail: `${recipient} · Mã ${contract.productCode || '—'} · Còn thiếu ${formatNumber(Math.max(0, targetQuantity - completedQuantity))} trên ${formatNumber(targetQuantity)} cần giao/nhận${isCompanyShortfall ? ', có nguy cơ chặn tiến độ giao hàng' : isOverdueSubcontract ? ', đang trễ và thiếu hàng, cần xử lý ngay' : ', cần theo dõi và gọi nhắc tổ khi gần hạn'}.`,
       destination: 'contracts',
       contractId: contract.id
     });
@@ -246,7 +253,7 @@ export const analyzeAiAssistant = (
     if (remaining > 0) {
       reminders.push({
         id: `frames-unallocated:${parent.id}`,
-        group: 'coordination',
+        group: 'action',
         title: `Còn khung chưa phát · HĐ ${parent.contractNo || '—'}`,
         detail: `Mã ${parent.productCode || '—'} còn ${formatNumber(remaining)} khung sơn đã nhận từ công ty chưa giao khoán cho tổ đan.`,
         destination: 'contracts'
@@ -258,9 +265,9 @@ export const analyzeAiAssistant = (
     if (remainingFrames > 0) {
       reminders.push({
         id: `frames-incomplete:${parent.id}`,
-        group: 'coordination',
-        title: `Chưa nhận đủ khung · HĐ ${parent.contractNo || '—'}`,
-        detail: `Mã ${parent.productCode || '—'} đã nhận ${formatNumber(received)}/${formatNumber(targetQuantity)}; còn thiếu ${formatNumber(remainingFrames)} khung.`,
+        group: 'urgent',
+        title: `Khẩn cấp: thiếu khung chặn tiến độ · HĐ ${parent.contractNo || '—'}`,
+        detail: `Mã ${parent.productCode || '—'} mới nhận ${formatNumber(received)}/${formatNumber(targetQuantity)}; thiếu ${formatNumber(remainingFrames)} khung để tiếp tục sản xuất và giao hàng.`,
         destination: 'inventory',
         contractId: parent.id,
         inventoryTab: 'NK_KHUNG'
@@ -274,7 +281,7 @@ export const analyzeAiAssistant = (
     ) {
       reminders.push({
         id: `deposit-missing:${parent.id}`,
-        group: 'coordination',
+        group: 'monitoring',
         title: `Chưa ghi nhận tiền cọc · HĐ ${parent.contractNo || '—'}`,
         detail: `Mã ${parent.productCode || '—'} chưa có khoản cọc nào được ghi nhận trong hệ thống.`,
         destination: 'contracts',
@@ -291,7 +298,7 @@ export const analyzeAiAssistant = (
     if (unexported <= 0) return;
     reminders.push({
       id: `goods-unexported:${contract.id}`,
-      group: 'coordination',
+      group: 'action',
       title: `Hàng đạt chưa xuất giao · ${contract.craftGroupLeader || contract.contractNo || 'Tổ đan'}`,
       detail: `HĐ ${contract.contractNo || '—'} · Mã ${contract.productCode || '—'} còn ${formatNumber(unexported)} ${contract.unit || 'đơn vị'} hàng đã nhận nhưng chưa ghi nhận xuất giao công ty.`,
       destination: 'knittingExport',
@@ -299,11 +306,35 @@ export const analyzeAiAssistant = (
     });
   });
 
+  const repairReceipts = slips.filter(slip => String(slip.type || '').toUpperCase() === 'NHAN_SUA_KHOAN');
+  slips
+    .filter(slip => String(slip.type || '').toUpperCase() === 'XUAT_SUA_KHOAN')
+    .forEach(slip => {
+      const hasReceipt = repairReceipts.some(receipt =>
+        String(receipt.sourceRepairSlipId || '') === String(slip.id) ||
+        (Boolean(receipt.contractNo) && receipt.contractNo === slip.slipNo)
+      );
+      if (hasReceipt) return;
+
+      const lines = Array.isArray(slip.repairLines) ? slip.repairLines : [];
+      if (lines.length === 0) return;
+      const productLabels = Array.from(new Set(lines.map(line => line.productCode).filter(Boolean)));
+      reminders.push({
+        id: `repair-awaiting-receipt:${slip.id}`,
+        group: 'action',
+        title: `Hàng sửa khoán đang chờ nhận · Phiếu ${slip.slipNo || 'chưa có số'}`,
+        detail: `${slip.repairWorkerName || slip.partnerName || slip.partner || 'Thợ sửa khoán'} chưa có phiếu nhận đối ứng${productLabels.length ? ` · Mã ${productLabels.join(', ')}` : ''}.`,
+        destination: 'inventory',
+        inventoryTab: 'FRAME_STOCK'
+      });
+    });
+
   return reminders.sort((first, second) => {
     const groupOrder: Record<AssistantReminderGroup, number> = {
       urgent: 0,
       upcoming: 1,
-      coordination: 2
+      action: 2,
+      monitoring: 3
     };
     return groupOrder[first.group] - groupOrder[second.group] ||
       first.title.localeCompare(second.title, 'vi', { numeric: true });

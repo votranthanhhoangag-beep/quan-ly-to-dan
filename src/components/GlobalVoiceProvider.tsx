@@ -1,4 +1,12 @@
-import { createContext, useCallback, useContext, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useRef, type ReactNode } from 'react';
+import { useApp, type ContractItem } from '../context/AppContext';
+import { useAuth } from '../context/AuthContext';
+import { analyzeAiAssistant } from '../utils/aiAssistantAnalyzer';
+import {
+  exportAssistantReport,
+  matchAssistantReportType,
+  type AssistantReportType
+} from '../utils/assistantReportExport';
 import {
   clickMatchingButton,
   clickMatchingTabOrFilter,
@@ -25,6 +33,7 @@ interface VoiceContextValue {
   wakeWord: string;
   setWakeWord: (value: string) => void;
   toggle: () => void;
+  submitCommand: (commandText: string) => Promise<string>;
 }
 const VoiceContext = createContext<VoiceContextValue | null>(null);
 
@@ -84,13 +93,398 @@ const runAllVoiceTasks = (transcript: string): string | Promise<string> => {
   return `Chưa nhận ra lệnh “${transcript}”. Hãy thử “Điền số lượng 300”, “Chọn tổ đan [tên]” hoặc “Hoàn thành hợp đồng [số HĐ]”.`;
 };
 
+const normalizeDateKey = (value: string) => {
+  const dateValue = value.trim();
+  const isoMatch = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(dateValue);
+  if (isoMatch) {
+    return `${isoMatch[1]}-${isoMatch[2].padStart(2, '0')}-${isoMatch[3].padStart(2, '0')}`;
+  }
+  const localMatch = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(dateValue);
+  return localMatch
+    ? `${localMatch[3]}-${localMatch[2].padStart(2, '0')}-${localMatch[1].padStart(2, '0')}`
+    : '';
+};
+
+const getTodayWorkSummary = (
+  slips: ReturnType<typeof useApp>['slips'],
+  knittingExportSlips: ReturnType<typeof useApp>['knittingExportSlips'],
+  expenses: ReturnType<typeof useApp>['expenses'],
+  depositSlips: ReturnType<typeof useApp>['depositSlips'],
+  defectiveGoodsImportSlips: ReturnType<typeof useApp>['defectiveGoodsImportSlips'],
+  mileageLogs: ReturnType<typeof useApp>['mileageLogs']
+) => {
+  const now = new Date();
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const isToday = (date?: string) => Boolean(date && normalizeDateKey(date) === today);
+  const todaySlips = slips.filter(slip => isToday(slip.date));
+  const todayKnittingExports = knittingExportSlips.filter(slip => isToday(slip.date));
+  const todayExpenses = expenses.filter(expense => isToday(expense.date));
+  const todayDeposits = depositSlips.filter(slip => isToday(slip.date));
+  const todayDefectiveImports = defectiveGoodsImportSlips.filter(slip => isToday(slip.date));
+  const todayMileageLogs = mileageLogs.filter(log => isToday(log.date));
+  const documentDetails: string[] = [];
+  const sections: string[] = [];
+
+  if (todaySlips.length > 0) {
+    const counts = new Map<string, number>();
+    todaySlips.forEach(slip => {
+      const type = normalize(slip.type);
+      const group = type.includes('sua khoan')
+        ? 'sửa khoán'
+        : type.includes('nk khung')
+          ? 'nhập khung sơn'
+          : type.includes('nhan hang')
+            ? 'nhận hàng đan'
+            : type.includes('nhap') || type === 'nk' || type.startsWith('nk ')
+              ? 'nhập kho'
+              : type.includes('xuat')
+                ? 'xuất kho'
+                : 'chứng từ kho khác';
+      counts.set(group, (counts.get(group) || 0) + 1);
+    });
+    const breakdown = Array.from(counts.entries())
+      .map(([group, count]) => `${count} phiếu ${group}`)
+      .join(', ');
+    documentDetails.push(`${todaySlips.length} phiếu kho, gồm ${breakdown}`);
+  }
+
+  if (todayKnittingExports.length > 0) {
+    const quantitiesByUnit = new Map<string, { good: number; defective: number }>();
+    todayKnittingExports.forEach(slip => {
+      const unit = slip.unit || 'sản phẩm';
+      const totals = quantitiesByUnit.get(unit) || { good: 0, defective: 0 };
+      totals.good += Number(slip.goodContractQuantity) || 0;
+      totals.defective += Number(slip.defectiveContractQuantity) || 0;
+      quantitiesByUnit.set(unit, totals);
+    });
+    const quantities = Array.from(quantitiesByUnit.entries())
+      .map(([unit, totals]) => `đạt ${totals.good.toLocaleString('vi-VN')} ${unit} và lỗi ${totals.defective.toLocaleString('vi-VN')} ${unit}`)
+      .join(', ');
+    documentDetails.push(`${todayKnittingExports.length} phiếu xuất hàng đan, ${quantities}`);
+  }
+
+  if (todayDefectiveImports.length > 0) {
+    const quantitiesByUnit = new Map<string, number>();
+    todayDefectiveImports.forEach(slip => {
+      const unit = slip.unit || 'sản phẩm';
+      quantitiesByUnit.set(unit, (quantitiesByUnit.get(unit) || 0) + (Number(slip.quantity) || 0));
+    });
+    const quantities = Array.from(quantitiesByUnit.entries())
+      .map(([unit, quantity]) => `${quantity.toLocaleString('vi-VN')} ${unit}`)
+      .join(', ');
+    documentDetails.push(`${todayDefectiveImports.length} phiếu nhập hàng lỗi, tổng ${quantities}`);
+  }
+
+  if (todayDeposits.length > 0) {
+    const total = todayDeposits.reduce((sum, slip) => sum + (Number(slip.amount) || 0), 0);
+    documentDetails.push(`${todayDeposits.length} phiếu thu tiền cọc, tổng ${total.toLocaleString('vi-VN')} đồng`);
+  }
+
+  if (todayExpenses.length > 0) {
+    const total = todayExpenses.reduce((sum, expense) => sum + (Number(expense.amount) || 0), 0);
+    documentDetails.push(`${todayExpenses.length} phiếu chi, tổng ${total.toLocaleString('vi-VN')} đồng`);
+  }
+
+  if (documentDetails.length > 0) {
+    sections.push(`Kho, chứng từ và tổ đan. ${documentDetails.join('. ')}.`);
+  }
+
+  if (todayMileageLogs.length > 0) {
+    const totalKm = todayMileageLogs.reduce((sum, log) => sum + (Number(log.totalKmRun) || 0), 0);
+    sections.push(`Nhật trình xe. Có ${todayMileageLogs.length} lượt ghi nhận, tổng quãng đường ${totalKm.toLocaleString('vi-VN')} ki lô mét.`);
+  }
+
+  if (sections.length === 0) {
+    return 'Chưa tìm thấy phiếu hoặc ghi nhận có ngày hôm nay trong dữ liệu phiên đã tải.';
+  }
+  return `Công việc đã ghi nhận hôm nay.\n\n${sections.join('\n\n')}`;
+};
+
+const getContractAnswer = (
+  contracts: ContractItem[],
+  contractNumber: string,
+  knittingExportSlips: ReturnType<typeof useApp>['knittingExportSlips'],
+  depositSlips: ReturnType<typeof useApp>['depositSlips'],
+  canViewKnittingProgress: boolean
+) => {
+  const target = normalize(contractNumber);
+  const matches = contracts.filter(contract => normalize(contract.contractNo) === target);
+  if (matches.length === 0) return `Không tìm thấy hợp đồng ${contractNumber} trong dữ liệu phiên đã tải.`;
+
+  return matches.map(contract => {
+    const isSubcontract = contract.contractType === 'SUB';
+    const quantity = Number(contract.quantity) || 0;
+    const progress: number | null = isSubcontract
+      ? (contract.receivedGoodsLogs || []).reduce((sum, log) => sum + (Number(log.quantity) || 0), 0)
+      : canViewKnittingProgress
+        ? knittingExportSlips
+        .filter(slip =>
+          (slip.companyBContractId !== undefined && String(slip.companyBContractId) === String(contract.id)) ||
+          normalize(slip.companyBContractNo || slip.parentContractNo) === target
+        )
+        .reduce((sum, slip) => sum + (Number(slip.goodContractQuantity) || 0), 0)
+        : null;
+    const deposits = depositSlips
+      .filter(slip => normalize(slip.contractNo) === target)
+      .reduce((sum, slip) => sum + (Number(slip.amount) || 0), 0);
+    const party = isSubcontract
+      ? contract.craftGroupLeader || 'Tổ đan chưa ghi tên'
+      : contract.companyName || contract.company || contract.partner || 'Công ty chưa ghi tên';
+    return [
+      `${isSubcontract ? 'Hợp đồng tổ đan' : 'Hợp đồng công ty'} ${contract.contractNo}`,
+      `${party} · ${contract.productCode || 'Chưa có mã hàng'}${contract.productName ? ` (${contract.productName})` : ''}`,
+      `Số lượng ${quantity.toLocaleString('vi-VN')} ${contract.unit || ''}${progress === null ? '' : `; ${isSubcontract ? 'đã nhận' : 'đã giao đạt'} ${progress.toLocaleString('vi-VN')} ${contract.unit || ''}`}`,
+      ...(progress === null ? ['Tiến độ giao hàng cần quyền xem báo cáo xuất hàng đan.'] : [`Còn thiếu ${Math.max(0, quantity - progress).toLocaleString('vi-VN')} ${contract.unit || ''}`]),
+      `Hạn giao ${contract.dueDate || 'chưa ghi nhận'}; trạng thái ${contract.isLiquidated ? 'đã thanh lý' : 'đang theo dõi'}`,
+      !isSubcontract && deposits > 0 ? `Đã ghi nhận cọc ${(deposits).toLocaleString('vi-VN')} đồng` : ''
+    ].filter(Boolean).join('. ');
+  }).join('\n');
+};
+
+const findContractNumber = (text: string, contracts: ContractItem[]) => {
+  const normalizedText = normalize(text);
+  return contracts.find(contract => {
+    const contractNo = normalize(contract.contractNo);
+    if (!contractNo) return false;
+    return new RegExp(`(?:^|\\s)${contractNo}(?=\\s|$)`, 'u').test(normalizedText);
+  })?.contractNo;
+};
+
+const getReportIntent = (normalizedCommand: string) =>
+  ['excel', 'xlsx', 'tai bao cao', 'xuat bao cao', 'tai file'].some(phrase => normalizedCommand.includes(phrase));
+
+const assistantReportChoicePrompt = 'Chưa rõ loại báo cáo cần tải. Hãy chọn hợp đồng công ty, hợp đồng tổ đan, NXT khung sơn, nhận hoặc xuất hàng đan, nhập hàng loại, NXT hàng đan và sửa khoán, NXT nguyên phụ liệu, danh mục, phiếu chi, doanh thu và chi phí, hoặc báo cáo tổng hợp.';
+
+const getAppOperationIntent = (normalizedCommand: string) =>
+  ['hoan thanh', 'xac nhan', 'dong y', 'huy', 'xoa', 'sua', 'cap nhat', 'mo ', 'chuyen den', 'vao trang', 'chon ', 'dien ', 'nhap ', 'xuat ', 'ghi nhan', 'thanh toan', 'luu ', 'tao ']
+    .some(phrase => normalizedCommand.includes(phrase));
+
+const getDailySummaryIntent = (normalizedCommand: string) =>
+  ['tom tat', 'nhac viec', 'viec can lam', 'cong viec hom nay', 'viec sap toi', 'hom nay co viec gi']
+    .some(phrase => normalizedCommand.includes(phrase));
+
+const getTodayWorkIntent = (normalizedCommand: string) =>
+  ['da lam', 'da thuc hien', 'cong viec trong ngay', 'hom nay lam gi', 'nhat ky hom nay']
+    .some(phrase => normalizedCommand.includes(phrase));
+
 export function GlobalVoiceProvider({ children }: { children: ReactNode }) {
+  const {
+    contracts = [],
+    slips = [],
+    depositSlips = [],
+    knittingExportSlips = [],
+    expenses = [],
+    defectiveGoodsImportSlips = [],
+    mileageLogs = [],
+    products = [],
+    materials = [],
+    expensesCat = [],
+    otherExpensesCat = []
+  } = useApp();
+  const { hasPermission } = useAuth();
+  const pendingReportTypeRef = useRef(false);
+  const pendingReportContextRef = useRef('');
+  const lastQueriedContractRef = useRef<string | null>(null);
   const fields = useAutoFieldScanner();
+  const assistantContracts = contracts.filter(contract =>
+    contract.contractType === 'SUB'
+      ? hasPermission('view_knitting_contracts')
+      : hasPermission('view_company_contracts')
+  );
+  const assistantSlips = hasPermission('view_frame_stock') ? slips : [];
+  const assistantKnittingExports = hasPermission('manage_knitting_exports') ? knittingExportSlips : [];
+  const assistantExpenses = hasPermission('view_expenses') ? expenses : [];
+  const assistantDeposits = hasPermission('view_company_contracts') ? depositSlips : [];
+  const assistantDefectiveGoodsImports = hasPermission('manage_knitting_receipts') ? defectiveGoodsImportSlips : [];
+  const assistantMileageLogs = hasPermission('view_vehicles') ? mileageLogs : [];
+  const assistantProducts = hasPermission('view_categories') || hasPermission('view_frame_stock') || hasPermission('manage_settings')
+    ? products
+    : [];
+  const assistantMaterials = hasPermission('view_material_stock') || hasPermission('view_categories')
+    ? materials
+    : [];
+  const assistantExpenseCategories = hasPermission('view_categories') || hasPermission('view_expenses')
+    ? expensesCat
+    : [];
+  const assistantOtherExpenseCategories = hasPermission('view_categories') || hasPermission('view_expenses')
+    ? otherExpensesCat
+    : [];
+  const assistantReportDefectiveImports = hasPermission('manage_settings') ? defectiveGoodsImportSlips : [];
+  const exportSelectedReport = useCallback((type: AssistantReportType, command = '') => {
+    const reportPermissions: Record<AssistantReportType, boolean> = {
+      contracts: hasPermission('view_company_contracts') || hasPermission('view_knitting_contracts'),
+      companyContracts: hasPermission('view_company_contracts'),
+      knittingContracts: hasPermission('view_knitting_contracts'),
+      frameStock: hasPermission('view_frame_stock'),
+      inventory: hasPermission('view_frame_stock'),
+      knitting: hasPermission('manage_knitting_exports'),
+      knittingMovements: hasPermission('manage_knitting_receipts') || hasPermission('manage_knitting_exports'),
+      defectiveImports: hasPermission('manage_settings'),
+      knittingStock: hasPermission('manage_settings'),
+      materialsStock: hasPermission('view_material_stock'),
+      categories: hasPermission('view_categories'),
+      expenses: hasPermission('view_expenses'),
+      cashflow: hasPermission('view_expenses') || hasPermission('view_company_contracts'),
+      revenueCosts: hasPermission('view_revenue'),
+      all: hasPermission('view_company_contracts') || hasPermission('view_knitting_contracts') ||
+        hasPermission('view_frame_stock') || hasPermission('manage_knitting_exports') ||
+        hasPermission('manage_knitting_receipts') || hasPermission('manage_settings') ||
+        hasPermission('view_material_stock') || hasPermission('view_categories') ||
+        hasPermission('view_expenses') || hasPermission('view_revenue')
+    };
+    if (!reportPermissions[type]) {
+      return Promise.resolve('Tài khoản hiện không có quyền xem dữ liệu của loại báo cáo này.');
+    }
+    return exportAssistantReport(type, {
+      contracts: assistantContracts,
+      slips: assistantSlips,
+      knittingExportSlips: assistantKnittingExports,
+      expenses: assistantExpenses,
+      depositSlips: assistantDeposits,
+      defectiveGoodsImportSlips: assistantReportDefectiveImports,
+      products: assistantProducts,
+      materials: assistantMaterials,
+      expensesCat: assistantExpenseCategories,
+      otherExpensesCat: assistantOtherExpenseCategories
+    }, command);
+  }, [
+    assistantContracts,
+    assistantDeposits,
+    assistantExpenseCategories,
+    assistantExpenses,
+    assistantKnittingExports,
+    assistantMaterials,
+    assistantOtherExpenseCategories,
+    assistantProducts,
+    assistantReportDefectiveImports,
+    assistantSlips,
+    hasPermission
+  ]);
+  const submitCommand = useCallback(async (commandText: string) => {
+    const transcript = commandText.trim();
+    if (!transcript) return 'Vui lòng nhập nội dung cần hỏi hoặc thao tác.';
+    const normalized = normalize(transcript);
+
+    if (pendingReportTypeRef.current) {
+      const selectedType: AssistantReportType | null = matchAssistantReportType(normalized);
+      if (!selectedType) {
+        return assistantReportChoicePrompt;
+      }
+      pendingReportTypeRef.current = false;
+      const reportCommand = `${pendingReportContextRef.current} ${normalized}`.trim();
+      pendingReportContextRef.current = '';
+      return exportSelectedReport(selectedType, reportCommand);
+    }
+
+    if (getReportIntent(normalized)) {
+      const selectedType = matchAssistantReportType(normalized);
+      if (!selectedType) {
+        pendingReportTypeRef.current = true;
+        pendingReportContextRef.current = transcript;
+        return assistantReportChoicePrompt;
+      }
+      return exportSelectedReport(selectedType, transcript);
+    }
+
+    if (getTodayWorkIntent(normalized)) {
+      return getTodayWorkSummary(
+        assistantSlips,
+        assistantKnittingExports,
+        assistantExpenses,
+        assistantDeposits,
+        assistantDefectiveGoodsImports,
+        assistantMileageLogs
+      );
+    }
+    if (getDailySummaryIntent(normalized)) {
+      const reminders = analyzeAiAssistant({
+        contracts: assistantContracts,
+        slips: assistantSlips,
+        depositSlips: assistantDeposits,
+        knittingExportSlips: assistantKnittingExports
+      });
+      if (reminders.length === 0) return 'Hôm nay chưa có việc cần chú ý theo dữ liệu phiên đã tải.';
+      const priorityLabels: Record<string, string> = {
+        urgent: 'Mức khẩn cấp',
+        upcoming: 'Mức cần nhắc, sắp tới hạn',
+        action: 'Mức cần xử lý',
+        monitoring: 'Mức sắp phát sinh'
+      };
+      return (['urgent', 'upcoming', 'action', 'monitoring'] as const)
+        .flatMap(group => {
+          const groupReminders = reminders.filter(reminder => reminder.group === group);
+          if (groupReminders.length === 0) return [];
+          return [`${priorityLabels[group]}. ${groupReminders.map(reminder => `${reminder.title}. ${reminder.detail}`).join('. ')}`];
+        })
+        .join('\n');
+    }
+
+    const runAppCommand = async () => {
+      const response = await runAllVoiceTasks(transcript);
+      window.dispatchEvent(new CustomEvent('erp:voice-command', { detail: transcript }));
+      return response;
+    };
+    if (getAppOperationIntent(normalized)) {
+      const operationResponse = await runAppCommand();
+      if (!operationResponse.startsWith('Chưa nhận ra lệnh')) return operationResponse;
+    }
+
+    const contractNumber = findContractNumber(transcript, assistantContracts);
+    if (contractNumber) {
+      lastQueriedContractRef.current = contractNumber;
+      return getContractAnswer(
+        assistantContracts,
+        contractNumber,
+        assistantKnittingExports,
+        assistantDeposits,
+        hasPermission('manage_knitting_exports')
+      );
+    }
+    const contractNumberInText = /\b\d{2,}[-/]\d{2,}\b/u.exec(transcript)?.[0];
+    if (contractNumberInText) {
+      lastQueriedContractRef.current = contractNumberInText;
+      return getContractAnswer(
+        assistantContracts,
+        contractNumberInText,
+        assistantKnittingExports,
+        assistantDeposits,
+        hasPermission('manage_knitting_exports')
+      );
+    }
+    if (
+      lastQueriedContractRef.current &&
+      ['han giao', 'so luong', 'tien do', 'da giao', 'da nhan', 'con thieu', 'cong ty', 'to dan', 'ma hang', 'tien coc', 'tinh trang']
+        .some(phrase => normalized.includes(phrase))
+    ) {
+      return getContractAnswer(
+        assistantContracts,
+        lastQueriedContractRef.current,
+        assistantKnittingExports,
+        assistantDeposits,
+        hasPermission('manage_knitting_exports')
+      );
+    }
+
+    return runAppCommand();
+  }, [
+    assistantContracts,
+    assistantDeposits,
+    assistantDefectiveGoodsImports,
+    assistantExpenses,
+    assistantKnittingExports,
+    assistantMileageLogs,
+    assistantSlips,
+    contracts,
+    depositSlips,
+    exportSelectedReport,
+    expenses,
+    hasPermission,
+    knittingExportSlips,
+    slips
+  ]);
   const handleTroLyCommand = useCallback(async (transcript: string) => {
-    const response = await runAllVoiceTasks(transcript);
-    window.dispatchEvent(new CustomEvent('erp:voice-command', { detail: transcript }));
-    return response;
-  }, []);
+    return submitCommand(transcript);
+  }, [submitCommand]);
   const handleLocalTranscript = useCallback((transcript: string) =>
     processAutoFieldVoiceCommand(transcript, fields), [fields]);
   const getUnrecognizedMessage = useCallback(() =>
@@ -112,13 +506,20 @@ export function GlobalVoiceProvider({ children }: { children: ReactNode }) {
         result: troLy.result,
         wakeWord: troLy.wakeWord,
         setWakeWord: troLy.setWakeWord,
-        toggle: troLy.toggle
+        toggle: troLy.toggle,
+        submitCommand
       }}
     >
       {children}
     </VoiceContext.Provider>
   );
 }
+
+export const useAssistantCommand = () => {
+  const context = useContext(VoiceContext);
+  if (!context) throw new Error('useAssistantCommand phải được sử dụng trong GlobalVoiceProvider.');
+  return context.submitCommand;
+};
 
 export function GlobalVoiceButton() {
   const voice = useContext(VoiceContext);

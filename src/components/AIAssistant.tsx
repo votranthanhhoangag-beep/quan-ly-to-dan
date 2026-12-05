@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type {
   AssistantDestination,
   AssistantReminder,
@@ -7,27 +7,38 @@ import type {
 
 const groupDetails: Record<AssistantReminderGroup, {
   title: string;
+  spokenTitle: string;
   color: string;
   backgroundColor: string;
   borderColor: string;
 }> = {
   urgent: {
-    title: 'Cần xử lý gấp',
+    title: 'Mức khẩn cấp · Thiếu hụt chặn tiến độ',
+    spokenTitle: 'Mức khẩn cấp',
     color: '#991b1b',
     backgroundColor: '#fef2f2',
     borderColor: '#fecaca'
   },
   upcoming: {
-    title: 'Sắp tới hạn',
+    title: 'Mức cần nhắc · Sắp tới hạn',
+    spokenTitle: 'Mức cần nhắc và sắp tới hạn',
     color: '#92400e',
     backgroundColor: '#fffbeb',
     borderColor: '#fde68a'
   },
-  coordination: {
-    title: 'Gợi ý điều phối',
+  action: {
+    title: 'Mức cần xử lý · Hàng đang tồn',
+    spokenTitle: 'Mức cần xử lý',
     color: '#1e40af',
     backgroundColor: '#eff6ff',
     borderColor: '#bfdbfe'
+  },
+  monitoring: {
+    title: 'Mức sắp phát sinh · Theo dõi',
+    spokenTitle: 'Mức sắp phát sinh',
+    color: '#475569',
+    backgroundColor: '#f1f5f9',
+    borderColor: '#cbd5e1'
   }
 };
 
@@ -41,6 +52,12 @@ interface AssistantNavigationProps {
   reminder: AssistantReminder;
   onNavigate: (reminder: AssistantReminder) => void;
   canNavigate: (destination: AssistantDestination) => boolean;
+}
+
+interface AssistantChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
 }
 
 function ReminderCard({ reminder, onNavigate, canNavigate }: AssistantNavigationProps) {
@@ -147,7 +164,7 @@ export function AssistantDashboardCard({
   const counts = reminders.reduce((result, reminder) => {
     result[reminder.group] += 1;
     return result;
-  }, { urgent: 0, upcoming: 0, coordination: 0 });
+  }, { urgent: 0, upcoming: 0, action: 0, monitoring: 0 });
 
   return (
     <section
@@ -169,7 +186,7 @@ export function AssistantDashboardCard({
         <p style={{ margin: '5px 0 0', color: '#475569', fontSize: '13px', lineHeight: 1.5 }}>
           {reminders.length === 0
             ? 'Hiện chưa phát hiện đầu việc cần chú ý.'
-            : `${counts.urgent} việc gấp · ${counts.upcoming} sắp tới hạn · ${counts.coordination} gợi ý điều phối`}
+            : `${counts.urgent} mức khẩn cấp · ${counts.upcoming} cần nhắc · ${counts.action} cần xử lý · ${counts.monitoring} theo dõi`}
         </p>
       </div>
       <button
@@ -196,22 +213,94 @@ export function AIAssistantPanel({
   reminders,
   onClose,
   onNavigate,
-  canNavigate
+  canNavigate,
+  onSendMessage
 }: {
   open: boolean;
   reminders: AssistantReminder[];
   onClose: () => void;
   onNavigate: (reminder: AssistantReminder) => void;
   canNavigate: (destination: AssistantDestination) => boolean;
+  onSendMessage: (message: string) => Promise<string>;
 }) {
+  const [activeSpeechId, setActiveSpeechId] = useState<string | null>(null);
+  const [speechError, setSpeechError] = useState('');
+  const [chatMessages, setChatMessages] = useState<AssistantChatMessage[]>([]);
+  const [chatDraft, setChatDraft] = useState('');
+  const [isSending, setIsSending] = useState(false);
+  const [autoReadResponses, setAutoReadResponses] = useState(false);
+  const utteranceRef = useRef<{ id: string; utterance: SpeechSynthesisUtterance } | null>(null);
+  const autoReadRef = useRef(false);
+  const messageFeedRef = useRef<HTMLDivElement | null>(null);
+  const messageCounterRef = useRef(0);
+  const stopReading = () => {
+    const activeUtterance = utteranceRef.current;
+    utteranceRef.current = null;
+    if (activeUtterance) window.speechSynthesis?.cancel();
+    setActiveSpeechId(null);
+  };
+  const speakText = (id: string, text: string) => {
+    const synthesis = window.speechSynthesis;
+    if (!synthesis) {
+      setSpeechError('Trình duyệt chưa hỗ trợ đọc nội dung bằng giọng nói.');
+      return;
+    }
+
+    stopReading();
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = 'vi-VN';
+    const vietnameseVoice = synthesis.getVoices().find(voice =>
+      voice.lang.toLocaleLowerCase('vi').startsWith('vi')
+    );
+    if (vietnameseVoice) utterance.voice = vietnameseVoice;
+    utterance.onstart = () => {
+      if (utteranceRef.current?.utterance === utterance) setActiveSpeechId(id);
+    };
+    utterance.onend = () => {
+      if (utteranceRef.current?.utterance !== utterance) return;
+      utteranceRef.current = null;
+      setActiveSpeechId(null);
+    };
+    utterance.onerror = () => {
+      if (utteranceRef.current?.utterance !== utterance) return;
+      utteranceRef.current = null;
+      setActiveSpeechId(null);
+      setSpeechError('Không thể phát nội dung đọc. Vui lòng thử nghe lại.');
+    };
+    utteranceRef.current = { id, utterance };
+    setSpeechError('');
+    setActiveSpeechId(id);
+    try {
+      synthesis.speak(utterance);
+    } catch (error) {
+      utteranceRef.current = null;
+      setActiveSpeechId(null);
+      setSpeechError(error instanceof Error
+        ? `Không thể phát nội dung đọc: ${error.message}`
+        : 'Không thể phát nội dung đọc. Vui lòng thử nghe lại.');
+    }
+  };
+  const closePanel = () => {
+    stopReading();
+    onClose();
+  };
+
   useEffect(() => {
     if (!open) return;
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
+      if (event.key === 'Escape') closePanel();
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [open, onClose]);
+  }, [open, closePanel]);
+
+  useEffect(() => () => {
+    if (utteranceRef.current) window.speechSynthesis?.cancel();
+  }, []);
+  useEffect(() => {
+    const feed = messageFeedRef.current;
+    if (feed) feed.scrollTop = feed.scrollHeight;
+  }, [chatMessages, isSending]);
 
   if (!open) return null;
 
@@ -219,13 +308,56 @@ export function AIAssistantPanel({
   const counts = reminders.reduce((result, reminder) => {
     result[reminder.group] += 1;
     return result;
-  }, { urgent: 0, upcoming: 0, coordination: 0 });
-  const sections: AssistantReminderGroup[] = ['urgent', 'upcoming', 'coordination'];
+  }, { urgent: 0, upcoming: 0, action: 0, monitoring: 0 });
+  const sections: AssistantReminderGroup[] = ['urgent', 'upcoming', 'action', 'monitoring'];
+  const readSummary = () => {
+    const spokenSections = sections.flatMap(group => {
+      const groupReminders = reminders.filter(reminder => reminder.group === group);
+      if (groupReminders.length === 0) return [];
+      const details = groupReminders.map(reminder => `${reminder.title}. ${reminder.detail}`).join('. ');
+      return [`${groupDetails[group].spokenTitle}. ${details}`];
+    });
+    const text = spokenSections.join('. ') || 'Hôm nay chưa có việc cần chú ý.';
+    speakText('daily-summary', text);
+  };
+  const submitChatMessage = async (message: string) => {
+    const text = message.trim();
+    if (!text || isSending) return;
+    messageCounterRef.current += 1;
+    const userMessageId = `user-${messageCounterRef.current}`;
+    const assistantMessageId = `assistant-${messageCounterRef.current}`;
+    setChatMessages(current => [...current, { id: userMessageId, role: 'user', text }]);
+    setChatDraft('');
+    setIsSending(true);
+    try {
+      const response = await onSendMessage(text);
+      setChatMessages(current => [...current, { id: assistantMessageId, role: 'assistant', text: response }]);
+      if (autoReadRef.current) speakText(assistantMessageId, response);
+    } catch (error) {
+      const response = error instanceof Error
+        ? `Không thể xử lý tin nhắn: ${error.message}`
+        : 'Không thể xử lý tin nhắn. Vui lòng thử lại.';
+      setChatMessages(current => [...current, { id: assistantMessageId, role: 'assistant', text: response }]);
+      if (autoReadRef.current) speakText(assistantMessageId, response);
+    } finally {
+      setIsSending(false);
+    }
+  };
+  const handleChatSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    void submitChatMessage(chatDraft);
+  };
+  const toggleAutoRead = () => {
+    const nextValue = !autoReadResponses;
+    autoReadRef.current = nextValue;
+    setAutoReadResponses(nextValue);
+    if (!nextValue) stopReading();
+  };
 
   return (
     <div
       role="presentation"
-      onClick={onClose}
+      onClick={closePanel}
       style={{
         position: 'fixed',
         inset: 0,
@@ -260,12 +392,12 @@ export function AIAssistantPanel({
               <p style={{ margin: '8px 0 0', color: '#cbd5e1', fontSize: '13px' }}>
                 {greetingForHour(now.getHours())}. {reminders.length === 0
                   ? 'Các dữ liệu hiện có chưa cho thấy đầu việc cần chú ý.'
-                  : `Đang có ${reminders.length} việc cần chú ý: ${counts.urgent} việc gấp, ${counts.upcoming} hợp đồng sắp tới hạn và ${counts.coordination} gợi ý điều phối.`}
+                  : `Đang có ${reminders.length} việc cần chú ý: ${counts.urgent} mức khẩn cấp, ${counts.upcoming} cần nhắc, ${counts.action} cần xử lý và ${counts.monitoring} việc theo dõi.`}
               </p>
             </div>
             <button
               type="button"
-              onClick={onClose}
+              onClick={closePanel}
               aria-label="Đóng Trợ lý AI"
               style={{
                 flexShrink: 0,
@@ -283,7 +415,25 @@ export function AIAssistantPanel({
             </button>
           </div>
         </header>
-        <div style={{ padding: '14px', overflowY: 'auto', display: 'grid', alignContent: 'start', gap: '16px' }}>
+        <div style={{ minHeight: 0, flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+        <div style={{ minHeight: 0, flex: 1, padding: '14px', overflowY: 'auto', display: 'grid', alignContent: 'start', gap: '16px' }}>
+          <section aria-label="Đọc tóm tắt công việc" style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+            <button
+              type="button"
+              onClick={readSummary}
+              style={{ minHeight: '44px', padding: '8px 12px', border: 0, borderRadius: '7px', backgroundColor: '#1d4ed8', color: '#fff', fontWeight: 800, cursor: 'pointer' }}
+            >
+              Đọc lại
+            </button>
+            <button
+              type="button"
+              onClick={stopReading}
+              disabled={activeSpeechId !== 'daily-summary'}
+              style={{ minHeight: '44px', padding: '8px 12px', border: '1px solid #cbd5e1', borderRadius: '7px', backgroundColor: activeSpeechId === 'daily-summary' ? '#fff' : '#f1f5f9', color: '#334155', fontWeight: 700, cursor: activeSpeechId === 'daily-summary' ? 'pointer' : 'not-allowed' }}
+            >
+              Dừng đọc
+            </button>
+          </section>
           {sections.map(group => {
             const groupReminders = reminders.filter(reminder => reminder.group === group);
             if (groupReminders.length === 0) return null;
@@ -312,8 +462,77 @@ export function AIAssistantPanel({
             </p>
           )}
           <p style={{ margin: 0, color: '#64748b', fontSize: '11px', lineHeight: 1.5 }}>
-            Phân tích trực tiếp trên dữ liệu đã tải; không dùng API bên ngoài. Nhắc cọc chỉ xuất hiện khi chưa ghi nhận khoản cọc, vì hệ thống chưa lưu hạn mức cọc mục tiêu riêng.
+            Phân tích trực tiếp từ dữ liệu phiên đã tải; không phát sinh request riêng. Nhắc cọc chỉ xuất hiện khi chưa ghi nhận khoản cọc, vì hệ thống chưa lưu hạn mức cọc mục tiêu riêng.
           </p>
+        </div>
+        <section aria-label="Chat với Trợ lý AI" style={{ flexShrink: 0, padding: '12px 14px max(12px, env(safe-area-inset-bottom))', borderTop: '1px solid #cbd5e1', backgroundColor: '#fff' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', marginBottom: '8px' }}>
+            <h3 style={{ margin: 0, color: '#0f172a', fontSize: '14px' }}>Hỏi Trợ lý AI</h3>
+            <button
+              type="button"
+              onClick={toggleAutoRead}
+              aria-pressed={autoReadResponses}
+              style={{ minHeight: '44px', padding: '7px 10px', border: '1px solid #cbd5e1', borderRadius: '7px', backgroundColor: autoReadResponses ? '#eff6ff' : '#fff', color: '#1e40af', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
+            >
+              Tự đọc: {autoReadResponses ? 'Bật' : 'Tắt'}
+            </button>
+          </div>
+          <div
+            ref={messageFeedRef}
+            role="log"
+            aria-label="Lịch sử chat Trợ lý AI"
+            aria-live="polite"
+            style={{ maxHeight: 'min(30vh, 220px)', minHeight: '64px', overflowY: 'auto', display: 'grid', alignContent: 'start', gap: '8px', padding: '8px', border: '1px solid #e2e8f0', borderRadius: '8px', backgroundColor: '#f8fafc' }}
+          >
+            {chatMessages.length === 0 && (
+              <p style={{ margin: 0, color: '#475569', fontSize: '13px', lineHeight: 1.5 }}>
+                Nhập mã hợp đồng, hỏi tóm tắt công việc, xem việc đã làm hôm nay, tải báo cáo Excel hoặc gõ lệnh thao tác.
+              </p>
+            )}
+            {chatMessages.map(message => {
+              const isActive = activeSpeechId === message.id;
+              return (
+                <div key={message.id} style={{ display: 'flex', justifyContent: message.role === 'user' ? 'flex-end' : 'flex-start' }}>
+                  <div style={{ maxWidth: '94%', padding: '9px 11px', borderRadius: '10px', backgroundColor: message.role === 'user' ? '#dbeafe' : '#fff', color: '#1e293b', overflowWrap: 'anywhere' }}>
+                    <p style={{ margin: 0, fontSize: '13px', lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>{message.text}</p>
+                    {message.role === 'assistant' && (
+                      <button
+                        type="button"
+                        onClick={() => isActive ? stopReading() : speakText(message.id, message.text)}
+                        aria-pressed={isActive}
+                        style={{ minHeight: '44px', marginTop: '4px', padding: '6px 9px', border: '1px solid #cbd5e1', borderRadius: '6px', backgroundColor: '#fff', color: '#334155', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
+                      >
+                        {isActive ? 'Dừng đọc' : 'Nghe lại'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+            {isSending && <p role="status" style={{ margin: 0, color: '#475569', fontSize: '13px' }}>Đang xử lý yêu cầu…</p>}
+          </div>
+          {speechError && <p role="status" style={{ margin: '6px 0', color: '#b91c1c', fontSize: '12px' }}>{speechError}</p>}
+          <form onSubmit={handleChatSubmit} style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', gap: '8px', marginTop: '8px' }}>
+            <input
+              type="text"
+              value={chatDraft}
+              onChange={event => setChatDraft(event.target.value)}
+              placeholder="Nhập tin nhắn…"
+              aria-label="Tin nhắn gửi Trợ lý AI"
+              data-voice-ignore="true"
+              disabled={isSending}
+              style={{ width: '100%', minWidth: 0, minHeight: '48px', boxSizing: 'border-box', padding: '10px 12px', border: '1px solid #94a3b8', borderRadius: '8px', color: '#0f172a', fontSize: '16px' }}
+            />
+            <button
+              type="submit"
+              disabled={isSending || !chatDraft.trim()}
+              style={{ minWidth: '76px', minHeight: '48px', padding: '10px 14px', border: 0, borderRadius: '8px', backgroundColor: isSending || !chatDraft.trim() ? '#94a3b8' : '#1d4ed8', color: '#fff', fontWeight: 800, cursor: isSending || !chatDraft.trim() ? 'not-allowed' : 'pointer' }}
+            >
+              {isSending ? 'Đang gửi' : 'Gửi'}
+            </button>
+          </form>
+          <p style={{ margin: '6px 0 0', color: '#64748b', fontSize: '11px' }}>Enter để gửi · Câu trả lời dùng dữ liệu phiên hiện tại, không tải lại từ máy chủ.</p>
+        </section>
         </div>
       </aside>
     </div>

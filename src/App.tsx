@@ -30,7 +30,11 @@ import { ProtectedRoute } from './components/ProtectedRoute';
 import Unauthorized from './pages/Unauthorized';
 import Register from './pages/Register';
 import { analyzeAiAssistant } from './utils/aiAssistantAnalyzer';
-import { GlobalVoiceButton, GlobalVoiceProvider } from './components/GlobalVoiceProvider';
+import {
+  GlobalVoiceButton,
+  GlobalVoiceProvider,
+  useAssistantCommand
+} from './components/GlobalVoiceProvider';
 
 type MenuItem = { id: string; label: string; permission: Permission };
 
@@ -288,6 +292,7 @@ function AppContent({ initialTab }: { initialTab: string }) {
     depositSlips = [],
     knittingExportSlips = []
   } = useApp();
+  const submitAssistantCommand = useAssistantCommand();
   const { user, hasPermission, signOut } = useAuth();
   const navigate = useNavigate();
   const [syncNotice, setSyncNotice] = useState<{ status: string; message: string } | null>(
@@ -629,6 +634,7 @@ function AppContent({ initialTab }: { initialTab: string }) {
           onClose={() => setIsAssistantOpen(false)}
           onNavigate={openAssistantReminder}
           canNavigate={canNavigateToAssistantDestination}
+          onSendMessage={submitAssistantCommand}
         />
       </div>
   );
