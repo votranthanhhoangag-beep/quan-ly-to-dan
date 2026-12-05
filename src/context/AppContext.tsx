@@ -244,6 +244,7 @@ export interface ContractItem {
   unitPrice: number;
   totalAmount: number;
   requiredDeposit: number;
+  noDeposit?: boolean;
   depositDate?: string;
   depositReceivedAt?: string;
   dueDate?: string;
@@ -360,6 +361,7 @@ export interface KnittingExportSlip {
     sourceReceiptId: string;
     quantityPieces: number;
   }>;
+  itemTypeOption?: 'BO' | 'CAI' | 'CA_HAI';
   parentContractNo: string;
   parentCompanyName: string;
   companyBContractId?: number | string;
@@ -378,6 +380,8 @@ export interface KnittingExportSlip {
   defectiveContractQuantity: number;
   is_graded?: boolean;
   totalExportedPieces?: number;
+  totalExportedQuantity?: number;
+  totalExportedUnit?: 'Bộ' | 'Cái';
   receivingDriver?: string;
   note: string;
   attachments?: Array<{

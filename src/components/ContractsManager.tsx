@@ -157,6 +157,14 @@ interface DepositLog {
   method: 'TIEN_MAT' | 'CHUYEN_KHOAN';
 }
 
+interface InvestmentEntry {
+  id: string;
+  date: string;
+  amount: number;
+  contributor: string;
+  note: string;
+}
+
 interface SubContractSlipData {
   parentContractNo: string;
   productCode: string;
@@ -406,9 +414,18 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
     setRequiredDeposit(rawVal);
   };
 
-  const [activeTab, setActiveTab] = useState<'PARENT' | 'SUB' | 'REVISION' | 'FRAME_MGMT' | 'DEPOSIT_TRACKING'>(isWarehouseUser ? 'SUB' : 'PARENT');
+  const [activeTab, setActiveTab] = useState<'PARENT' | 'SUB' | 'REVISION' | 'FRAME_MGMT' | 'DEPOSIT_TRACKING' | 'INVESTMENT'>(isWarehouseUser ? 'SUB' : 'PARENT');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const submissionLock = useRef(false);
+  const [investmentEntries, setInvestmentEntries] = useState<InvestmentEntry[]>([]);
+  const [investmentDate, setInvestmentDate] = useState(minDateString);
+  const [investmentAmount, setInvestmentAmount] = useState('');
+  const [investmentContributor, setInvestmentContributor] = useState('Huỳnh Minh Khánh');
+  const [investmentNote, setInvestmentNote] = useState('');
+  const [investmentFromDate, setInvestmentFromDate] = useState('');
+  const [investmentToDate, setInvestmentToDate] = useState('');
+  const [editingInvestmentId, setEditingInvestmentId] = useState<string | null>(null);
+  const [investmentError, setInvestmentError] = useState('');
   const { formDraftProps, clearDraft } = usePersistentFormDraft(
     `contracts-${activeTab === 'SUB' ? 'sub' : 'parent'}`
   );
@@ -434,6 +451,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
   const [companyName, setCompanyName] = useState<string>('');
   const [parentContractNo, setParentContractNo] = useState<string>('');
   const [depositDateParent, setDepositDateParent] = useState<string>(minDateString);
+  const [noDepositParent, setNoDepositParent] = useState(false);
   const [companyVatRatePercent, setCompanyVatRatePercent] = useState('');
   const [parentAdditionalLines, setParentAdditionalLines] = useState<AdditionalProductLineDraft[]>([]);
   const depositInputRef = useRef<HTMLInputElement>(null);
@@ -634,7 +652,8 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
   const parentTotalAmount = Math.round(parentBaseAmount *
     (1 + Math.max(0, Number(companyVatRatePercent) || 0) / 100));
   const parentDepositNum = Number(requiredDeposit) || 0;
-  const parentRemainingAmount = Math.max(0, parentTotalAmount - parentDepositNum);
+  const effectiveParentDeposit = noDepositParent ? 0 : parentDepositNum;
+  const parentRemainingAmount = Math.max(0, parentTotalAmount - effectiveParentDeposit);
   const parentMaterialTotals = useMemo(() => {
     const totals = new Map<string, { name: string; unit: string; quantity: number; amount: number }>();
     const addMaterial = (name: string, unit: string, quantity: number, amount: number, identity: string) => {
@@ -1335,6 +1354,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
     setPhone('');
     setZalo('');
     setRequiredDeposit('');
+    setNoDepositParent(false);
     setDepositMethod('TIEN_MAT');
     setDepositDateParent(minDateString);
     setCompanyVatRatePercent('');
@@ -1719,6 +1739,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
       }));
     if (item.contractType === 'SUB') {
       setActiveTab('SUB');
+      setNoDepositParent(false);
       setSelectedParentNo(item.parentContractNo || '');
       setCraftGroupLeader(item.craftGroupLeader || '');
       setProductCode(item.productCode || '');
@@ -1760,6 +1781,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
       if (Array.isArray(item.exportLogs)) setExportLogs(item.exportLogs);
     } else {
       setActiveTab('PARENT');
+      setNoDepositParent(groupItems.some((contract: any) => contract.noDeposit === true));
       setCompanyName(item.companyName || item.company || '');
       setParentContractNo(item.contractNo);
       setParentAdditionalLines(additionalLines);
@@ -1940,6 +1962,111 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
     setSearchKeyword('');
     setContractFromDate('');
     setContractToDate('');
+  };
+
+  const filteredInvestmentEntries = useMemo(() => investmentEntries
+    .filter(entry =>
+      (!investmentFromDate || entry.date >= investmentFromDate) &&
+      (!investmentToDate || entry.date <= investmentToDate)
+    )
+    .sort((first, second) => second.date.localeCompare(first.date)), [
+      investmentEntries,
+      investmentFromDate,
+      investmentToDate
+    ]);
+  const filteredInvestmentTotal = filteredInvestmentEntries.reduce((sum, entry) => sum + entry.amount, 0);
+
+  const resetInvestmentForm = () => {
+    setInvestmentDate(minDateString);
+    setInvestmentAmount('');
+    setInvestmentContributor('Huỳnh Minh Khánh');
+    setInvestmentNote('');
+    setEditingInvestmentId(null);
+    setInvestmentError('');
+  };
+
+  const handleSaveInvestment = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const amount = Number(investmentAmount);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(investmentDate) ||
+      Number.isNaN(new Date(`${investmentDate}T00:00:00`).getTime())) {
+      setInvestmentError('Vui lòng chọn ngày góp vốn hợp lệ.');
+      return;
+    }
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setInvestmentError('Số tiền góp vốn phải lớn hơn 0.');
+      return;
+    }
+    if (!investmentContributor.trim()) {
+      setInvestmentError('Vui lòng nhập người góp vốn.');
+      return;
+    }
+
+    const entry: InvestmentEntry = {
+      id: editingInvestmentId || createUniqueId('investment-'),
+      date: investmentDate,
+      amount,
+      contributor: investmentContributor.trim(),
+      note: investmentNote.trim()
+    };
+    setInvestmentEntries(current => editingInvestmentId
+      ? current.map(item => item.id === editingInvestmentId ? entry : item)
+      : [entry, ...current]);
+    resetInvestmentForm();
+  };
+
+  const startEditInvestment = (entry: InvestmentEntry) => {
+    setInvestmentDate(entry.date);
+    setInvestmentAmount(String(entry.amount));
+    setInvestmentContributor(entry.contributor);
+    setInvestmentNote(entry.note);
+    setEditingInvestmentId(entry.id);
+    setInvestmentError('');
+  };
+
+  const deleteInvestmentEntry = (entry: InvestmentEntry) => {
+    if (!window.confirm(`Xóa bản ghi góp vốn ngày ${formatDateVN(entry.date)} của ${entry.contributor}?`)) return;
+    setInvestmentEntries(current => current.filter(item => item.id !== entry.id));
+    if (editingInvestmentId === entry.id) resetInvestmentForm();
+  };
+
+  const handleExportInvestments = () => {
+    const exportTable = document.createElement('table');
+    const headers = ['Ngày góp vốn', 'Số tiền (VNĐ)', 'Người góp', 'Ghi chú'];
+    const headerRow = exportTable.createTHead().insertRow();
+    headers.forEach(header => {
+      headerRow.insertCell().textContent = header;
+    });
+
+    const body = exportTable.createTBody();
+    filteredInvestmentEntries.forEach(entry => {
+      const row = body.insertRow();
+      [
+        formatDateVN(entry.date),
+        formatCurrency(entry.amount),
+        entry.contributor,
+        entry.note || '—'
+      ].forEach(value => {
+        row.insertCell().textContent = value;
+      });
+    });
+
+    const totalRow = exportTable.createTFoot().insertRow();
+    totalRow.insertCell().textContent = 'Tổng vốn đầu tư';
+    const totalCell = totalRow.insertCell();
+    totalCell.textContent = `${formatCurrency(filteredInvestmentTotal)} VNĐ`;
+    totalRow.insertCell();
+    totalRow.insertCell();
+
+    void exportTableToExcel({
+      fileNamePrefix: 'Von_Dau_Tu',
+      sheetName: 'Von_Dau_Tu',
+      table: exportTable,
+      filters: {
+        TuNgay: investmentFromDate,
+        DenNgay: investmentToDate
+      }
+    });
   };
 
   const handleExportContracts = () => {
@@ -2209,6 +2336,9 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
         <button type="button" onClick={() => { resetForm(); setActiveTab('DEPOSIT_TRACKING'); }} style={{ padding: '8px 16px', fontWeight: 'bold', fontSize: '13px', borderRadius: '6px', border: 'none', cursor: 'pointer', backgroundColor: activeTab === 'DEPOSIT_TRACKING' ? '#059669' : '#f1f5f9', color: activeTab === 'DEPOSIT_TRACKING' ? '#ffffff' : '#475569' }}>
           💰 5. Bảng Theo Dõi Nhận &amp; Chi Cọc
         </button>
+        <button type="button" onClick={() => setActiveTab('INVESTMENT')} style={{ padding: '8px 16px', fontWeight: 'bold', fontSize: '13px', borderRadius: '6px', border: 'none', cursor: 'pointer', backgroundColor: activeTab === 'INVESTMENT' ? '#b45309' : '#f1f5f9', color: activeTab === 'INVESTMENT' ? '#ffffff' : '#475569' }}>
+          💵 6. Vốn Đầu Tư
+        </button>
       </div>}
 
       {/* FORM 1: HĐ CTY */}
@@ -2246,11 +2376,11 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
           const previousGroupItems = contractItems.filter((item: any) =>
             String(item.contractGroupId || item.id) === contractGroupId
           );
-          const totalDeposit = depositNum;
+          const totalDeposit = effectiveParentDeposit;
           const totalLineBase = parentLines.reduce((sum, line) => sum + line.quantity * line.unitPrice, 0);
           const previousDeposit = Number(existingParent?.requiredDeposit) || 0;
-          const depositReceivedAt = depositNum > 0
-            ? depositNum > previousDeposit || !existingParent?.depositReceivedAt
+          const depositReceivedAt = effectiveParentDeposit > 0
+            ? effectiveParentDeposit > previousDeposit || !existingParent?.depositReceivedAt
               ? new Date().toISOString()
               : existingParent.depositReceivedAt
             : undefined;
@@ -2327,9 +2457,10 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
               unitPrice: line.unitPrice,
               totalAmount: lineBaseAmount,
               requiredDeposit: lineDeposit,
+              noDeposit: noDepositParent,
               depositReceivedAt,
               depositMethod,
-              depositDate: depositDateParent,
+              depositDate: noDepositParent ? undefined : depositDateParent,
               remainingPayment: Math.max(0, lineBaseAmount * (1 + (Number(companyVatRatePercent) || 0) / 100) - lineDeposit),
               dueDate,
               vatRatePercent: Number(companyVatRatePercent) || 0,
@@ -2343,11 +2474,11 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
             savedGroup,
             previousGroupItems.filter((item: any) => !keptIds.has(String(item.id))).map((item: any) => item.id)
           );
-          if (!previousGroupItems.length && depositNum > 0) {
+          if (!previousGroupItems.length && effectiveParentDeposit > 0) {
             void logDailyAction({
               actionType: 'CREATE_RECEIPT',
               title: `Thu tiền cọc hợp đồng ${parentContractNo}`,
-              description: `Đã ghi nhận ${depositNum.toLocaleString('vi-VN')} đ tiền cọc${companyName ? ` từ ${companyName}` : ''}.`,
+              description: `Đã ghi nhận ${effectiveParentDeposit.toLocaleString('vi-VN')} đ tiền cọc${companyName ? ` từ ${companyName}` : ''}.`,
               referenceId: savedGroup[0].id
             }).catch(error => console.error('Đã lưu hợp đồng nhưng không thể ghi nhật ký phiếu thu:', error));
           }
@@ -2544,25 +2675,40 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
             </div>
 
             <div style={{ backgroundColor: '#fef2f2', padding: '10px', borderRadius: '6px', border: '1px solid #fca5a5' }}>
-              <label style={{ display: 'block', fontSize: '13px', fontWeight: 'bold', marginBottom: '6px', color: '#dc2626' }}>💰 Tiền Cọc Cty (VNĐ):</label>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '6px' }}>
+                <label style={{ fontSize: '13px', fontWeight: 'bold', color: '#dc2626' }}>💰 Tiền Cọc Cty (VNĐ):</label>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', color: '#7f1d1d', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={noDepositParent}
+                    onChange={event => {
+                      const noDeposit = event.target.checked;
+                      setNoDepositParent(noDeposit);
+                      setRequiredDeposit(noDeposit ? '0' : '');
+                    }}
+                  />
+                  Không nhận cọc
+                </label>
+              </div>
               <input
                 type="text"
                 ref={depositInputRef}
                 inputMode="decimal"
                 pattern="[0-9.,]*"
                 placeholder="VD: 500,000"
-                value={depositNum > 0 ? depositNum.toLocaleString('vi-VN') : requiredDeposit}
+                value={noDepositParent ? '0' : depositNum > 0 ? depositNum.toLocaleString('vi-VN') : requiredDeposit}
                 onChange={handleDepositChange}
+                disabled={noDepositParent}
                 style={{ width: '100%', padding: '8px', borderRadius: '6px', border: '1px solid #f87171', fontSize: '14px', fontWeight: 'bold', color: '#dc2626', backgroundColor: '#fff', boxSizing: 'border-box' }}
               />
-              <div style={{ display: 'flex', gap: '10px', marginTop: '6px', fontSize: '12px' }}>
+              {!noDepositParent && <div style={{ display: 'flex', gap: '10px', marginTop: '6px', fontSize: '12px' }}>
                 <label style={{ display: 'flex', alignItems: 'center', gap: '4px', cursor: 'pointer' }}>
                   <input type="radio" name="depositMethodParent" checked={depositMethod === 'TIEN_MAT'} onChange={() => setDepositMethod('TIEN_MAT')} /> Tiền mặt
                 </label>
                 <label style={{ display: 'flex', alignItems: 'center', gap: '4px', cursor: 'pointer' }}>
                   <input type="radio" name="depositMethodParent" checked={depositMethod === 'CHUYEN_KHOAN'} onChange={() => setDepositMethod('CHUYEN_KHOAN')} /> Chuyển khoản
                 </label>
-              </div>
+              </div>}
             </div>
 
             <div>
@@ -2575,7 +2721,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
               />
             </div>
 
-            <div>
+            {!noDepositParent && <div>
               <label style={{ display: 'block', fontSize: '13px', fontWeight: 'bold', marginBottom: '6px', color: '#047857' }}>📅 Ngày Nhận Cọc:</label>
               <input
                 type="date"
@@ -2583,7 +2729,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                 onChange={e => setDepositDateParent(e.target.value)}
                 style={{ width: '100%', padding: '8px', border: '1px solid #10b981', borderRadius: '6px', fontWeight: 'bold', color: '#047857', backgroundColor: '#fff', boxSizing: 'border-box' }}
               />
-            </div>
+            </div>}
 
             <div>
               <label style={{ display: 'block', fontSize: '13px', fontWeight: '600', marginBottom: '6px' }}>Hạn Đan ({formatDateVN(dueDate)}):</label>
@@ -4092,6 +4238,144 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                   <td className="whitespace-nowrap" style={{ padding: '12px', color: depositTrackingTotals.income - depositTrackingTotals.expense < 0 ? '#b91c1c' : '#047857', whiteSpace: 'nowrap' }}>
                     Còn Lại: {formatCurrency(depositTrackingTotals.income - depositTrackingTotals.expense)} VNĐ
                   </td>
+                </tr>
+              </tfoot>
+            </ExcelExportTable>
+          </div>
+        </section>
+      )}
+
+      {activeTab === 'INVESTMENT' && (
+        <section style={{ padding: '20px', borderRadius: '8px', border: '1px solid #fcd34d', backgroundColor: '#fffbeb' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px', flexWrap: 'wrap', marginBottom: '16px' }}>
+            <div>
+              <h3 style={{ margin: '0 0 6px', color: '#92400e', fontSize: '18px', fontWeight: '800' }}>Vốn Đầu Tư</h3>
+              <p style={{ margin: 0, color: '#57534e', fontSize: '13px' }}>Danh sách và số liệu được giữ trong state của phiên hiện tại.</p>
+            </div>
+            <div style={{ color: '#78350f', fontSize: '14px', fontWeight: 800 }}>
+              Tổng theo khoảng lọc: {formatCurrency(filteredInvestmentTotal)} VNĐ
+              <span style={{ marginLeft: '10px', color: '#78716c', fontSize: '12px', fontWeight: 600 }}>
+                {filteredInvestmentEntries.length} bản ghi
+              </span>
+            </div>
+          </div>
+
+          {hasPermission('manage_contracts') && (
+            <form onSubmit={handleSaveInvestment} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '12px', alignItems: 'end', padding: '14px', marginBottom: '16px', border: '1px solid #fde68a', borderRadius: '8px', backgroundColor: '#fff' }}>
+              <label style={{ display: 'grid', gap: '5px', color: '#44403c', fontSize: '12px', fontWeight: 700 }}>
+                Ngày tháng năm
+                <input
+                  type="date"
+                  required
+                  value={investmentDate}
+                  onChange={event => setInvestmentDate(event.target.value)}
+                  style={{ width: '100%', boxSizing: 'border-box', padding: '9px 10px', border: '1px solid #cbd5e1', borderRadius: '6px' }}
+                />
+              </label>
+              <label style={{ display: 'grid', gap: '5px', color: '#44403c', fontSize: '12px', fontWeight: 700 }}>
+                Số tiền góp (VNĐ)
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  pattern="[0-9.,]*"
+                  required
+                  value={investmentAmount ? formatCurrency(investmentAmount) : ''}
+                  onChange={event => setInvestmentAmount(event.target.value.replace(/\D/g, ''))}
+                  placeholder="Nhập số tiền..."
+                  style={{ width: '100%', boxSizing: 'border-box', padding: '9px 10px', border: '1px solid #cbd5e1', borderRadius: '6px' }}
+                />
+              </label>
+              <label style={{ display: 'grid', gap: '5px', color: '#44403c', fontSize: '12px', fontWeight: 700 }}>
+                Người góp
+                <input
+                  type="text"
+                  required
+                  value={investmentContributor}
+                  onChange={event => setInvestmentContributor(event.target.value)}
+                  style={{ width: '100%', boxSizing: 'border-box', padding: '9px 10px', border: '1px solid #cbd5e1', borderRadius: '6px' }}
+                />
+              </label>
+              <label style={{ display: 'grid', gap: '5px', color: '#44403c', fontSize: '12px', fontWeight: 700 }}>
+                Ghi chú
+                <input
+                  type="text"
+                  value={investmentNote}
+                  onChange={event => setInvestmentNote(event.target.value)}
+                  placeholder="Ghi chú (không bắt buộc)"
+                  style={{ width: '100%', boxSizing: 'border-box', padding: '9px 10px', border: '1px solid #cbd5e1', borderRadius: '6px' }}
+                />
+              </label>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', gridColumn: '1 / -1' }}>
+                <button type="submit" style={{ padding: '9px 14px', border: 'none', borderRadius: '6px', backgroundColor: '#b45309', color: '#fff', fontWeight: 700, cursor: 'pointer' }}>
+                  {editingInvestmentId ? 'Lưu thay đổi' : 'Thêm vốn đầu tư'}
+                </button>
+                {editingInvestmentId && (
+                  <button type="button" onClick={resetInvestmentForm} style={{ padding: '9px 14px', border: '1px solid #cbd5e1', borderRadius: '6px', backgroundColor: '#fff', color: '#334155', fontWeight: 700, cursor: 'pointer' }}>
+                    Hủy sửa
+                  </button>
+                )}
+              </div>
+              {investmentError && <p role="alert" style={{ gridColumn: '1 / -1', margin: 0, color: '#b91c1c', fontSize: '13px', fontWeight: 700 }}>{investmentError}</p>}
+            </form>
+          )}
+
+          <div style={{ display: 'flex', alignItems: 'end', gap: '10px', flexWrap: 'wrap', marginBottom: '12px' }}>
+            <label style={{ display: 'grid', gap: '4px', color: '#57534e', fontSize: '11px', fontWeight: 700 }}>
+              Từ ngày
+              <input type="date" value={investmentFromDate} onChange={event => setInvestmentFromDate(event.target.value)} style={{ padding: '7px 8px', border: '1px solid #cbd5e1', borderRadius: '6px', backgroundColor: '#fff' }} />
+            </label>
+            <label style={{ display: 'grid', gap: '4px', color: '#57534e', fontSize: '11px', fontWeight: 700 }}>
+              Đến ngày
+              <input type="date" value={investmentToDate} onChange={event => setInvestmentToDate(event.target.value)} style={{ padding: '7px 8px', border: '1px solid #cbd5e1', borderRadius: '6px', backgroundColor: '#fff' }} />
+            </label>
+            <button type="button" onClick={() => { setInvestmentFromDate(''); setInvestmentToDate(''); }} style={{ padding: '8px 12px', border: '1px solid #cbd5e1', borderRadius: '6px', backgroundColor: '#fff', color: '#334155', fontWeight: 700, cursor: 'pointer' }}>
+              Xóa lọc ngày
+            </button>
+            <button type="button" className="erp-excel-export-button" onClick={handleExportInvestments}>
+              Xuất Excel
+            </button>
+          </div>
+
+          <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch shadow-sm rounded-lg border border-gray-100 erp-table-scroll" style={{ overflowX: 'auto', backgroundColor: '#fff' }}>
+            <ExcelExportTable style={{ borderCollapse: 'collapse', textAlign: 'left', width: '100%' }} className="min-w-[700px] divide-y divide-gray-200 text-sm">
+              <thead style={{ backgroundColor: '#fef3c7', color: '#78350f' }}>
+                <tr>
+                  <th className="whitespace-nowrap" style={{ padding: '10px' }}>Ngày góp</th>
+                  <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right' }}>Số tiền (VNĐ)</th>
+                  <th className="whitespace-nowrap" style={{ padding: '10px' }}>Người góp</th>
+                  <th className="whitespace-nowrap" style={{ padding: '10px' }}>Ghi chú</th>
+                  {hasPermission('manage_contracts') && <th className="whitespace-nowrap" style={{ padding: '10px' }}>Thao tác</th>}
+                </tr>
+              </thead>
+              <tbody>
+                {filteredInvestmentEntries.length === 0 ? (
+                  <tr>
+                    <td className="whitespace-nowrap" colSpan={hasPermission('manage_contracts') ? 5 : 4} style={{ padding: '24px', textAlign: 'center', color: '#64748b' }}>
+                      {investmentEntries.length ? 'Không có bản ghi vốn đầu tư trong khoảng ngày đã chọn.' : 'Chưa có bản ghi vốn đầu tư trong phiên này.'}
+                    </td>
+                  </tr>
+                ) : filteredInvestmentEntries.map(entry => (
+                  <tr key={entry.id} style={{ borderTop: '1px solid #e2e8f0' }}>
+                    <td className="whitespace-nowrap" style={{ padding: '10px' }}>{formatDateVN(entry.date)}</td>
+                    <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right', color: '#047857', fontWeight: 800 }}>{formatCurrency(entry.amount)} VNĐ</td>
+                    <td className="whitespace-nowrap" style={{ padding: '10px' }}>{entry.contributor}</td>
+                    <td style={{ padding: '10px', whiteSpace: 'pre-wrap' }}>{entry.note || '—'}</td>
+                    {hasPermission('manage_contracts') && (
+                      <td className="whitespace-nowrap" style={{ padding: '10px' }}>
+                        <div style={{ display: 'flex', gap: '6px' }}>
+                          <button type="button" onClick={() => startEditInvestment(entry)} style={{ padding: '5px 8px', border: '1px solid #bfdbfe', borderRadius: '5px', backgroundColor: '#eff6ff', color: '#1d4ed8', fontWeight: 700, cursor: 'pointer' }}>Sửa</button>
+                          <button type="button" onClick={() => deleteInvestmentEntry(entry)} style={{ padding: '5px 8px', border: '1px solid #fecaca', borderRadius: '5px', backgroundColor: '#fef2f2', color: '#b91c1c', fontWeight: 700, cursor: 'pointer' }}>Xóa</button>
+                        </div>
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot style={{ backgroundColor: '#fffbeb', fontWeight: 800 }}>
+                <tr>
+                  <td className="whitespace-nowrap" style={{ padding: '11px' }}>Tổng cộng</td>
+                  <td className="whitespace-nowrap" style={{ padding: '11px', textAlign: 'right', color: '#047857' }}>{formatCurrency(filteredInvestmentTotal)} VNĐ</td>
+                  <td colSpan={hasPermission('manage_contracts') ? 3 : 2} style={{ padding: '11px', color: '#78716c' }}>{filteredInvestmentEntries.length} bản ghi trong khoảng lọc</td>
                 </tr>
               </tfoot>
             </ExcelExportTable>

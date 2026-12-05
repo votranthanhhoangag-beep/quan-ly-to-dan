@@ -137,25 +137,37 @@ function FrameReceiptDashboard({
     const total = Number(contract.quantity) || 0;
     return { contract, received, total, remaining: Math.max(0, total - received) };
   });
-  const visibleProgress = progress.filter(item => getContractReceivedDeposit(item.contract) <= 0);
+  const visibleProgress = progress.filter(item =>
+    !item.contract.noDeposit &&
+    item.total > 0 &&
+    getContractReceivedDeposit(item.contract) <= 0
+  );
   const completeContracts = visibleProgress.filter(item => item.total > 0 && item.remaining === 0);
   const incompleteContracts = visibleProgress.filter(item => item.remaining > 0);
+
+  if (visibleProgress.length === 0) return null;
 
   return (
     <div style={{ marginTop: '20px', padding: '18px', border: '1px solid #bae6fd', borderRadius: '10px', backgroundColor: '#f0f9ff' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '12px' }}>
         <h3 style={{ margin: 0, color: '#075985', fontSize: '16px' }}>📦 Tiến Độ Nhận Khung Sơn từ Cty</h3>
-        <button type="button" onClick={onOpenInventory} style={{ border: 0, borderRadius: '6px', padding: '8px 12px', backgroundColor: '#0284c7', color: '#fff', fontWeight: 'bold', cursor: 'pointer' }}>
-          Quản lý khung chưa nhận đủ
-        </button>
+        {incompleteContracts.length > 0 && (
+          <button type="button" onClick={onOpenInventory} style={{ border: 0, borderRadius: '6px', padding: '8px 12px', backgroundColor: '#0284c7', color: '#fff', fontWeight: 'bold', cursor: 'pointer' }}>
+            Quản lý khung chưa nhận đủ
+          </button>
+        )}
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '10px', marginBottom: '14px' }}>
-        <div style={{ padding: '12px', borderRadius: '8px', backgroundColor: '#fef2f2', color: '#991b1b', fontWeight: 'bold' }}>
-          ⚠️ Chưa nhận đủ khung: {incompleteContracts.length} hợp đồng chưa nhận cọc
-        </div>
-        <div style={{ padding: '12px', borderRadius: '8px', backgroundColor: '#f0fdf4', color: '#166534', fontWeight: 'bold' }}>
-          ✅ Đã nhận đủ khung, chưa nhận cọc: {completeContracts.length} hợp đồng
-        </div>
+        {incompleteContracts.length > 0 && (
+          <div style={{ padding: '12px', borderRadius: '8px', backgroundColor: '#fef2f2', color: '#991b1b', fontWeight: 'bold' }}>
+            ⚠️ Chưa nhận đủ khung: {incompleteContracts.length} hợp đồng chưa nhận cọc
+          </div>
+        )}
+        {completeContracts.length > 0 && (
+          <div style={{ padding: '12px', borderRadius: '8px', backgroundColor: '#f0fdf4', color: '#166534', fontWeight: 'bold' }}>
+            ✅ Đã nhận đủ khung, chưa nhận cọc: {completeContracts.length} hợp đồng
+          </div>
+        )}
       </div>
       <div style={{ display: 'grid', gap: '8px' }}>
         {completeContracts.map(({ contract }) => (
@@ -181,13 +193,6 @@ function FrameReceiptDashboard({
             - HĐ {contract.contractNo} - Mã {contract.productCode}: đã nhận {received.toLocaleString()}/{total.toLocaleString()}, còn thiếu {remaining.toLocaleString()} khung
           </button>
         ))}
-        {completeContracts.length === 0 && incompleteContracts.length === 0 && (
-          <div style={{ color: '#64748b' }}>
-            {progress.length === 0
-              ? 'Chưa có hợp đồng công ty để theo dõi nhận khung.'
-              : 'Không còn hợp đồng chưa nhận cọc để hiển thị.'}
-          </div>
-        )}
       </div>
     </div>
   );

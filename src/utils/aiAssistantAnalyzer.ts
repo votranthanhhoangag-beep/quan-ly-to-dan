@@ -318,6 +318,7 @@ export const analyzeAiAssistant = (
 
     if (
       !parent.isLiquidated &&
+      !parent.noDeposit &&
       getAmount(parent.totalAmount) > 0 &&
       getCompanyDepositAmount(parent, depositSlips) <= 0
     ) {

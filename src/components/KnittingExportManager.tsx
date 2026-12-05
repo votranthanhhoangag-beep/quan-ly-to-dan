@@ -159,9 +159,10 @@ const getContractQuantityFromInput = (
   bundles: number,
   sizeQuantities: Record<string, number>,
   sizeNames: string[],
-  isSetProduct: boolean
+  isSetProduct: boolean,
+  previousCounts: Record<string, number> = Object.fromEntries(sizeNames.map(size => [size, 0]))
 ) => isSetProduct
-  ? bundles + getCompleteSetsFromCounts(sizeQuantities, sizeNames)
+  ? bundles + getLooseSizeCounts(sizeQuantities, previousCounts, sizeNames).newlyCompletedSets
   : Object.values(sizeQuantities).reduce((sum, quantity) => sum + (Number(quantity) || 0), 0);
 
 const getLooseSizeCounts = (
@@ -302,7 +303,21 @@ const getSlipExportedPieces = (slip: KnittingExportSlip) =>
   Number(slip.totalExportedPieces) ||
   ((Number(slip.goodBundles) || 0) + (Number(slip.defectiveBundles) || 0)) * (Number(slip.piecesPerSet) || 1) +
   (Number(slip.goodPieces) || 0) + (Number(slip.defectivePieces) || 0);
-
+const getSlipDisplayedQuantity = (slip: KnittingExportSlip) => {
+  if (slip.is_graded !== false) {
+    return {
+      quantity: (Number(slip.goodContractQuantity) || 0) + (Number(slip.defectiveContractQuantity) || 0),
+      unit: slip.unit
+    };
+  }
+  if (slip.totalExportedQuantity !== undefined) {
+    return {
+      quantity: Number(slip.totalExportedQuantity) || 0,
+      unit: slip.totalExportedUnit || (slip.itemTypeOption === 'BO' ? 'Bộ' : 'Cái')
+    };
+  }
+  return { quantity: getSlipExportedPieces(slip), unit: 'Cái' as const };
+};
 const inputStyle = {
   width: '100%',
   boxSizing: 'border-box' as const,
@@ -515,6 +530,10 @@ export default function KnittingExportManager() {
   const selectedContract = selectedSource?.contract;
   const piecesPerSet = selectedContract ? getPiecesPerSet(selectedContract.productCode) : 1;
   const isSetProduct = piecesPerSet > 1;
+  const selectedItemTypeOption = selectedContract?.itemTypeOption || (isSetProduct ? 'BO' : 'CAI');
+  const isBundleOnlyFlow = isSetProduct && selectedItemTypeOption === 'BO';
+  const hasBundleInput = isSetProduct && selectedItemTypeOption !== 'CAI';
+  const hasPieceInput = !isSetProduct || selectedItemTypeOption !== 'BO';
   const parentContract = selectedContract
     ? contracts.find(contract =>
       contract.contractType !== 'SUB' &&
@@ -709,15 +728,22 @@ export default function KnittingExportManager() {
     const editSizeNames = getSizeNames(source.contract);
     const savedGoodSizes = normalizeSizeCounts(slip.goodSizeQuantities, editSizeNames);
     const savedDefectiveSizes = normalizeSizeCounts(slip.defectiveSizeQuantities, editSizeNames);
+    const legacyPhysicalQuantity = slip.totalExportedPieces ??
+      ((Number(slip.goodBundles) || 0) + (Number(slip.defectiveBundles) || 0)) * (Number(slip.piecesPerSet) || 1) +
+      (Number(slip.goodPieces) || 0) + (Number(slip.defectivePieces) || 0);
+    const editQuantity = slip.totalExportedQuantity ?? (slip.is_graded === false
+      ? source.contract.itemTypeOption === 'BO' ||
+        (!source.contract.itemTypeOption && getPiecesPerSet(source.contract.productCode) > 1)
+        ? legacyPhysicalQuantity / getPiecesPerSet(source.contract.productCode)
+        : legacyPhysicalQuantity
+      : (Number(slip.goodContractQuantity) || 0) + (Number(slip.defectiveContractQuantity) || 0));
     setSelectedSourceKeys(validSources.map(item => item.key));
     setDate(slip.date);
     setCompanyBContractNo(slip.companyBContractNo);
     setCompanyBContractId(slip.companyBContractId === undefined ? '' : String(slip.companyBContractId));
     setReceivingDriver(slip.receivingDriver || '');
     setIsGraded(slip.is_graded !== false);
-    setTotalExportedPieces(String(slip.totalExportedPieces ??
-      ((Number(slip.goodBundles) || 0) + (Number(slip.defectiveBundles) || 0)) * (Number(slip.piecesPerSet) || 1) +
-      (Number(slip.goodPieces) || 0) + (Number(slip.defectivePieces) || 0)));
+    setTotalExportedPieces(String(editQuantity));
     setGoodBundles(String(slip.goodBundles));
     setGoodSizeQuantities(Object.fromEntries(
       editSizeNames.map(size => [
@@ -747,30 +773,41 @@ export default function KnittingExportManager() {
       setError('Vui lòng chọn ít nhất một phiếu nhận hàng đan làm nguồn xuất.');
       return;
     }
-    const allSizeValues = [...Object.values(goodSizeQuantities), ...Object.values(defectiveSizeQuantities)];
-    const values = [goodBundles, defectiveBundles, ...allSizeValues].map(value => value.trim() ? Number(value) : 0);
+    const activeSizeValues = hasPieceInput
+      ? [...Object.values(goodSizeQuantities), ...Object.values(defectiveSizeQuantities)]
+      : [];
+    const values = [
+      ...(hasBundleInput ? [goodBundles, defectiveBundles] : []),
+      ...activeSizeValues
+    ].map(value => value.trim() ? Number(value) : 0);
     if (isGraded && values.some(value => !Number.isFinite(value) || value < 0)) {
       setError('Số lượng Đạt/Loại phải là số hợp lệ, không được âm.');
       return;
     }
-    const ungradedPieces = totalExportedPieces.trim() ? Number(totalExportedPieces) : 0;
-    if (!isGraded && (!Number.isFinite(ungradedPieces) || ungradedPieces <= 0)) {
-      setError('Vui lòng nhập tổng số cái thực tế đã giao khi chưa có kết quả kiểm định.');
+    const ungradedQuantity = totalExportedPieces.trim() ? Number(totalExportedPieces) : 0;
+    if (!isGraded && (!Number.isFinite(ungradedQuantity) || ungradedQuantity <= 0)) {
+      setError(`Vui lòng nhập tổng số ${isBundleOnlyFlow ? 'bộ' : 'cái'} thực tế đã giao khi chưa có kết quả kiểm định.`);
       return;
     }
-    const goodBundleCount = Number(goodBundles) || 0;
-    const defectiveBundleCount = Number(defectiveBundles) || 0;
-    const goodSizeCounts = Object.fromEntries(sizeNames.map(size => [size, Number(goodSizeQuantities[size]) || 0]));
-    const defectiveSizeCounts = Object.fromEntries(sizeNames.map(size => [size, Number(defectiveSizeQuantities[size]) || 0]));
+    const goodBundleCount = hasBundleInput ? Number(goodBundles) || 0 : 0;
+    const defectiveBundleCount = hasBundleInput ? Number(defectiveBundles) || 0 : 0;
+    const goodSizeCounts = Object.fromEntries(sizeNames.map(size => [
+      size,
+      hasPieceInput ? Number(goodSizeQuantities[size]) || 0 : 0
+    ]));
+    const defectiveSizeCounts = Object.fromEntries(sizeNames.map(size => [
+      size,
+      hasPieceInput ? Number(defectiveSizeQuantities[size]) || 0 : 0
+    ]));
     const goodPieceCount = Object.values(goodSizeCounts).reduce((sum, count) => sum + count, 0);
     const defectivePieceCount = Object.values(defectiveSizeCounts).reduce((sum, count) => sum + count, 0);
     const goodContractQuantity = isGraded
-      ? getContractQuantityFromInput(goodBundleCount, goodSizeCounts, sizeNames, isSetProduct)
+      ? getContractQuantityFromInput(goodBundleCount, goodSizeCounts, sizeNames, isSetProduct, goodPreviousSizeTotals)
       : 0;
     const defectiveContractQuantity = isGraded
-      ? getContractQuantityFromInput(defectiveBundleCount, defectiveSizeCounts, sizeNames, isSetProduct)
+      ? getContractQuantityFromInput(defectiveBundleCount, defectiveSizeCounts, sizeNames, isSetProduct, defectivePreviousSizeTotals)
       : 0;
-    if (isGraded && goodContractQuantity + defectiveContractQuantity <= 0) {
+    if (isGraded && goodBundleCount + defectiveBundleCount + goodPieceCount + defectivePieceCount <= 0) {
       setError('Nhập số lượng Hàng Đạt hoặc Hàng Loại lớn hơn 0.');
       return;
     }
@@ -784,7 +821,9 @@ export default function KnittingExportManager() {
       0
     );
     const gradedPhysicalPieces = (goodBundleCount + defectiveBundleCount) * setSizeCount + goodPieceCount + defectivePieceCount;
-    const currentPhysicalPieces = isGraded ? gradedPhysicalPieces : ungradedPieces;
+    const currentPhysicalPieces = isGraded
+      ? gradedPhysicalPieces
+      : ungradedQuantity * (isBundleOnlyFlow ? piecesPerSet : 1);
     const remainingPieces = Math.max(0, availablePieces - alreadyExportedPieces);
     const editingSlip = knittingExportSlips.find(item => String(item.id) === String(editingId));
     if (isGraded && editingSlip?.is_graded === false &&
@@ -841,6 +880,7 @@ export default function KnittingExportManager() {
       productCode: selectedContract.productCode,
       productName: getProductName(selectedContract),
       unit: isSetProduct ? 'Bộ' : 'Cái',
+      itemTypeOption: selectedItemTypeOption,
       goodBundles: isGraded && isSetProduct ? goodBundleCount : 0,
       goodPieces: isGraded ? goodPieceCount : 0,
       goodSizeQuantities: isGraded ? goodSizeCounts : Object.fromEntries(sizeNames.map(size => [size, 0])),
@@ -852,6 +892,12 @@ export default function KnittingExportManager() {
       defectiveContractQuantity,
       is_graded: isGraded,
       totalExportedPieces: currentPhysicalPieces,
+      totalExportedQuantity: isGraded
+        ? goodContractQuantity + defectiveContractQuantity
+        : ungradedQuantity,
+      totalExportedUnit: isGraded
+        ? isSetProduct ? 'Bộ' : 'Cái'
+        : isBundleOnlyFlow ? 'Bộ' : 'Cái',
       note: note.trim(),
       attachments
     };
@@ -1002,17 +1048,16 @@ export default function KnittingExportManager() {
     0
   );
   const currentGoodSizeCounts = Object.fromEntries(
-    sizeNames.map(size => [size, Number(goodSizeQuantities[size]) || 0])
+    sizeNames.map(size => [size, hasPieceInput ? Number(goodSizeQuantities[size]) || 0 : 0])
   );
   const currentDefectiveSizeCounts = Object.fromEntries(
-    sizeNames.map(size => [size, Number(defectiveSizeQuantities[size]) || 0])
+    sizeNames.map(size => [size, hasPieceInput ? Number(defectiveSizeQuantities[size]) || 0 : 0])
   );
+  const currentGoodBundleCount = hasBundleInput ? Number(goodBundles) || 0 : 0;
+  const currentDefectiveBundleCount = hasBundleInput ? Number(defectiveBundles) || 0 : 0;
   const currentGoodQuantity = isSetProduct
-    ? getContractQuantityFromInput(Number(goodBundles) || 0, currentGoodSizeCounts, sizeNames, true)
+    ? getContractQuantityFromInput(currentGoodBundleCount, currentGoodSizeCounts, sizeNames, true, goodPreviousSizeTotals)
     : getContractQuantityFromInput(0, currentGoodSizeCounts, sizeNames, false);
-  const currentDefectiveQuantity = isSetProduct
-    ? getContractQuantityFromInput(Number(defectiveBundles) || 0, currentDefectiveSizeCounts, sizeNames, true)
-    : getContractQuantityFromInput(0, currentDefectiveSizeCounts, sizeNames, false);
   const totalGoodForParent = selectedContract
     ? acceptedByParent(selectedContract.parentContractNo || '', selectedContract.productCode, editingId ?? undefined) +
       currentGoodQuantity
@@ -1028,10 +1073,10 @@ export default function KnittingExportManager() {
     0
   );
   const draftPhysicalPieces = isGraded
-    ? ((Number(goodBundles) || 0) + (Number(defectiveBundles) || 0)) * (isSetProduct ? piecesPerSet : 1) +
-      Object.values(goodSizeQuantities).reduce((sum, value) => sum + (Number(value) || 0), 0) +
-      Object.values(defectiveSizeQuantities).reduce((sum, value) => sum + (Number(value) || 0), 0)
-    : Number(totalExportedPieces) || 0;
+    ? (currentGoodBundleCount + currentDefectiveBundleCount) * (isSetProduct ? piecesPerSet : 1) +
+      Object.values(currentGoodSizeCounts).reduce((sum, value) => sum + value, 0) +
+      Object.values(currentDefectiveSizeCounts).reduce((sum, value) => sum + value, 0)
+    : (Number(totalExportedPieces) || 0) * (isBundleOnlyFlow ? piecesPerSet : 1);
   const sourceRemainingPieces = Math.max(0, sourceAvailablePieces - sourceExportedPieces);
   const sourceOverage = selectedSources.length > 0 &&
     draftPhysicalPieces > sourceRemainingPieces + Number.EPSILON;
@@ -1050,10 +1095,7 @@ export default function KnittingExportManager() {
     : 0;
   const displayedStockAfterCurrent = Math.max(
     0,
-    sourceAvailablePieces - sourceExportedPieces -
-      ((Number(goodBundles) || 0) + (Number(defectiveBundles) || 0)) * (isSetProduct ? piecesPerSet : 1) -
-      Object.values(goodSizeQuantities).reduce((sum, value) => sum + (Number(value) || 0), 0) -
-      Object.values(defectiveSizeQuantities).reduce((sum, value) => sum + (Number(value) || 0), 0)
+    sourceAvailablePieces - sourceExportedPieces - draftPhysicalPieces
   );
   const getSizeBreakdown = (
     quantities: Record<string, number> | undefined,
@@ -1073,12 +1115,20 @@ export default function KnittingExportManager() {
     bundles: number,
     quantities: Record<string, number> | undefined,
     sizeNames: string[],
-    previousCounts: Record<string, number> = Object.fromEntries(sizeNames.map(size => [size, 0]))
+    previousCounts: Record<string, number> = Object.fromEntries(sizeNames.map(size => [size, 0])),
+    isSetProduct = false
   ) => {
     const normalizedQuantities = normalizeSizeCounts(quantities, sizeNames);
     const { looseCounts, newlyCompletedSets } = getLooseSizeCounts(normalizedQuantities, previousCounts, sizeNames);
     const loosePieceCount = Object.values(looseCounts).reduce((sum, count) => sum + count, 0);
     const totalBundles = bundles + newlyCompletedSets;
+    if (isSetProduct) {
+      const summaryParts = [
+        ...(totalBundles > 0 ? [`${formatNumber(totalBundles)} bộ`] : []),
+        ...(loosePieceCount > 0 ? [`${formatNumber(loosePieceCount)} cái lẻ`] : [])
+      ];
+      return summaryParts.join(' + ') || '0 bộ';
+    }
     const summaryParts = [
       ...(totalBundles > 0 ? [`${formatNumber(totalBundles)} Bộ`] : []),
       getSizeBreakdown(looseCounts, loosePieceCount, sizeNames)
@@ -1108,6 +1158,29 @@ export default function KnittingExportManager() {
       ? Array.from({ length: piecesPerSet }, (_, index) => getSizeLabel(index))
       : ['Cái'];
   };
+  const getSlipLoosePieces = (slip: KnittingExportSlip, kind: 'good' | 'defective') => {
+    if (slip.is_graded === false || slip.unit !== 'Bộ') return 0;
+    const savedCounts = kind === 'good' ? slip.goodSizeQuantities : slip.defectiveSizeQuantities;
+    if (!savedCounts) {
+      return Number(kind === 'good' ? slip.goodPieces : slip.defectivePieces) || 0;
+    }
+    const sizeNames = getSlipSizeNames(slip);
+    const previousCounts = getSlipPreviousSizeCounts(slip, kind);
+    const normalizedCounts = normalizeSizeCounts(savedCounts, sizeNames);
+    return Object.values(getLooseSizeCounts(normalizedCounts, previousCounts, sizeNames).looseCounts)
+      .reduce((sum, quantity) => sum + quantity, 0);
+  };
+  const getSlipDisplayDetails = (slip: KnittingExportSlip) => ({
+    ...getSlipDisplayedQuantity(slip),
+    loosePieces: getSlipLoosePieces(slip, 'good') + getSlipLoosePieces(slip, 'defective')
+  });
+  const formatSlipDisplayedQuantity = (slip: KnittingExportSlip) => {
+    const { quantity, unit, loosePieces } = getSlipDisplayDetails(slip);
+    const displayUnit = unit === 'Bộ' ? 'bộ' : unit;
+    const parts = quantity > 0 ? [`${formatNumber(quantity)} ${displayUnit}`] : [];
+    if (loosePieces > 0) parts.push(`${formatNumber(loosePieces)} cái lẻ`);
+    return parts.join(' + ') || `0 ${displayUnit}`;
+  };
   const exportFilteredSlips = () => {
     const exportTable = document.createElement('table');
     const headers = [
@@ -1116,7 +1189,7 @@ export default function KnittingExportManager() {
       'HĐ CTY',
       'HĐ Công ty A',
       'Tài xế nhận hàng',
-      'Tổng giao (cái)',
+      'Tổng giao theo ĐVT',
       'Đạt',
       'Loại',
       'Trạng thái kiểm định',
@@ -1130,31 +1203,40 @@ export default function KnittingExportManager() {
     });
 
     const body = exportTable.createTBody();
-    let totalExportedPieces = 0;
-    let totalGood = 0;
-    let totalDefective = 0;
+    const totalQuantities = new Map<string, number>();
+    const totalGood = new Map<string, number>();
+    const totalDefective = new Map<string, number>();
     filteredSlips.forEach(slip => {
       const goodSummary = slip.is_graded === false
         ? '—'
-        : `${formatNumber(slip.goodContractQuantity)} ${slip.unit}\n${getQuantitySummary(
+        : getQuantitySummary(
           slip.goodBundles,
           slip.goodSizeQuantities,
           getSlipSizeNames(slip),
-          getSlipPreviousSizeCounts(slip, 'good')
-        )}`;
+          getSlipPreviousSizeCounts(slip, 'good'),
+          slip.unit === 'Bộ'
+        );
       const defectiveSummary = slip.is_graded === false
         ? '—'
-        : `${formatNumber(slip.defectiveContractQuantity)} ${slip.unit}\n${getQuantitySummary(
+        : getQuantitySummary(
           slip.defectiveBundles,
           slip.defectiveSizeQuantities,
           getSlipSizeNames(slip),
-          getSlipPreviousSizeCounts(slip, 'defective')
-        )}`;
-      const exportedPieces = getSlipExportedPieces(slip);
-      totalExportedPieces += exportedPieces;
+          getSlipPreviousSizeCounts(slip, 'defective'),
+          slip.unit === 'Bộ'
+        );
+      const displayedQuantity = getSlipDisplayDetails(slip);
+      totalQuantities.set(displayedQuantity.unit, (totalQuantities.get(displayedQuantity.unit) || 0) + displayedQuantity.quantity);
+      if (displayedQuantity.loosePieces > 0) {
+        totalQuantities.set('Cái lẻ', (totalQuantities.get('Cái lẻ') || 0) + displayedQuantity.loosePieces);
+      }
       if (slip.is_graded !== false) {
-        totalGood += Number(slip.goodContractQuantity) || 0;
-        totalDefective += Number(slip.defectiveContractQuantity) || 0;
+        totalGood.set(slip.unit, (totalGood.get(slip.unit) || 0) + (Number(slip.goodContractQuantity) || 0));
+        totalDefective.set(slip.unit, (totalDefective.get(slip.unit) || 0) + (Number(slip.defectiveContractQuantity) || 0));
+        const goodLoosePieces = getSlipLoosePieces(slip, 'good');
+        const defectiveLoosePieces = getSlipLoosePieces(slip, 'defective');
+        if (goodLoosePieces > 0) totalGood.set('Cái lẻ', (totalGood.get('Cái lẻ') || 0) + goodLoosePieces);
+        if (defectiveLoosePieces > 0) totalDefective.set('Cái lẻ', (totalDefective.get('Cái lẻ') || 0) + defectiveLoosePieces);
       }
 
       const cells = [
@@ -1163,7 +1245,7 @@ export default function KnittingExportManager() {
         slip.companyBContractNo || '—',
         `${slip.parentContractNo || '—'}${slip.parentCompanyName ? `\n${slip.parentCompanyName}` : ''}`,
         slip.receivingDriver || '—',
-        `${formatNumber(exportedPieces)} cái`,
+        formatSlipDisplayedQuantity(slip),
         goodSummary,
         defectiveSummary,
         slip.is_graded === false ? 'Chưa có kết quả' : 'Đã phân loại',
@@ -1180,9 +1262,22 @@ export default function KnittingExportManager() {
     const totalRow = exportTable.createTFoot().insertRow();
     const totals = Array.from({ length: headers.length }, () => '');
     totals[0] = 'Tổng cộng';
-    totals[5] = `${formatNumber(totalExportedPieces)} cái`;
-    totals[6] = formatNumber(totalGood);
-    totals[7] = formatNumber(totalDefective);
+    const formatUnitTotals = (totalsByUnit: Map<string, number>) => {
+      const parts: string[] = [];
+      const bundleTotal = totalsByUnit.get('Bộ') || 0;
+      const looseTotal = totalsByUnit.get('Cái lẻ') || 0;
+      if (bundleTotal > 0) parts.push(`${formatNumber(bundleTotal)} bộ`);
+      if (looseTotal > 0) parts.push(`${formatNumber(looseTotal)} cái lẻ`);
+      totalsByUnit.forEach((quantity, unit) => {
+        if (unit !== 'Bộ' && unit !== 'Cái lẻ' && quantity > 0) {
+          parts.push(`${formatNumber(quantity)} ${unit}`);
+        }
+      });
+      return parts.join(' + ') || '0';
+    };
+    totals[5] = formatUnitTotals(totalQuantities);
+    totals[6] = formatUnitTotals(totalGood);
+    totals[7] = formatUnitTotals(totalDefective);
     totals.forEach(value => {
       totalRow.insertCell().textContent = value;
     });
@@ -1361,11 +1456,11 @@ export default function KnittingExportManager() {
 
         {!isGraded && (
           <label style={{ display: 'grid', maxWidth: '360px', gap: '5px', fontSize: '12px', fontWeight: 700 }}>
-            Tổng số cái đã giao thực tế (chưa kiểm định)
+            Tổng số {isBundleOnlyFlow ? 'bộ' : 'cái'} đã giao thực tế (chưa kiểm định)
             <input
               type="number"
               min="0"
-              max={sourceRemainingPieces}
+              max={sourceRemainingPieces / (isBundleOnlyFlow ? piecesPerSet : 1)}
               step="any"
               required
               value={totalExportedPieces}
@@ -1373,7 +1468,7 @@ export default function KnittingExportManager() {
               style={inputStyle}
             />
             <small style={{ color: '#64748b', fontWeight: 400 }}>
-              Với hàng tính theo bộ, nhập tổng số cái vật lý đã giao (số bộ × số size, cộng cái lẻ nếu có).
+              Nhập đúng đơn vị của luồng hiện tại. Tồn nguồn vẫn được đối soát theo số cái vật lý.
             </small>
           </label>
         )}
@@ -1385,7 +1480,7 @@ export default function KnittingExportManager() {
 
         {isGraded && showQuantities && selectedContract && (
           <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll" style={{ overflowX: 'auto', backgroundColor: '#fff' }}>
-            {isSetProduct && (
+            {hasBundleInput && (
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 160px), 1fr))', gap: '10px', padding: '12px', backgroundColor: '#f8fafc' }}>
                 <label style={{ display: 'grid', gap: '5px', fontSize: '12px', fontWeight: 700 }}>Đạt · Số Bộ nguyên bộ
                   <input type="number" min="0" step="any" value={goodBundles} onChange={event => setGoodBundles(event.target.value)} style={inputStyle} />
@@ -1395,7 +1490,9 @@ export default function KnittingExportManager() {
                 </label>
               </div>
             )}
-            <ExcelExportTable style={{ borderCollapse: 'collapse' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
+            {hasPieceInput && (
+              <>
+              <ExcelExportTable style={{ borderCollapse: 'collapse' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
               <thead>
                 <tr>
                   <th className="whitespace-nowrap" style={tableHeaderStyle}>{isSetProduct ? 'Size 1' : 'ĐVT'}</th>
@@ -1421,23 +1518,18 @@ export default function KnittingExportManager() {
               </tbody>
             </ExcelExportTable>
             <div style={{ padding: '10px 12px', color: '#475569', fontSize: '12px', backgroundColor: '#f8fafc' }}>
-              Quy đổi Đạt: <strong style={{ color: '#166534' }}>{formatNumber(currentGoodQuantity)} {isSetProduct ? 'Bộ' : 'Cái'}</strong>
-              {' · '}Loại: <strong style={{ color: '#b91c1c' }}>{formatNumber(currentDefectiveQuantity)} {isSetProduct ? 'Bộ' : 'Cái'}</strong>
-              <div style={{ marginTop: '5px' }}>
-                <strong>Chi tiết phiếu này:</strong>{' '}
-                Đạt: {getQuantitySummary(Number(goodBundles) || 0, currentGoodSizeCounts, sizeNames, goodPreviousSizeTotals)}
-                {' · '}Loại: {getQuantitySummary(Number(defectiveBundles) || 0, currentDefectiveSizeCounts, sizeNames, defectivePreviousSizeTotals)}
-              </div>
-              {isSetProduct && (
+              Đạt: <strong style={{ color: '#166534' }}>{getQuantitySummary(currentGoodBundleCount, currentGoodSizeCounts, sizeNames, goodPreviousSizeTotals, isSetProduct)}</strong>
+              {' · '}Loại: <strong style={{ color: '#b91c1c' }}>{getQuantitySummary(currentDefectiveBundleCount, currentDefectiveSizeCounts, sizeNames, defectivePreviousSizeTotals, isSetProduct)}</strong>
+              {isSetProduct && hasPieceInput && (
                 <div style={{ marginTop: '8px' }}>
                   <strong>Đối soát phần lẻ đã ghi nhớ theo hợp đồng Tổ Đan:</strong>
                   <div style={{ marginTop: '5px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 100px), 1fr))', gap: '6px' }}>
                     {sizeReconciliationRows.map((row, sizeIndex) => (
                       <div key={row.size} style={{ padding: '7px', borderRadius: '5px', backgroundColor: '#fff', border: '1px solid #e2e8f0' }}>
                         <strong>{getSizeLabel(sizeIndex)}</strong>
-                        <div>Đạt cũ {formatNumber(row.goodCarry)} + mới {formatNumber(Number(goodSizeQuantities[row.size]) || 0)}</div>
+                        <div>Đạt cũ {formatNumber(row.goodCarry)} + mới {formatNumber(currentGoodSizeCounts[row.size] || 0)}</div>
                         <div style={{ color: '#166534' }}>Còn thiếu để đủ bộ: {formatNumber(Math.max(0, goodTargetSizeCount - row.goodTotal))}</div>
-                        <div>Loại cũ {formatNumber(row.defectiveCarry)} + mới {formatNumber(Number(defectiveSizeQuantities[row.size]) || 0)}</div>
+                        <div>Loại cũ {formatNumber(row.defectiveCarry)} + mới {formatNumber(currentDefectiveSizeCounts[row.size] || 0)}</div>
                         <div style={{ color: '#b91c1c' }}>Còn thiếu để đủ bộ: {formatNumber(Math.max(0, defectiveTargetSizeCount - row.defectiveTotal))}</div>
                       </div>
                     ))}
@@ -1449,6 +1541,15 @@ export default function KnittingExportManager() {
                 </div>
               )}
             </div>
+              </>
+            )}
+            {!hasPieceInput && (
+              <div style={{ padding: '10px 12px', color: '#475569', fontSize: '12px', backgroundColor: '#f8fafc' }}>
+                <strong>Chi tiết phiếu này:</strong>{' '}
+                Đạt: {formatNumber(currentGoodBundleCount)} Bộ
+                {' · '}Loại: {formatNumber(currentDefectiveBundleCount)} Bộ
+              </div>
+            )}
           </div>
           )}
 
@@ -1518,7 +1619,7 @@ export default function KnittingExportManager() {
           </div>
         </div>
         <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll"><ExcelExportTable showExportButton={false} style={{ borderCollapse: 'collapse' }} className="min-w-[1400px] divide-y divide-gray-200 text-sm">
-          <thead><tr>{['Phiếu / Ngày', 'Mã hàng', 'HĐ CTY', 'HĐ Công ty A', 'Tài xế nhận hàng', 'Tổng giao (cái)', 'Đạt', 'Loại', 'Trạng thái kiểm định', 'HĐ đối chiếu B-A', 'Ghi chú', 'Chứng từ / Hình ảnh', 'Thao tác'].map(label => <th className="whitespace-nowrap" key={label} style={tableHeaderStyle}>{label}</th>)}</tr></thead>
+          <thead><tr>{['Phiếu / Ngày', 'Mã hàng', 'HĐ CTY', 'HĐ Công ty A', 'Tài xế nhận hàng', 'Tổng giao theo ĐVT', 'Đạt', 'Loại', 'Trạng thái kiểm định', 'HĐ đối chiếu B-A', 'Ghi chú', 'Chứng từ / Hình ảnh', 'Thao tác'].map(label => <th className="whitespace-nowrap" key={label} style={tableHeaderStyle}>{label}</th>)}</tr></thead>
           <tbody>
             {filteredSlips.map(slip => (
               <tr key={slip.id} style={{ borderTop: '1px solid #e2e8f0' }}>
@@ -1527,9 +1628,9 @@ export default function KnittingExportManager() {
                 <td className="whitespace-nowrap" style={{ padding: '10px' }}>{slip.companyBContractNo || '—'}</td>
                 <td className="whitespace-nowrap" style={{ padding: '10px' }}>{slip.parentContractNo || '—'}<br /><small>{slip.parentCompanyName || '—'}</small></td>
                 <td className="whitespace-nowrap" style={{ padding: '10px' }}>{slip.receivingDriver || '—'}</td>
-                <td className="whitespace-nowrap" style={{ padding: '10px', fontWeight: 700 }}>{formatNumber(getSlipExportedPieces(slip))} cái</td>
-                <td className="whitespace-nowrap" style={{ padding: '10px', color: '#166534', fontWeight: 700 }}>{slip.is_graded === false ? '—' : <>{formatNumber(slip.goodContractQuantity)} {slip.unit}<br /><small>{getQuantitySummary(slip.goodBundles, slip.goodSizeQuantities, getSlipSizeNames(slip), getSlipPreviousSizeCounts(slip, 'good'))}</small></>}</td>
-                <td className="whitespace-nowrap" style={{ padding: '10px', color: '#b91c1c' }}>{slip.is_graded === false ? '—' : <>{formatNumber(slip.defectiveContractQuantity)} {slip.unit}<br /><small>{getQuantitySummary(slip.defectiveBundles, slip.defectiveSizeQuantities, getSlipSizeNames(slip), getSlipPreviousSizeCounts(slip, 'defective'))}</small></>}</td>
+                <td className="whitespace-nowrap" style={{ padding: '10px', fontWeight: 700 }}>{formatSlipDisplayedQuantity(slip)}</td>
+                <td className="whitespace-nowrap" style={{ padding: '10px', color: '#166534', fontWeight: 700 }}>{slip.is_graded === false ? '—' : getQuantitySummary(slip.goodBundles, slip.goodSizeQuantities, getSlipSizeNames(slip), getSlipPreviousSizeCounts(slip, 'good'), slip.unit === 'Bộ')}</td>
+                <td className="whitespace-nowrap" style={{ padding: '10px', color: '#b91c1c' }}>{slip.is_graded === false ? '—' : getQuantitySummary(slip.defectiveBundles, slip.defectiveSizeQuantities, getSlipSizeNames(slip), getSlipPreviousSizeCounts(slip, 'defective'), slip.unit === 'Bộ')}</td>
                 <td className="whitespace-nowrap" style={{ padding: '10px', color: slip.is_graded === false ? '#b91c1c' : '#166534', fontWeight: 800 }}>{slip.is_graded === false ? 'Chưa có kết quả' : 'Đã phân loại'}</td>
                 <td className="whitespace-nowrap" style={{ padding: '10px' }}>Công ty B: {slip.companyBContractNo || '—'}<br />Công ty A: {slip.parentContractNo || '—'}</td>
                 <td style={{ padding: '10px', whiteSpace: 'pre-wrap' }}>{slip.note || '—'}</td>
@@ -1614,13 +1715,13 @@ export default function KnittingExportManager() {
                   {printSlip.is_graded === false ? (
                     <tr>
                       <td className="whitespace-nowrap" colSpan={4} style={{ border: '1px solid #94a3b8', padding: '9px', color: '#b91c1c', fontWeight: 700 }}>
-                        Chưa có kết quả kiểm định Đạt/Loại · Tổng số đã giao: {formatNumber(Number(printSlip.totalExportedPieces) || 0)} cái
+                        Chưa có kết quả kiểm định Đạt/Loại · Tổng số đã giao: {formatSlipDisplayedQuantity(printSlip)}
                       </td>
                     </tr>
                   ) : (
                     <>
-                      <tr><td className="whitespace-nowrap" style={{ border: '1px solid #94a3b8', padding: '9px' }}>Hàng Đạt<br /><small>{getQuantitySummary(printSlip.goodBundles, printSlip.goodSizeQuantities, getSlipSizeNames(printSlip), getSlipPreviousSizeCounts(printSlip, 'good'))}</small></td><td className="whitespace-nowrap" style={{ border: '1px solid #94a3b8', padding: '9px' }}>{formatNumber(printSlip.goodBundles)}</td><td className="whitespace-nowrap" style={{ border: '1px solid #94a3b8', padding: '9px' }}>{formatNumber(printSlip.goodPieces)}</td><td className="whitespace-nowrap" style={{ border: '1px solid #94a3b8', padding: '9px' }}>{formatNumber(printSlip.goodContractQuantity)} {printSlip.unit}</td></tr>
-                      <tr><td className="whitespace-nowrap" style={{ border: '1px solid #94a3b8', padding: '9px' }}>Hàng Loại<br /><small>{getQuantitySummary(printSlip.defectiveBundles, printSlip.defectiveSizeQuantities, getSlipSizeNames(printSlip), getSlipPreviousSizeCounts(printSlip, 'defective'))}</small></td><td className="whitespace-nowrap" style={{ border: '1px solid #94a3b8', padding: '9px' }}>{formatNumber(printSlip.defectiveBundles)}</td><td className="whitespace-nowrap" style={{ border: '1px solid #94a3b8', padding: '9px' }}>{formatNumber(printSlip.defectivePieces)}</td><td className="whitespace-nowrap" style={{ border: '1px solid #94a3b8', padding: '9px' }}>{formatNumber(printSlip.defectiveContractQuantity)} {printSlip.unit}</td></tr>
+                      <tr><td className="whitespace-nowrap" style={{ border: '1px solid #94a3b8', padding: '9px' }}>Hàng Đạt</td><td className="whitespace-nowrap" style={{ border: '1px solid #94a3b8', padding: '9px' }}>{formatNumber(printSlip.goodBundles)}</td><td className="whitespace-nowrap" style={{ border: '1px solid #94a3b8', padding: '9px' }}>{formatNumber(printSlip.goodPieces)}</td><td className="whitespace-nowrap" style={{ border: '1px solid #94a3b8', padding: '9px' }}>{getQuantitySummary(printSlip.goodBundles, printSlip.goodSizeQuantities, getSlipSizeNames(printSlip), getSlipPreviousSizeCounts(printSlip, 'good'), printSlip.unit === 'Bộ')}</td></tr>
+                      <tr><td className="whitespace-nowrap" style={{ border: '1px solid #94a3b8', padding: '9px' }}>Hàng Loại</td><td className="whitespace-nowrap" style={{ border: '1px solid #94a3b8', padding: '9px' }}>{formatNumber(printSlip.defectiveBundles)}</td><td className="whitespace-nowrap" style={{ border: '1px solid #94a3b8', padding: '9px' }}>{formatNumber(printSlip.defectivePieces)}</td><td className="whitespace-nowrap" style={{ border: '1px solid #94a3b8', padding: '9px' }}>{getQuantitySummary(printSlip.defectiveBundles, printSlip.defectiveSizeQuantities, getSlipSizeNames(printSlip), getSlipPreviousSizeCounts(printSlip, 'defective'), printSlip.unit === 'Bộ')}</td></tr>
                     </>
                   )}
                 </tbody>

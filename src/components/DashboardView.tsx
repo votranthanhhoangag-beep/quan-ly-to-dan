@@ -2,6 +2,7 @@ import ExcelExportTable from './ExcelExportTable';
 import { useCallback, useMemo, type ReactNode } from 'react';
 import { useApp } from '../context/AppContext';
 import {
+  getContractMaterialAmount,
   getContractFinancialSummary,
   getContractReceivedDeposit,
   getDebtDueBadge,
@@ -141,7 +142,9 @@ export default function DashboardView({
     () => contracts.filter(contract => contract.contractType === 'SUB'),
     [contracts]
   );
-  const displayParentContracts = parentContracts.filter(contract => getContractReceivedDeposit(contract) <= 0);
+  const displayParentContracts = parentContracts.filter(contract =>
+    !contract.noDeposit && getContractReceivedDeposit(contract) <= 0
+  );
   const displaySubContracts = subContracts.filter(contract => getContractReceivedDeposit(contract) <= 0);
   const frameReceipts = useMemo(
     () => slips.filter(slip => {
@@ -372,9 +375,10 @@ export default function DashboardView({
     Number(contract.totalAmount) || (Number(contract.quantity) || 0) * (Number(contract.unitPrice) || 0);
   const companyContractValue = parentContracts.reduce((sum, contract) => sum + getContractAmount(contract), 0);
   const weavingContractValue = subContracts.reduce((sum, contract) => sum + getContractAmount(contract), 0);
+  const rawMaterialContractCost = parentContracts.reduce((sum, contract) => sum + getContractMaterialAmount(contract), 0);
+  const totalContractCosts = weavingContractValue + rawMaterialContractCost;
   const remainingContractValue = companyContractValue - weavingContractValue;
   const totalFinancialParentQty = parentContracts.reduce((sum, contract) => sum + (Number(contract.quantity) || 0), 0);
-  const totalFinancialSubQty = subContracts.reduce((sum, contract) => sum + (Number(contract.quantity) || 0), 0);
 
   // TÍNH TOÁN DOANH THU THỰC TẾ (REALIZED REVENUE) TỪ CÁC ĐỢT XUẤT HÀNG ĐẠT
   const findParentForExport = useCallback((slip: typeof knittingExportSlips[number]) => parentContracts.find(contract =>
@@ -676,16 +680,20 @@ export default function DashboardView({
           <>
           <div style={{ color: '#1d4ed8', fontSize: '12px', fontWeight: 800, letterSpacing: '0.04em' }}>HĐ CTY CHƯA NHẬN CỌC</div>
           <div className="erp-dashboard-stat text-2xl sm:text-3xl" style={{ marginTop: '10px', color: '#1e3a8a', fontWeight: 800 }}>{formatNumber(parentContractCount)}</div>
-          <div style={{ marginTop: '4px', color: '#475569', fontSize: '13px' }}>Tổng số hợp đồng chưa nhận cọc · {formatNumber(totalParentQty)} sản phẩm</div>
-          <div style={{ marginTop: '14px', color: '#334155', fontSize: '13px' }}>
-            Đã nhận khung: <strong>{formatNumber(matchedReceivedFrames)}</strong> / {formatNumber(totalParentQty)}
-          </div>
-          <div style={{ height: '7px', marginTop: '8px', overflow: 'hidden', borderRadius: '999px', backgroundColor: '#dbeafe' }}>
-            <div style={{ width: `${parentProgressPercent}%`, height: '100%', borderRadius: '999px', backgroundColor: '#2563eb' }} />
-          </div>
-          <small style={{ display: 'block', marginTop: '5px', color: '#64748b' }}>
-            {parentProgressPercent}% tiến độ · {completeParentContracts} hợp đồng đã nhận đủ khung
-          </small>
+          {totalParentQty > 0 && (
+            <>
+              <div style={{ marginTop: '4px', color: '#475569', fontSize: '13px' }}>Tổng số hợp đồng chưa nhận cọc · {formatNumber(totalParentQty)} sản phẩm</div>
+              <div style={{ marginTop: '14px', color: '#334155', fontSize: '13px' }}>
+                Đã nhận khung: <strong>{formatNumber(matchedReceivedFrames)}</strong> / {formatNumber(totalParentQty)}
+              </div>
+              <div style={{ height: '7px', marginTop: '8px', overflow: 'hidden', borderRadius: '999px', backgroundColor: '#dbeafe' }}>
+                <div style={{ width: `${parentProgressPercent}%`, height: '100%', borderRadius: '999px', backgroundColor: '#2563eb' }} />
+              </div>
+              <small style={{ display: 'block', marginTop: '5px', color: '#64748b' }}>
+                {parentProgressPercent}% tiến độ · {completeParentContracts} hợp đồng đã nhận đủ khung
+              </small>
+            </>
+          )}
           </>
         )}
 
@@ -739,9 +747,11 @@ export default function DashboardView({
           </div>
           <div className="erp-dashboard-stat text-2xl sm:text-3xl" style={{ marginTop: '10px', color: '#075985', fontWeight: 800 }}>{formatNumber(totalReceivedFrames)}</div>
           <div style={{ marginTop: '2px', color: '#475569', fontSize: '13px' }}>Tổng số khung nhập kho theo phiếu KS</div>
-          <small style={{ display: 'block', marginTop: '6px', color: '#64748b' }}>
-            Khung đối chiếu được với HĐ CTY chưa nhận cọc: {formatNumber(matchedReceivedFrames)}
-          </small>
+          {parentContractCount > 0 && (
+            <small style={{ display: 'block', marginTop: '6px', color: '#64748b' }}>
+              Khung đối chiếu được với HĐ CTY chưa nhận cọc: {formatNumber(matchedReceivedFrames)}
+            </small>
+          )}
 
           {/* DANH SÁCH TỪNG MÃ KHUNG CHƯA PHÁT CHO TỔ ĐAN */}
           <div style={{ marginTop: '14px', paddingTop: '12px', borderTop: '1px solid #bae6fd', flex: 1 }}>
@@ -1051,12 +1061,13 @@ export default function DashboardView({
 
           <div style={{ padding: '14px', borderRadius: '10px', backgroundColor: '#fff1f2', border: '1px solid #fecdd3', minWidth: 0 }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', minWidth: 0 }}>
-              <small style={{ color: '#9f1239', fontWeight: 800 }}>CHI PHÍ KHOÁN TỔ ĐAN</small>
-              <span style={{ fontSize: '11px', backgroundColor: '#ffe4e6', color: '#be123c', padding: '2px 7px', borderRadius: '999px', fontWeight: 700, flexShrink: 0 }}>HĐ Tổ Đan</span>
+              <small style={{ color: '#9f1239', fontWeight: 800 }}>TỔNG CHI PHÍ</small>
+              <span style={{ fontSize: '11px', backgroundColor: '#ffe4e6', color: '#be123c', padding: '2px 7px', borderRadius: '999px', fontWeight: 700, flexShrink: 0 }}>Tổ đan + nguyên phụ liệu</span>
             </div>
-            <div className="erp-dashboard-stat text-2xl sm:text-3xl" style={{ marginTop: '7px', color: '#be123c', fontWeight: 800, wordBreak: 'break-word' }}>{formatCurrency(weavingContractValue)}</div>
-            <small style={{ display: 'block', marginTop: '4px', color: '#9f1239', wordBreak: 'break-word' }}>
-              Tổng khoán: <strong>{formatNumber(totalFinancialSubQty)}</strong> sản phẩm
+            <div className="erp-dashboard-stat text-2xl sm:text-3xl" style={{ marginTop: '7px', color: '#be123c', fontWeight: 800, wordBreak: 'break-word' }}>{formatCurrency(totalContractCosts)}</div>
+            <small style={{ display: 'grid', gap: '3px', marginTop: '5px', color: '#9f1239', wordBreak: 'break-word' }}>
+              <span>Chi phí tổ đan: <strong>{formatCurrency(weavingContractValue)}</strong></span>
+              <span>Chi phí nguyên phụ liệu: <strong>{formatCurrency(rawMaterialContractCost)}</strong></span>
             </small>
           </div>
 

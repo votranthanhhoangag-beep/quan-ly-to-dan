@@ -195,6 +195,7 @@ export default function FrameExportManager() {
   const [error, setError] = useState('');
   const [zaloMessage, setZaloMessage] = useState('');
   const [imageReceipt, setImageReceipt] = useState<{ contract: ContractItem; log: ReceivedGoodsLog } | null>(null);
+  const [isProcessingReceiptImage, setIsProcessingReceiptImage] = useState(false);
   const imageReceiptRef = useRef<HTMLDivElement>(null);
   const todayDate = getTodayDateString();
   const minimumDebtDueDate = todayDate;
@@ -406,7 +407,7 @@ export default function FrameExportManager() {
     if (editingReceiptId === log.id) resetForm();
   };
 
-  const sendZaloReceipt = async (contract: ContractItem, log: ReceivedGoodsLog) => {
+  const getReceiptShareText = (contract: ContractItem, log: ReceivedGoodsLog) => {
     const financialSummary = getContractFinancialSummary(contract);
     const unit = getContractUnit(contract).toLowerCase();
     const receivedTotal = getReceivedQuantity(contract);
@@ -438,54 +439,95 @@ export default function FrameExportManager() {
       log.note ? `Ghi chú: ${log.note}` : ''
     ].filter(Boolean).join('\n');
 
-    setZaloMessage(shareText);
-    const zaloNumber = String(contract.zalo || contract.phone || '').replace(/\D/g, '');
-    window.open(
-      zaloNumber ? `https://zalo.me/${zaloNumber}` : 'https://chat.zalo.me/',
-      '_blank',
-      'noopener,noreferrer'
-    );
+    return shareText;
+  };
+
+  const openReceipt = (contract: ContractItem, log: ReceivedGoodsLog) => {
+    setZaloMessage(getReceiptShareText(contract, log));
     setImageReceipt({ contract, log });
+  };
+
+  const createReceiptImageFile = async () => {
+    const printArea = imageReceiptRef.current;
+    if (!printArea || !imageReceipt) throw new Error('Không tìm thấy nội dung phiếu để xuất ảnh.');
+
+    const { default: html2canvas } = await import('html2canvas');
+    const canvas = await html2canvas(printArea, {
+      scale: Math.max(2, window.devicePixelRatio || 1),
+      backgroundColor: '#ffffff',
+      logging: false
+    });
+    const imageBlob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob(blob => blob
+        ? resolve(blob)
+        : reject(new Error('Trình duyệt không tạo được ảnh PNG từ phiếu.')), 'image/png');
+    });
+    const fileName = `${String(imageReceipt.log.id || 'phieu-nhan-hang-dan').replace(/[^\w-]+/g, '_')}.png`;
+    return new File([imageBlob], fileName, { type: 'image/png' });
+  };
+
+  const downloadReceiptImage = (imageFile: File) => {
+    const imageUrl = URL.createObjectURL(imageFile);
+    const downloadLink = document.createElement('a');
+    downloadLink.href = imageUrl;
+    downloadLink.download = imageFile.name;
+    document.body.appendChild(downloadLink);
+    downloadLink.click();
+    downloadLink.remove();
+    window.setTimeout(() => URL.revokeObjectURL(imageUrl), 1000);
+  };
+
+  const handleDownloadReceiptImage = async () => {
+    if (!imageReceipt || isProcessingReceiptImage) return;
+
+    setIsProcessingReceiptImage(true);
     try {
-      await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-      const printArea = imageReceiptRef.current;
-      if (!printArea) throw new Error('Không tìm thấy nội dung phiếu để xuất ảnh.');
+      downloadReceiptImage(await createReceiptImageFile());
+    } catch (imageError) {
+      console.error('Không thể tải ảnh phiếu nhận hàng đan:', imageError);
+      window.alert(imageError instanceof Error
+        ? `Không thể tạo ảnh phiếu: ${imageError.message}`
+        : 'Không thể tạo ảnh phiếu. Vui lòng thử lại.');
+    } finally {
+      setIsProcessingReceiptImage(false);
+    }
+  };
 
-      const { default: html2canvas } = await import('html2canvas');
-      const canvas = await html2canvas(printArea, {
-        scale: Math.max(2, window.devicePixelRatio || 1),
-        backgroundColor: '#ffffff',
-        logging: false
-      });
-      const imageBlob = await new Promise<Blob>((resolve, reject) => {
-        canvas.toBlob(blob => blob
-          ? resolve(blob)
-          : reject(new Error('Trình duyệt không tạo được ảnh PNG từ phiếu.')), 'image/png');
-      });
-      const fileName = `${String(log.id || 'phieu-nhan-hang-dan').replace(/[^\w-]+/g, '_')}.png`;
+  const handleShareReceiptImage = async () => {
+    if (!imageReceipt || isProcessingReceiptImage) return;
 
-      if (navigator.clipboard?.write && typeof ClipboardItem !== 'undefined') {
-        try {
-          await navigator.clipboard.write([new ClipboardItem({ 'image/png': imageBlob })]);
-          window.alert('Đã mở Zalo và sao chép ảnh phiếu. Dán ảnh vào cuộc trò chuyện để gửi.');
-          return;
-        } catch (clipboardError) {
-          console.error('Không thể sao chép ảnh phiếu vào clipboard; sẽ tải ảnh xuống:', clipboardError);
-        }
+    setIsProcessingReceiptImage(true);
+    try {
+      const imageFile = await createReceiptImageFile();
+      const canShareImage = typeof navigator.share === 'function'
+        && typeof navigator.canShare === 'function'
+        && navigator.canShare({ files: [imageFile] });
+
+      if (canShareImage) {
+        await navigator.share({
+          files: [imageFile],
+          title: 'Phiếu đối soát nhận hàng đan',
+          text: getReceiptShareText(imageReceipt.contract, imageReceipt.log)
+        });
+        return;
       }
 
-      const imageUrl = URL.createObjectURL(imageBlob);
-      const downloadLink = document.createElement('a');
-      downloadLink.href = imageUrl;
-      downloadLink.download = fileName;
-      downloadLink.click();
-      window.setTimeout(() => URL.revokeObjectURL(imageUrl), 1000);
-      window.alert('Đã mở Zalo và tải ảnh phiếu PNG xuống. Hãy đính kèm ảnh vừa tải để gửi.');
-    } catch (imageError) {
-      console.error('Không thể tạo ảnh phiếu nhận hàng đan:', imageError);
-      window.alert(imageError instanceof Error
-        ? `Đã mở Zalo nhưng không xuất được ảnh phiếu: ${imageError.message}`
-        : 'Đã mở Zalo nhưng không xuất được ảnh phiếu. Vui lòng thử lại.');
+      downloadReceiptImage(imageFile);
+      const zaloNumber = String(imageReceipt.contract.zalo || imageReceipt.contract.phone || '').replace(/\D/g, '');
+      window.open(
+        zaloNumber ? `https://zalo.me/${zaloNumber}` : 'https://chat.zalo.me/',
+        '_blank',
+        'noopener,noreferrer'
+      );
+      window.alert('Trình duyệt không hỗ trợ chia sẻ ảnh trực tiếp. Ảnh phiếu đã được tải xuống để gửi qua Zalo.');
+    } catch (shareError) {
+      if (shareError instanceof Error && shareError.name === 'AbortError') return;
+      console.error('Không thể chia sẻ ảnh phiếu nhận hàng đan:', shareError);
+      window.alert(shareError instanceof Error
+        ? `Không thể chia sẻ ảnh phiếu: ${shareError.message}`
+        : 'Không thể chia sẻ ảnh phiếu. Vui lòng thử lại.');
+    } finally {
+      setIsProcessingReceiptImage(false);
     }
   };
 
@@ -496,6 +538,10 @@ export default function FrameExportManager() {
     textAlign: 'left' as const,
     fontSize: '12px'
   };
+
+  const receiptSummary = imageReceipt
+    ? getContractFinancialSummary(imageReceipt.contract)
+    : null;
 
   return (
     <section style={{ display: 'grid', gap: '18px' }}>
@@ -928,7 +974,7 @@ export default function FrameExportManager() {
                   <td className="whitespace-nowrap" style={{ padding: '9px 10px' }}>{contract.craftGroupLeader || '—'}<br /><small>{contract.contractNo}</small></td>
                   <td className="whitespace-nowrap" style={{ padding: '9px 10px' }}>{contract.productCode}</td>
                   <td className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right', whiteSpace: 'nowrap' }}>{formatNumber(log.quantity)} {getContractUnit(contract).toLowerCase()}</td>
-                  <td className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right', whiteSpace: 'nowrap', fontWeight: 700 }}>{formatNumber(summary.receivedQuantity)} / {formatNumber(summary.totalQuantity)}</td>
+                  <td className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right', whiteSpace: 'nowrap', fontWeight: 700 }}>{formatNumber(getReceivedQuantity(contract))} / {formatNumber(summary.totalQuantity)}</td>
                   <td className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right', whiteSpace: 'nowrap' }}>{formatCurrency(Number(contract.unitPrice) || 0)}</td>
                   <td className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right', whiteSpace: 'nowrap', fontWeight: 700 }}>{formatCurrency(log.amount)}</td>
                   <td className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right', whiteSpace: 'nowrap', color: '#0f766e', fontWeight: 700 }}>{formatCurrency(Number(log.deductedMaterialAmount) || 0)}</td>
@@ -949,7 +995,7 @@ export default function FrameExportManager() {
                     <div className="slip-action-buttons">
                       <button type="button" className="slip-action-button slip-action-edit" onClick={() => enterEdit(contract.id, log.id)}>✏️ Sửa</button>
                       <button type="button" className="slip-action-button slip-action-delete" onClick={() => deleteReceipt(contract, log)}>🗑️ Xóa</button>
-                      <button type="button" className="slip-action-button slip-action-zalo" title="Tạo ảnh phiếu và mở Zalo để gửi" onClick={() => void sendZaloReceipt(contract, log)}>📲 Tạo Phiếu Gửi Zalo</button>
+                      <button type="button" className="slip-action-button slip-action-zalo" title="Mở phiếu nhận hàng đan để chia sẻ hoặc tải xuống" onClick={() => openReceipt(contract, log)}>📲 Tạo Phiếu Gửi Zalo</button>
                     </div>
                   </td>
                 </tr>
@@ -969,36 +1015,99 @@ export default function FrameExportManager() {
             <pre style={{ margin: 0, whiteSpace: 'pre-wrap', fontFamily: 'inherit', color: '#334155', fontSize: '12px' }}>{zaloMessage}</pre>
           </div>
         )}
-        {imageReceipt && (
+        {imageReceipt && receiptSummary && (
           <div
-            ref={imageReceiptRef}
-            aria-hidden="true"
-            style={{ position: 'fixed', left: '-10000px', top: 0, width: '760px', padding: '32px 40px', color: '#0f172a', backgroundColor: '#fff', fontFamily: 'Arial, sans-serif' }}
+            className="knitting-receipt-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Phiếu đối soát nhận hàng đan"
+            onClick={event => {
+              if (event.target === event.currentTarget && !isProcessingReceiptImage) setImageReceipt(null);
+            }}
+            style={{ position: 'fixed', inset: 0, zIndex: 1600, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px', backgroundColor: 'rgba(15, 23, 42, .65)' }}
           >
-            <header style={{ textAlign: 'center', borderBottom: '2px solid #0f172a', paddingBottom: '16px', marginBottom: '20px' }}>
-              <div style={{ fontSize: '18px', fontWeight: 800, letterSpacing: '1px' }}>LỤC BÌNH CRAFTS</div>
-              <h2 style={{ margin: '8px 0 4px', fontSize: '21px' }}>PHIẾU ĐỐI SOÁT NHẬN HÀNG ĐAN</h2>
-              <div style={{ fontSize: '13px' }}>Ngày lập phiếu: {imageReceipt.log.receivedDate}</div>
-            </header>
-            <section style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px 24px', fontSize: '14px' }}>
-              <div><strong>Tổ đan:</strong> {imageReceipt.contract.craftGroupLeader || '—'}</div>
-              <div><strong>Hợp đồng:</strong> {imageReceipt.contract.contractNo || '—'}</div>
-              <div><strong>Mã hàng:</strong> {imageReceipt.contract.productCode || '—'}</div>
-              <div><strong>Tên hàng:</strong> {getProductName(imageReceipt.contract) || '—'}</div>
-              <div><strong>Số lượng nhận đợt này:</strong> {formatNumber(imageReceipt.log.quantity)} {getContractUnit(imageReceipt.contract).toLowerCase()}</div>
-              <div><strong>Đơn giá:</strong> {formatCurrency(Number(imageReceipt.contract.unitPrice) || 0)} / {getContractUnit(imageReceipt.contract).toLowerCase()}</div>
-              <div><strong>Đã phát khung:</strong> {formatNumber(getIssuedQuantity(imageReceipt.contract))} {getContractUnit(imageReceipt.contract).toLowerCase()}</div>
-              <div><strong>Đã nhận lũy kế:</strong> {formatNumber(getReceivedQuantity(imageReceipt.contract))} {getContractUnit(imageReceipt.contract).toLowerCase()}</div>
-              <div><strong>Tiền công đợt này:</strong> {formatCurrency(imageReceipt.log.amount)}</div>
-              <div><strong>Tổng nguyên phụ liệu:</strong> {formatCurrency(getContractFinancialSummary(imageReceipt.contract).materialAmount)}</div>
-              <div><strong>Nguyên phụ liệu trừ đợt này:</strong> {formatCurrency(imageReceipt.log.deductedMaterialAmount || 0)}</div>
-              <div><strong>Tiền cọc được trừ:</strong> {formatCurrency(imageReceipt.log.deductedDeposit)}</div>
-              <div><strong>Đã trả đợt này:</strong> {formatCurrency(Number(imageReceipt.log.paidAmount) || 0)}</div>
-              <div><strong>Công nợ lũy kế:</strong> {formatCurrency(getContractFinancialSummary(imageReceipt.contract).outstanding)}</div>
-              {Object.entries(imageReceipt.log.sizeQuantities || {}).map(([size, quantity]) => (
-                <div key={size}><strong>{size}:</strong> {formatNumber(quantity)}</div>
-              ))}
-              {imageReceipt.log.note && <div style={{ gridColumn: '1 / -1' }}><strong>Ghi chú:</strong> {imageReceipt.log.note}</div>}
+            <style>{`
+              @media print {
+                body * { visibility: hidden !important; }
+                #knitting-receipt-print-area, #knitting-receipt-print-area * { visibility: visible !important; }
+                .knitting-receipt-dialog { position: static !important; inset: auto !important; display: block !important; padding: 0 !important; background: #fff !important; }
+                .knitting-receipt-paper { width: 100% !important; max-height: none !important; overflow: visible !important; padding: 0 !important; border-radius: 0 !important; box-shadow: none !important; }
+                #knitting-receipt-print-area { position: absolute !important; left: 0 !important; top: 0 !important; width: 100% !important; max-width: none !important; margin: 0 !important; padding: 12mm !important; box-sizing: border-box !important; }
+                .knitting-receipt-actions { display: none !important; }
+                @page { size: A4 portrait; margin: 0; }
+              }
+              @media screen and (max-width: 600px) {
+                .knitting-receipt-dialog { align-items: flex-start !important; overflow-y: auto !important; padding: 8px !important; }
+                .knitting-receipt-paper { max-height: calc(100vh - 16px) !important; max-height: calc(100dvh - 16px) !important; padding: 18px 14px !important; }
+                .knitting-receipt-info { grid-template-columns: 1fr !important; }
+                .knitting-receipt-actions { justify-content: stretch !important; }
+                .knitting-receipt-actions button { flex: 1 1 100%; }
+              }
+            `}</style>
+            <section
+              className="knitting-receipt-paper"
+              onClick={event => event.stopPropagation()}
+              style={{ width: 'min(820px, 96vw)', maxHeight: 'calc(100vh - 40px)', overflowY: 'auto', backgroundColor: '#fff', padding: '24px 28px', borderRadius: '8px', boxShadow: '0 20px 50px rgba(15, 23, 42, .3)', color: '#172033', boxSizing: 'border-box' }}
+            >
+              <div
+                ref={imageReceiptRef}
+                id="knitting-receipt-print-area"
+                style={{ width: '100%', padding: '24px 16px', color: '#0f172a', backgroundColor: '#fff', fontFamily: 'Arial, sans-serif', boxSizing: 'border-box' }}
+              >
+                <header style={{ textAlign: 'center', borderBottom: '2px solid #0f172a', paddingBottom: '14px', marginBottom: '18px' }}>
+                  <div style={{ fontSize: '16px', fontWeight: 800, letterSpacing: '1px' }}>LỤC BÌNH CRAFTS</div>
+                  <h2 style={{ margin: '8px 0 4px', fontSize: '20px' }}>PHIẾU ĐỐI SOÁT NHẬN HÀNG ĐAN</h2>
+                  <div style={{ fontSize: '13px' }}>Ngày nhận: {imageReceipt.log.receivedDate}</div>
+                </header>
+                <section className="knitting-receipt-info" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '9px 24px', fontSize: '13px', marginBottom: '18px' }}>
+                  <div><strong>Tổ đan:</strong> {imageReceipt.contract.craftGroupLeader || '—'}</div>
+                  <div><strong>Hợp đồng:</strong> {imageReceipt.contract.contractNo || '—'}</div>
+                  <div><strong>Mã hàng:</strong> {imageReceipt.contract.productCode || '—'}</div>
+                  <div><strong>Tên hàng:</strong> {getProductName(imageReceipt.contract) || '—'}</div>
+                  <div><strong>Số lượng nhận đợt này:</strong> {formatNumber(imageReceipt.log.quantity)} {getContractUnit(imageReceipt.contract).toLowerCase()}</div>
+                  <div><strong>Lũy kế nhận / tổng giao khoán:</strong> {formatNumber(getReceivedQuantity(imageReceipt.contract))} / {formatNumber(receiptSummary.totalQuantity)} {getContractUnit(imageReceipt.contract).toLowerCase()}</div>
+                  <div><strong>Đơn giá:</strong> {formatCurrency(Number(imageReceipt.contract.unitPrice) || 0)} / {getContractUnit(imageReceipt.contract).toLowerCase()}</div>
+                  <div><strong>Đã phát khung:</strong> {formatNumber(getIssuedQuantity(imageReceipt.contract))} {getContractUnit(imageReceipt.contract).toLowerCase()}</div>
+                </section>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
+                  <tbody>
+                    {[
+                      ['Tiền công đợt này', formatCurrency(imageReceipt.log.amount)],
+                      ['Trừ nguyên phụ liệu đợt này', formatCurrency(Number(imageReceipt.log.deductedMaterialAmount) || 0)],
+                      ['Trừ cọc đợt này', formatCurrency(Number(imageReceipt.log.deductedDeposit) || 0)],
+                      ['Đã trả đợt này', formatCurrency(Number(imageReceipt.log.paidAmount) || 0)],
+                      ['Đã trả lũy kế', formatCurrency(receiptSummary.paidAmount)],
+                      ['Còn nợ lũy kế', formatCurrency(receiptSummary.outstanding)],
+                      ['Trạng thái', receiptSummary.status],
+                      ...(receiptSummary.debtDueDate ? [['Hạn trả nợ', receiptSummary.debtDueDate]] : [])
+                    ].map(([label, value]) => (
+                      <tr key={label}>
+                        <th style={{ width: '58%', border: '1px solid #94a3b8', padding: '8px 10px', textAlign: 'left', fontWeight: 600 }}>{label}</th>
+                        <td style={{ border: '1px solid #94a3b8', padding: '8px 10px', textAlign: 'right', fontWeight: 700 }}>{value}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {Object.keys(imageReceipt.log.sizeQuantities || {}).length > 0 && (
+                  <p style={{ margin: '14px 0 0', fontSize: '13px' }}>
+                    <strong>Chi tiết theo size:</strong>{' '}
+                    {Object.entries(imageReceipt.log.sizeQuantities || {})
+                      .map(([size, quantity]) => `${size}: ${formatNumber(Number(quantity) || 0)}`)
+                      .join(' · ')}
+                  </p>
+                )}
+                {imageReceipt.log.note && <p style={{ margin: '12px 0 0', fontSize: '13px' }}><strong>Ghi chú:</strong> {imageReceipt.log.note}</p>}
+              </div>
+              <div className="knitting-receipt-actions" style={{ display: 'flex', justifyContent: 'flex-end', gap: '9px', flexWrap: 'wrap', marginTop: '18px', paddingTop: '14px', borderTop: '1px solid #e2e8f0' }}>
+                <button type="button" onClick={() => void handleShareReceiptImage()} disabled={isProcessingReceiptImage} style={{ padding: '9px 14px', backgroundColor: isProcessingReceiptImage ? '#94a3b8' : '#2563eb', color: '#fff', fontWeight: 700, border: 0, borderRadius: '6px', cursor: isProcessingReceiptImage ? 'wait' : 'pointer' }}>
+                  {isProcessingReceiptImage ? '⏳ Đang tạo ảnh...' : '📤 Chia sẻ Zalo'}
+                </button>
+                <button type="button" onClick={() => void handleDownloadReceiptImage()} disabled={isProcessingReceiptImage} style={{ padding: '9px 14px', backgroundColor: isProcessingReceiptImage ? '#94a3b8' : '#15803d', color: '#fff', fontWeight: 700, border: 0, borderRadius: '6px', cursor: isProcessingReceiptImage ? 'wait' : 'pointer' }}>
+                  {isProcessingReceiptImage ? '⏳ Đang tạo ảnh...' : '📥 Tải Ảnh Phiếu'}
+                </button>
+                <button type="button" onClick={() => window.print()} style={{ padding: '9px 14px', backgroundColor: '#475569', color: '#fff', fontWeight: 700, border: 0, borderRadius: '6px', cursor: 'pointer' }}>🖨️ In Phiếu / Lưu PDF</button>
+                <button type="button" onClick={() => setImageReceipt(null)} disabled={isProcessingReceiptImage} style={{ padding: '9px 14px', backgroundColor: '#dc2626', color: '#fff', fontWeight: 700, border: 0, borderRadius: '6px', cursor: isProcessingReceiptImage ? 'wait' : 'pointer' }}>❌ Đóng</button>
+              </div>
             </section>
           </div>
         )}

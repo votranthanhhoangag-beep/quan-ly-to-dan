@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { normalizeSpeechText } from '../utils/speechText';
+import { getPreferredVietnameseVoice, normalizeSpeechText } from '../utils/speechText';
 import type {
   AssistantDestination,
   AssistantReminder,
@@ -250,9 +250,7 @@ export function AIAssistantPanel({
     stopReading();
     const utterance = new SpeechSynthesisUtterance(normalizeSpeechText(text));
     utterance.lang = 'vi-VN';
-    const vietnameseVoice = synthesis.getVoices().find(voice =>
-      voice.lang.toLocaleLowerCase('vi').startsWith('vi')
-    );
+    const vietnameseVoice = getPreferredVietnameseVoice(synthesis.getVoices());
     if (vietnameseVoice) utterance.voice = vietnameseVoice;
     utterance.onstart = () => {
       if (utteranceRef.current?.utterance === utterance) setActiveSpeechId(id);
