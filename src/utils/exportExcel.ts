@@ -6,6 +6,14 @@ interface ExcelExportOptions {
   rows?: ReadonlyArray<ReadonlyArray<string | number>>;
 }
 
+interface ExcelRowsExportOptions {
+  fileNamePrefix: string;
+  sheetName: string;
+  headers: ReadonlyArray<string>;
+  rows: ReadonlyArray<ReadonlyArray<string | number>>;
+  filters?: Readonly<Record<string, string | undefined>>;
+}
+
 const getCellText = (cell: HTMLTableCellElement) =>
   (cell.innerText || cell.textContent || '')
     .replace(/\u00a0/g, ' ')
@@ -265,8 +273,33 @@ export const exportTableToExcel = async ({
     link.click();
     link.remove();
     window.setTimeout(() => window.URL.revokeObjectURL(downloadUrl), 0);
+    return true;
   } catch (error) {
     console.error('Không thể xuất file Excel:', error);
     window.alert('Không thể xuất file Excel. Vui lòng thử lại.');
+    return false;
   }
+};
+
+export const exportRowsToExcel = async ({
+  fileNamePrefix,
+  sheetName,
+  headers,
+  rows,
+  filters
+}: ExcelRowsExportOptions) => {
+  const table = document.createElement('table');
+  const headerRow = table.createTHead().insertRow();
+  headers.forEach(header => {
+    const cell = document.createElement('th');
+    cell.textContent = header;
+    headerRow.appendChild(cell);
+  });
+  return exportTableToExcel({
+    fileNamePrefix,
+    sheetName,
+    table,
+    rows,
+    filters
+  });
 };
