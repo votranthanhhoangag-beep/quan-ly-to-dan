@@ -168,7 +168,14 @@ export default function DashboardView({
     expenses,
     currentMonth
   );
-  const rawMaterialIssueCost = materialStockRows.reduce((sum, stock) => sum + stock.outgoingValue, 0);
+  const materialIncomingBySource = useMemo(
+    () => getMaterialIncomingBySource(materials, slips, expenses),
+    [materials, slips, expenses]
+  );
+  const rawMaterialPurchaseCost = materialIncomingBySource.reduce(
+    (sum, material) => sum + material.companyIncomingValue + material.outsideIncomingValue,
+    0
+  );
   const lowStockMaterials = materialStockRows.flatMap(stock => {
     const material = materials.find(item => `id:${item.id}` === stock.key);
     const minimum = Number(material?.lowStockLimit);
@@ -758,7 +765,7 @@ export default function DashboardView({
     Number(contract.totalAmount) || (Number(contract.quantity) || 0) * (Number(contract.unitPrice) || 0);
   const companyContractValue = parentContracts.reduce((sum, contract) => sum + getContractAmount(contract), 0);
   const weavingContractValue = subContracts.reduce((sum, contract) => sum + getContractAmount(contract), 0);
-  const totalContractCosts = weavingContractValue + rawMaterialIssueCost;
+  const totalContractCosts = weavingContractValue + rawMaterialPurchaseCost;
   const remainingContractValue = companyContractValue - weavingContractValue;
   const totalFinancialParentQty = parentContracts.reduce((sum, contract) => sum + (Number(contract.quantity) || 0), 0);
 
@@ -876,8 +883,7 @@ export default function DashboardView({
   const actualNetRevenue = totalRealizedRevenue - weavingContractValue;
 
   const parentMaterialSummary = useMemo(() => {
-    const incomingByKey = new Map(getMaterialIncomingBySource(materials, slips, expenses)
-      .map(row => [row.key, row]));
+    const incomingByKey = new Map(materialIncomingBySource.map(row => [row.key, row]));
     const totals = new Map<string, {
       name: string;
       unit: string;
@@ -938,7 +944,7 @@ export default function DashboardView({
         }))
         .sort((first, second) => second.quantity - first.quantity || first.name.localeCompare(second.name, 'vi'))
     };
-  }, [parentContracts, materials, slips, expenses]);
+  }, [parentContracts, materials, materialIncomingBySource]);
   const topMaterials = parentMaterialSummary.totals;
   const contractDebts = displaySubContracts
     .map(contract => ({
@@ -1950,7 +1956,7 @@ export default function DashboardView({
             <div className="erp-dashboard-stat text-2xl sm:text-3xl" style={{ marginTop: '7px', color: '#be123c', fontWeight: 800, wordBreak: 'break-word' }}>{formatCurrency(totalContractCosts)}</div>
             <small style={{ display: 'grid', gap: '3px', marginTop: '5px', color: '#9f1239', wordBreak: 'break-word' }}>
               <span>Chi phí tổ đan: <strong>{formatCurrency(weavingContractValue)}</strong></span>
-              <span>Chi phí nguyên phụ liệu: <strong>{formatCurrency(rawMaterialIssueCost)}</strong></span>
+              <span>Chi phí nguyên phụ liệu: <strong>{formatCurrency(rawMaterialPurchaseCost)}</strong></span>
             </small>
           </div>
 

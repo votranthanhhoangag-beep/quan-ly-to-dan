@@ -108,8 +108,8 @@ const normalizeProductSearch = (value: unknown) => String(value ?? '')
   .replace(/đ/g, 'd')
   .replace(/[^a-z0-9]/g, '');
 
-const getStockQuality = (value: unknown, fallback: StockQuality): StockQuality => {
-  if (!value || typeof value !== 'object') return fallback;
+const getExplicitStockQuality = (value: unknown): StockQuality | null => {
+  if (!value || typeof value !== 'object') return null;
   const record = value as Record<string, unknown>;
   const qualifiedFlag = record.is_qualified ?? record.isQualified;
   if (typeof qualifiedFlag === 'boolean') return qualifiedFlag ? 'qualified' : 'defective';
@@ -126,8 +126,11 @@ const getStockQuality = (value: unknown, fallback: StockQuality): StockQuality =
   if (['loại', 'loai', 'hàng loại', 'hang loai', 'lỗi', 'loi', 'defective', 'rejected', 'không đạt', 'khong dat'].includes(status)) {
     return 'defective';
   }
-  return fallback;
+  return null;
 };
+
+const getStockQuality = (value: unknown, fallback: StockQuality): StockQuality =>
+  getExplicitStockQuality(value) || fallback;
 
 const getReceiptQuantityInContractUnits = (
   contract: ContractItem,
@@ -1053,6 +1056,8 @@ export default function InventoryStockReport() {
     contracts.forEach(contract => {
       const sizeCount = getPiecesPerSet(contract.productCode);
       (Array.isArray(contract.receivedGoodsLogs) ? contract.receivedGoodsLogs : []).filter(Boolean).forEach(log => {
+        const quality = getExplicitStockQuality(log);
+        if (!quality) return;
         const date = normalizeFilterDate(log.receivedDate);
         const beforePeriod = Boolean(periodStart && (!date || date < periodStart));
         if (periodEnd && date && date > periodEnd) return;
@@ -1075,7 +1080,7 @@ export default function InventoryStockReport() {
           bundles,
           Number(log.quantity) || 0,
           1,
-          getStockQuality(log, 'qualified')
+          quality
         );
       });
     });
@@ -1502,7 +1507,7 @@ export default function InventoryStockReport() {
     contracts.forEach(contract => {
       if (contract.contractType !== 'SUB' && !contract.craftGroupLeader) return;
       const receivedQualified = (Array.isArray(contract.receivedGoodsLogs) ? contract.receivedGoodsLogs : [])
-        .filter(log => getStockQuality(log, 'qualified') === 'qualified')
+        .filter(log => getExplicitStockQuality(log) === 'qualified')
         .reduce((sum, log) => sum + getReceiptQuantityInContractUnits(contract, log), 0);
       const loggedExports = (Array.isArray(contract.exportLogs) ? contract.exportLogs : [])
         .reduce((sum, log) => sum + (Number(log.actualQty) || 0), 0);

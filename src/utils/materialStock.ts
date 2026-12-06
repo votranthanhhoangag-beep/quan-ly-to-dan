@@ -93,7 +93,9 @@ export interface MaterialIncomingSourceRow {
   code: string;
   unit: string;
   companyIncoming: number;
+  companyIncomingValue: number;
   outsideIncoming: number;
+  outsideIncomingValue: number;
 }
 
 export const getMaterialIncomingBySource = (
@@ -110,6 +112,10 @@ export const getMaterialIncomingBySource = (
     const catalogMaterial = findCatalogMaterial(line, materials);
     const name = String(line.materialName || catalogMaterial?.name || '').trim();
     if (quantity <= 0 || !name) return;
+    const savedAmount = Number(line.amount);
+    const amount = line.amount !== undefined && Number.isFinite(savedAmount) && savedAmount > 0
+      ? savedAmount
+      : quantity * (Number(line.unitPrice) || 0);
     const code = String(catalogMaterial?.code || line.materialCode || '').trim();
     const unit = getMaterialUnit(line, materials);
     const key = `${getMaterialKey(line, materials)}|unit:${unit.toLocaleLowerCase('vi')}`;
@@ -119,9 +125,12 @@ export const getMaterialIncomingBySource = (
       code,
       unit,
       companyIncoming: 0,
-      outsideIncoming: 0
+      companyIncomingValue: 0,
+      outsideIncoming: 0,
+      outsideIncomingValue: 0
     };
     current[source] += quantity;
+    current[source === 'companyIncoming' ? 'companyIncomingValue' : 'outsideIncomingValue'] += amount;
     rows.set(key, current);
   };
 
