@@ -1897,7 +1897,9 @@ export default function DashboardView({
             </div>
             <div className="erp-dashboard-stat text-2xl sm:text-3xl" style={{ marginTop: '7px', color: '#15803d', fontWeight: 800, wordBreak: 'break-word' }}>{formatCurrency(totalRealizedRevenue)}</div>
             <small style={{ display: 'block', marginTop: '4px', color: '#166534', wordBreak: 'break-word' }}>
-              Đã xuất đạt: <strong>{formatNumber(totalGoodExportQuantity)}</strong> sản phẩm
+              Đã xuất đạt: <strong>{totalExportByUnit.length > 0
+                ? totalExportByUnit.map(({ good, unit }) => `${formatNumber(good)} ${unit}`).join(' · ')
+                : '0'}</strong>
             </small>
           </div>
 

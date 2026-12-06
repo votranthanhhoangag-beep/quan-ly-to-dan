@@ -515,6 +515,12 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
       .reduce((sum, log) => sum + (Number(log.actualQty) || 0), 0);
     return loggedQuantity + (Number(newQty) || 0);
   }, [exportLogs, newQty]);
+  const parentMaterialNormsSignature = parentContractMaterials.map(row =>
+    `${row.id}:${row.normPerUnit}`
+  ).join('|');
+  const subContractMaterialNormsSignature = subContractMaterials.map(row =>
+    `${row.id}:${row.normPerUnit}`
+  ).join('|');
 
   useEffect(() => {
     if (activeTab !== 'PARENT') return;
@@ -543,9 +549,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
       });
       return changed ? nextRows : rows;
     });
-  }, [activeTab, quantity, parentContractMaterials.map(row =>
-    `${row.id}:${row.normPerUnit}`
-  ).join('|')]);
+  }, [activeTab, quantity, parentMaterialNormsSignature]);
 
   useEffect(() => {
     if (activeTab !== 'SUB') return;
@@ -570,9 +574,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
       });
       return changed ? nextRows : rows;
     });
-  }, [activeTab, subContractActualReceived, subContractMaterials.map(row =>
-    `${row.id}:${row.normPerUnit}`
-  ).join('|')]);
+  }, [activeTab, subContractActualReceived, subContractMaterialNormsSignature]);
 
   useEffect(() => {
     if (activeTab !== 'SUB') return;
@@ -882,7 +884,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
         quantityManuallyEdited: false
       };
     }));
-  }, [activeTab, contractQty, quantity, productItems, materialItems, slips, expenses]);
+  }, [productItems, materialItems, slips, expenses]);
 
   const handleProductCodeSelect = (codeStr: string) => {
     try {
@@ -1417,7 +1419,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
     return quantity;
   };
 
-  const getParentReturnedTotal = (contract: any) => {
+  const getParentReturnedTotal = useCallback((contract: any) => {
     if (!contract) return 0;
     return (Array.isArray(slips) ? slips : [])
       .filter((slip: any) => slip && String(slip.type || '').toUpperCase() === 'XUAT_KS_TRA_CTY')
@@ -1449,9 +1451,9 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
           ? sum + (Number(line.quantity) || 0)
           : sum;
       }, 0);
-  };
+  }, [slips]);
 
-  const getParentReceivedTotal = (contract: any) => {
+  const getParentReceivedTotal = useCallback((contract: any) => {
     if (!contract) return 0;
     return Math.max(
       0,
@@ -1471,9 +1473,9 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
           sum + getReceiptQuantityInContractUnits(slip, String(contract?.productCode || '')), 0) -
         getParentReturnedTotal(contract)
     );
-  };
+  }, [slips, getParentReturnedTotal]);
 
-  const getSubcontractFrameCapacity = (
+  const getSubcontractFrameCapacity = useCallback((
     parentContractNo: string,
     code: string,
     excludedSubContractId?: string | number | null
@@ -1510,11 +1512,11 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
       assignedToOtherContracts,
       available: Math.max(0, received - assignedToOtherContracts + currentSubContractQuantity)
     };
-  };
+  }, [parentContractsList, getParentReceivedTotal, subContractsList]);
 
   const subContractFrameCapacity = useMemo(
     () => getSubcontractFrameCapacity(selectedParentNo, productCode, editingId),
-    [selectedParentNo, productCode, editingId, contractItems, slips]
+    [selectedParentNo, productCode, editingId, getSubcontractFrameCapacity]
   );
 
   const availableSubContractProductCodes = useMemo(() => {
@@ -1548,7 +1550,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
       availableCodes.push(editingCode);
     }
     return availableCodes;
-  }, [editingId, contractItems, parentProductCodeList, slips]);
+  }, [editingId, contractItems, parentProductCodeList, parentContractsList, getSubcontractFrameCapacity]);
 
   const productCodeOptions = useMemo(
     () => activeTab === 'SUB' ? availableSubContractProductCodes : uniqueProductCodeList,
