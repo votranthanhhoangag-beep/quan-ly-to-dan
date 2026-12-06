@@ -3,6 +3,7 @@ import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import { useApp } from '../context/AppContext';
 import { exportRowsToExcel } from '../utils/exportExcel';
 import { normalizeFilterText } from '../utils/listFilters';
+import { getCurrentGradedKnittingExportSlips } from '../utils/knittingExportSources';
 import {
   findClosestProductName,
   matchesProductNameSearch,
@@ -140,6 +141,10 @@ export default function DashboardView({
   const contracts = Array.isArray(loadedContracts) ? loadedContracts : EMPTY_ARRAY;
   const slips = Array.isArray(loadedSlips) ? loadedSlips : EMPTY_ARRAY;
   const knittingExportSlips = Array.isArray(loadedKnittingExportSlips) ? loadedKnittingExportSlips : EMPTY_ARRAY;
+  const currentGradedKnittingExportSlips = useMemo(
+    () => getCurrentGradedKnittingExportSlips(contracts, slips, knittingExportSlips),
+    [contracts, slips, knittingExportSlips]
+  );
   const materials = Array.isArray(loadedMaterials) ? loadedMaterials : [];
   const expenses = Array.isArray(loadedExpenses) ? loadedExpenses : [];
   const [productSearchTerm, setProductSearchTerm] = useState('');
@@ -785,7 +790,7 @@ export default function DashboardView({
         if (!line) return;
         const sourceExportId = line.sourceKnittingExportSlipId;
         if (sourceExportId === undefined || sourceExportId === null) return;
-        const sourceExport = knittingExportSlips.find(item =>
+        const sourceExport = currentGradedKnittingExportSlips.find(item =>
           String(item.id) === String(sourceExportId)
         );
         const piecesPerSet = Number(sourceExport?.piecesPerSet) || 1;
@@ -808,11 +813,10 @@ export default function DashboardView({
       });
     });
     return result;
-  }, [slips, knittingExportSlips]);
+  }, [slips, currentGradedKnittingExportSlips]);
 
   const realizedRevenueContracts = useMemo(() => parentContracts.map(contract => {
-    const matchedExports = knittingExportSlips.filter(slip => {
-      if (slip.is_graded === false) return false;
+    const matchedExports = currentGradedKnittingExportSlips.filter(slip => {
       const parent = findParentForExport(slip);
       return parent ? String(parent.id) === String(contract.id) : false;
     });
@@ -861,7 +865,7 @@ export default function DashboardView({
       fulfillmentPercent,
       exportCount: matchedExports.length
     };
-  }), [parentContracts, knittingExportSlips, getParentReceivedQuantity, findParentForExport, repairedGoodQuantityByExport]);
+  }), [parentContracts, currentGradedKnittingExportSlips, getParentReceivedQuantity, findParentForExport, repairedGoodQuantityByExport]);
 
   const { totalRealizedRevenue, totalExportByUnit } = useMemo(() => {
     const totalsByUnit = new Map<string, { unit: string; good: number; defective: number; total: number }>();

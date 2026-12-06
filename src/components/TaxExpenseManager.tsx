@@ -3,6 +3,7 @@ import { Fragment, useMemo, useState } from 'react';
 import { useApp, type ContractItem, type ContractSettlement, type DefectiveGoodsImportSlip, type ExpenseItem, type KnittingExportSlip, type SlipItem } from '../context/AppContext';
 import ExpenseAllocationManager from './ExpenseAllocationManager';
 import { matchesMonthFilter } from '../utils/listFilters';
+import { getCurrentGradedKnittingExportSlips } from '../utils/knittingExportSources';
 
 type ReportTab = 'revenue' | 'expenses' | 'vat';
 
@@ -315,9 +316,13 @@ export default function TaxExpenseManager() {
   const [activeTab, setActiveTab] = useState<'overview' | 'allocation'>('overview');
   const [reportTab, setReportTab] = useState<ReportTab>('revenue');
   const [month, setMonth] = useState('');
+  const currentGradedKnittingExportSlips = useMemo(
+    () => getCurrentGradedKnittingExportSlips(contracts, slips, knittingExportSlips),
+    [contracts, slips, knittingExportSlips]
+  );
   const revenueRows = useMemo(
-    () => getRevenueRows(contracts, knittingExportSlips, month),
-    [contracts, knittingExportSlips, month]
+    () => getRevenueRows(contracts, currentGradedKnittingExportSlips, month),
+    [contracts, currentGradedKnittingExportSlips, month]
   );
   const settlementRows = useMemo(
     () => getSettlementRows(contracts, month),
