@@ -842,6 +842,102 @@ main textarea {
   outline-offset: 3px;
 }
 
+.erp-reconciliation-export {
+  background: #1d4ed8;
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+
+.erp-reconciliation-export:hover:not(:disabled) {
+  background: #1e40af;
+}
+
+.erp-reconciliation-export:active:not(:disabled) {
+  background: #1e3a8a;
+}
+
+.erp-reconciliation-export:disabled {
+  background: #94a3b8;
+  border-color: #94a3b8;
+  cursor: wait;
+}
+
+.erp-reconciliation-export:focus-visible,
+.erp-reconciliation-clear:focus-visible,
+.erp-reconciliation-option:focus-visible,
+.erp-reconciliation-input:focus-visible,
+.erp-reconciliation-attachment:focus-visible {
+  outline: 3px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.erp-reconciliation-input::placeholder {
+  color: #64748b;
+  opacity: 1;
+}
+
+.erp-reconciliation-clear {
+  background: #fff;
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+
+.erp-reconciliation-clear:hover {
+  background: #f1f5f9;
+}
+
+.erp-reconciliation-option {
+  background: #fff;
+  cursor: pointer;
+}
+
+.erp-reconciliation-option:hover,
+.erp-reconciliation-option[aria-selected="true"] {
+  background: #eff6ff;
+}
+
+.erp-reconciliation-attachment {
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.erp-reconciliation-attachment:hover {
+  border-color: #93c5fd !important;
+  background: #f8fafc !important;
+  text-decoration: underline !important;
+  text-underline-offset: 3px;
+}
+
+.erp-frame-export-team-search:focus-visible,
+.erp-frame-export-search-clear:focus-visible,
+.erp-frame-export-suggestion:focus-visible {
+  outline: 3px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.erp-frame-export-team-search::placeholder {
+  color: #64748b;
+  opacity: 1;
+}
+
+.erp-frame-export-search-clear {
+  background: #fff;
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+
+.erp-frame-export-search-clear:hover {
+  background: #f1f5f9;
+}
+
+.erp-frame-export-suggestion {
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.erp-frame-export-suggestion:hover {
+  border-color: #93c5fd !important;
+  background: #eff6ff !important;
+}
+
 .erp-excel-export-button {
   display: inline-flex;
   min-height: 36px;

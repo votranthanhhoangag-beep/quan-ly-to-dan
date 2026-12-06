@@ -683,7 +683,7 @@ export default function DefectiveGoodsImportManager() {
         <h3 style={{ padding: '14px 16px', margin: 0, color: '#1e293b', fontSize: '15px' }}>Lịch Sử Phiếu Nhập Hàng Loại</h3>
         <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll"><ExcelExportTable style={{ borderCollapse: 'collapse' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
           <thead><tr>
-            {['Phiếu / Ngày', 'Mã hàng / Tên hàng', 'Tổ đan / Phiếu nguồn', 'HĐ Công ty A', 'HĐ đối chiếu B-A', 'Quy cách nhập', 'Số lượng quy đổi', 'Thao tác'].map(label => (
+            {['Phiếu / Ngày', 'Mã hàng / Tên hàng', 'Tổ đan / Phiếu nguồn', 'HĐ Công ty A', 'HĐ Công ty B', 'Quy cách nhập', 'Số lượng quy đổi', 'Thao tác'].map(label => (
               <th className="whitespace-nowrap" key={label} style={tableHeaderStyle}>{label}</th>
             ))}
           </tr></thead>

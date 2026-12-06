@@ -1,6 +1,8 @@
 import ExcelExportTable from './ExcelExportTable';
-import { useCallback, useMemo, type ReactNode } from 'react';
+import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import { useApp } from '../context/AppContext';
+import { exportRowsToExcel } from '../utils/exportExcel';
+import { normalizeFilterText } from '../utils/listFilters';
 import {
   getContractMaterialAmount,
   getContractFinancialSummary,
@@ -14,6 +16,8 @@ import { getMaterialIncomingBySource, getMaterialKey, getMaterialStockRows, getM
 
 const formatNumber = (value: number) => value.toLocaleString('vi-VN');
 const formatCurrency = (value: number) => `${value.toLocaleString('vi-VN')} đ`;
+const formatUnitPrice = (price: number | null, unit: string) =>
+  price === null ? '—' : `${formatCurrency(price)}${unit ? ` / ${unit.toLocaleLowerCase('vi')}` : ''}`;
 const EMPTY_ARRAY: never[] = [];
 const parseScheduleDate = (value: unknown) => {
   const dateValue = String(value || '').trim();
@@ -43,6 +47,72 @@ const cardStyle = {
 } as const;
 
 type DashboardDestination = 'contracts' | 'inventory' | 'materialStockReport';
+type ReconciliationStage = 'Nhập khung' | 'Xuất khung' | 'Nhập hàng đan' | 'Xuất hàng đan';
+
+interface ProductOption {
+  code: string;
+  name: string;
+  aliases: string[];
+}
+
+interface ReconciliationEntry {
+  id: string;
+  stage: ReconciliationStage;
+  date: string;
+  slipNo: string;
+  contractNo: string;
+  partner: string;
+  quantity: string;
+  details: string;
+  attachments: EvidenceAttachment[];
+}
+
+interface ProductPriceHistoryEntry {
+  id: string;
+  companyContractNo: string;
+  companyDueDate: string;
+  companyPrice: number | null;
+  companyUnit: string;
+  craftGroupLeader: string;
+  craftContractNo: string;
+  craftDueDate: string;
+  craftPrice: number | null;
+  craftUnit: string;
+}
+
+interface EvidenceAttachment {
+  name: string;
+  url: string;
+  mimeType: string;
+  isImage: boolean;
+  source: string;
+}
+
+const RECONCILIATION_STAGES: ReconciliationStage[] = [
+  'Nhập khung',
+  'Xuất khung',
+  'Nhập hàng đan',
+  'Xuất hàng đan'
+];
+
+const normalizeProductCode = (value: unknown) =>
+  String(value ?? '').trim().toLocaleLowerCase('vi');
+
+const createEvidenceAttachment = (
+  value: unknown,
+  name: string,
+  source: string,
+  mimeType = ''
+): EvidenceAttachment | null => {
+  if (typeof value !== 'string' || !value.trim()) return null;
+  const url = value.trim();
+  const normalizedMimeType = mimeType.toLocaleLowerCase('vi');
+  const isImage = normalizedMimeType.startsWith('image/') ||
+    /^data:image\//i.test(url) ||
+    /\.(?:png|jpe?g|gif|webp|svg|bmp)(?:[?#].*)?$/i.test(url);
+
+  return { name, url, mimeType: normalizedMimeType, isImage, source };
+};
 
 export default function DashboardView({
   onNavigate,
@@ -52,6 +122,7 @@ export default function DashboardView({
   canNavigate: (destination: DashboardDestination) => boolean;
 }) {
   const {
+    products: loadedProducts,
     contracts: loadedContracts,
     slips: loadedSlips,
     knittingExportSlips: loadedKnittingExportSlips,
@@ -61,11 +132,18 @@ export default function DashboardView({
     mileageLogs = [],
     updateVehicle
   } = useApp();
+  const products = Array.isArray(loadedProducts) ? loadedProducts : EMPTY_ARRAY;
   const contracts = Array.isArray(loadedContracts) ? loadedContracts : EMPTY_ARRAY;
   const slips = Array.isArray(loadedSlips) ? loadedSlips : EMPTY_ARRAY;
   const knittingExportSlips = Array.isArray(loadedKnittingExportSlips) ? loadedKnittingExportSlips : EMPTY_ARRAY;
   const materials = Array.isArray(loadedMaterials) ? loadedMaterials : [];
   const expenses = Array.isArray(loadedExpenses) ? loadedExpenses : [];
+  const [productSearchTerm, setProductSearchTerm] = useState('');
+  const [selectedProductCode, setSelectedProductCode] = useState('');
+  const [activeProductSuggestion, setActiveProductSuggestion] = useState(0);
+  const [showProductPriceHistory, setShowProductPriceHistory] = useState(false);
+  const [isExportingReconciliation, setIsExportingReconciliation] = useState(false);
+  const [isExportingPriceHistory, setIsExportingPriceHistory] = useState(false);
   const today = new Date();
   const currentMonth = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
   const todayUtc = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
@@ -145,7 +223,9 @@ export default function DashboardView({
   const displayParentContracts = parentContracts.filter(contract =>
     !contract.noDeposit && getContractReceivedDeposit(contract) <= 0
   );
-  const displaySubContracts = subContracts.filter(contract => getContractReceivedDeposit(contract) <= 0);
+  const displaySubContracts = subContracts.filter(contract =>
+    !contract.noDeposit && getContractReceivedDeposit(contract) <= 0
+  );
   const frameReceipts = useMemo(
     () => slips.filter(slip => {
       const slipNo = String(slip.slipNo || '').toUpperCase();
@@ -156,6 +236,296 @@ export default function DashboardView({
     }),
     [slips]
   );
+  const productOptions = useMemo(() => {
+    const options = new Map<string, ProductOption>();
+    const addOption = (rawCode: unknown, rawName: unknown) => {
+      const code = String(rawCode || '').trim();
+      const name = String(rawName || '').trim();
+      const key = normalizeProductCode(code);
+      if (!key) return;
+      const existing = options.get(key);
+      if (existing) {
+        if (name && !existing.aliases.some(alias => normalizeFilterText(alias) === normalizeFilterText(name))) {
+          existing.aliases.push(name);
+        }
+        return;
+      }
+      options.set(key, { code, name: name || code, aliases: name ? [name] : [] });
+    };
+
+    products.forEach(product => addOption(product.code, product.name));
+    contracts.forEach(contract => addOption(contract.productCode, contract.productName));
+    slips.forEach(slip => addOption(slip.productCode, slip.productName));
+    knittingExportSlips.forEach(slip => addOption(slip.productCode, slip.productName));
+
+    return Array.from(options.values()).sort((first, second) =>
+      first.name.localeCompare(second.name, 'vi') || first.code.localeCompare(second.code, 'vi')
+    );
+  }, [contracts, knittingExportSlips, products, slips]);
+  const matchingProductSuggestions = useMemo(() => {
+    const query = normalizeFilterText(productSearchTerm);
+    if (!query || selectedProductCode) return [];
+    return productOptions
+      .filter(option =>
+        normalizeFilterText(option.code).includes(query) ||
+        option.aliases.some(alias => normalizeFilterText(alias).includes(query))
+      )
+      .slice(0, 8);
+  }, [productOptions, productSearchTerm, selectedProductCode]);
+  const selectedProduct = productOptions.find(option =>
+    normalizeProductCode(option.code) === normalizeProductCode(selectedProductCode)
+  );
+  const productPriceHistory = useMemo(() => {
+    const selectedCode = normalizeProductCode(selectedProductCode);
+    if (!selectedCode) return [] as ProductPriceHistoryEntry[];
+
+    const matchingContracts = contracts.filter(contract =>
+      normalizeProductCode(contract.productCode) === selectedCode
+    );
+    const matchingSubContracts = matchingContracts.filter(contract => contract.contractType === 'SUB');
+    const matchingCompanyContracts = matchingContracts.filter(contract => contract.contractType !== 'SUB');
+    const matchedSubContractIds = new Set<string>();
+    const entries: ProductPriceHistoryEntry[] = [];
+    const getPrice = (value: unknown) => {
+      const price = Number(value);
+      return Number.isFinite(price) ? price : null;
+    };
+
+    matchingCompanyContracts.forEach(companyContract => {
+      const companyContractNo = normalizeFilterText(companyContract.contractNo);
+      const relatedSubContracts = companyContractNo
+        ? matchingSubContracts.filter(contract =>
+          normalizeFilterText(contract.parentContractNo) === companyContractNo
+        )
+        : [];
+      if (relatedSubContracts.length === 0) {
+        entries.push({
+          id: `company:${companyContract.id}`,
+          companyContractNo: companyContract.contractNo || '—',
+          companyDueDate: companyContract.dueDate || '',
+          companyPrice: getPrice(companyContract.unitPrice),
+          companyUnit: companyContract.unit || '',
+          craftGroupLeader: '',
+          craftContractNo: '',
+          craftDueDate: '',
+          craftPrice: null,
+          craftUnit: ''
+        });
+        return;
+      }
+
+      relatedSubContracts.forEach(craftContract => {
+        matchedSubContractIds.add(String(craftContract.id));
+        entries.push({
+          id: `company:${companyContract.id}:craft:${craftContract.id}`,
+          companyContractNo: companyContract.contractNo || '—',
+          companyDueDate: companyContract.dueDate || '',
+          companyPrice: getPrice(companyContract.unitPrice),
+          companyUnit: companyContract.unit || '',
+          craftGroupLeader: craftContract.craftGroupLeader || '',
+          craftContractNo: craftContract.contractNo || '',
+          craftDueDate: craftContract.dueDate || '',
+          craftPrice: getPrice(craftContract.unitPrice),
+          craftUnit: craftContract.unit || ''
+        });
+      });
+    });
+
+    matchingSubContracts
+      .filter(contract => !matchedSubContractIds.has(String(contract.id)))
+      .forEach(craftContract => {
+        const parentContractNo = normalizeFilterText(craftContract.parentContractNo);
+        const companyContract = parentContractNo
+          ? contracts.find(contract =>
+            contract.contractType !== 'SUB' &&
+            normalizeFilterText(contract.contractNo) === parentContractNo
+          )
+          : undefined;
+        entries.push({
+          id: `craft:${craftContract.id}`,
+          companyContractNo: companyContract?.contractNo || craftContract.parentContractNo || '—',
+          companyDueDate: companyContract?.dueDate || '',
+          companyPrice: companyContract ? getPrice(companyContract.unitPrice) : null,
+          companyUnit: companyContract?.unit || '',
+          craftGroupLeader: craftContract.craftGroupLeader || '',
+          craftContractNo: craftContract.contractNo || '',
+          craftDueDate: craftContract.dueDate || '',
+          craftPrice: getPrice(craftContract.unitPrice),
+          craftUnit: craftContract.unit || ''
+        });
+      });
+
+    return entries.sort((first, second) => {
+      const firstDate = parseScheduleDate(first.craftDueDate || first.companyDueDate)?.getTime() || 0;
+      const secondDate = parseScheduleDate(second.craftDueDate || second.companyDueDate)?.getTime() || 0;
+      return secondDate - firstDate ||
+        first.companyContractNo.localeCompare(second.companyContractNo, 'vi');
+    });
+  }, [contracts, selectedProductCode]);
+  const reconciliation = useMemo(() => {
+    const selectedCode = normalizeProductCode(selectedProductCode);
+    if (!selectedCode) return { entries: [] as ReconciliationEntry[], attachments: [] as EvidenceAttachment[] };
+
+    const matchingContracts = contracts.filter(contract =>
+      normalizeProductCode(contract.productCode) === selectedCode
+    );
+    const matchingContractNumbers = new Set(matchingContracts.map(contract =>
+      normalizeFilterText(contract.contractNo)
+    ).filter(Boolean));
+    const matchesProduct = (recordCode: unknown, contractNo: unknown) => {
+      const code = normalizeProductCode(recordCode);
+      if (code) return code === selectedCode;
+      return matchingContractNumbers.has(normalizeFilterText(contractNo));
+    };
+    const attachmentMap = new Map<string, EvidenceAttachment>();
+    const addAttachment = (attachment: EvidenceAttachment | null) => {
+      if (!attachment) return;
+      attachmentMap.set(`${attachment.source}|${attachment.url}`, attachment);
+    };
+    matchingContracts.forEach(contract => {
+      addAttachment(createEvidenceAttachment(
+        contract.contractImage,
+        `Hồ sơ ${contract.contractNo || 'hợp đồng'}`,
+        `Hợp đồng ${contract.contractNo || '—'}`
+      ));
+    });
+
+    const matchingFrameReceipts = frameReceipts.filter(slip =>
+      matchesProduct(slip.productCode, slip.contractNo)
+    );
+    const entries: ReconciliationEntry[] = matchingFrameReceipts.map(slip => {
+      const contract = matchingContracts.find(item =>
+        normalizeFilterText(item.contractNo) === normalizeFilterText(slip.contractNo)
+      );
+      const source = `Phiếu ${slip.slipNo || 'nhập khung'}`;
+      const sizes = Object.entries(slip.sizeQuantities || {})
+        .map(([size, quantity]) => `${size}: ${formatNumber(Number(quantity) || 0)}`)
+        .join(' · ');
+      const attachments = [
+        createEvidenceAttachment(slip.imageProof, 'Hình chứng từ', source),
+        createEvidenceAttachment(slip.image, 'Hình phiếu', source)
+      ].filter((attachment): attachment is EvidenceAttachment => attachment !== null);
+      attachments.forEach(addAttachment);
+      return {
+        id: `frame-in:${slip.id}`,
+        stage: 'Nhập khung',
+        date: slip.date || '',
+        slipNo: slip.slipNo || '—',
+        contractNo: slip.contractNo || contract?.contractNo || '—',
+        partner: slip.partnerName || slip.partner || contract?.companyName || contract?.company || '—',
+        quantity: `${formatNumber(Number(slip.quantity) || 0)} ${slip.unit || 'khung'}`,
+        details: [sizes, slip.note].filter(Boolean).join(' · ') || '—',
+        attachments
+      };
+    });
+
+    matchingContracts.filter(contract => contract.contractType === 'SUB').forEach(contract => {
+      const logs = Array.isArray(contract.exportLogs) ? contract.exportLogs : [];
+      logs.forEach((log, index) => {
+        if (!(Number(log.actualQty) > 0) && !log.exportDate && !log.note) return;
+        entries.push({
+          id: `frame-out:${contract.id}:${log.id || index}`,
+          stage: 'Xuất khung',
+          date: log.exportDate || '',
+          slipNo: `Đợt giao khung ${index + 1}`,
+          contractNo: contract.contractNo || '—',
+          partner: contract.craftGroupLeader || '—',
+          quantity: `${formatNumber(Number(log.actualQty) || 0)} ${contract.unit || 'bộ'}`,
+          details: log.note || `Hợp đồng Công ty: ${contract.parentContractNo || '—'}`,
+          attachments: []
+        });
+      });
+      if (logs.length === 0 && Number(contract.totalActualExported) > 0) {
+        entries.push({
+          id: `frame-out-total:${contract.id}`,
+          stage: 'Xuất khung',
+          date: '',
+          slipNo: '—',
+          contractNo: contract.contractNo || '—',
+          partner: contract.craftGroupLeader || '—',
+          quantity: `${formatNumber(Number(contract.totalActualExported) || 0)} ${contract.unit || 'bộ'}`,
+          details: 'Tổng số liệu lưu trên hợp đồng; không có ngày chi tiết.',
+          attachments: []
+        });
+      }
+
+      (Array.isArray(contract.receivedGoodsLogs) ? contract.receivedGoodsLogs : []).forEach(log => {
+        if (!(Number(log.quantity) > 0) && !log.receivedDate && !log.note) return;
+        const sizes = Object.entries(log.sizeQuantities || {})
+          .map(([size, quantity]) => `${size}: ${formatNumber(Number(quantity) || 0)}`)
+          .join(' · ');
+        entries.push({
+          id: `knitting-in:${contract.id}:${log.id}`,
+          stage: 'Nhập hàng đan',
+          date: log.receivedDate || '',
+          slipNo: '—',
+          contractNo: contract.contractNo || '—',
+          partner: contract.craftGroupLeader || '—',
+          quantity: `Số ghi phiếu: ${formatNumber(Number(log.quantity) || 0)}`,
+          details: [
+            `Kiểu nhận: ${
+              (log.itemTypeOption || contract.itemTypeOption) === 'CAI'
+                ? 'cái theo size'
+                : (log.itemTypeOption || contract.itemTypeOption) === 'CA_HAI'
+                  ? 'bộ và cái lẻ theo size'
+                  : contract.unit || 'bộ'
+            }`,
+            sizes,
+            log.note
+          ].filter(Boolean).join(' · '),
+          attachments: []
+        });
+      });
+    });
+
+    const matchingKnittingExports = knittingExportSlips.filter(slip =>
+      matchesProduct(slip.productCode, slip.companyBContractNo || slip.sourceContractNo)
+    );
+    matchingKnittingExports.forEach(slip => {
+      const source = `Phiếu ${slip.slipNo || 'xuất hàng đan'}`;
+      const attachments = (Array.isArray(slip.attachments) ? slip.attachments : [])
+        .map(attachment => createEvidenceAttachment(
+          attachment.dataUrl,
+          attachment.name || 'Tệp chứng từ',
+          source,
+          attachment.mimeType
+        ))
+        .filter((attachment): attachment is EvidenceAttachment => attachment !== null);
+      attachments.forEach(addAttachment);
+      const goodQuantity = Number(slip.goodContractQuantity) || 0;
+      const defectiveQuantity = Number(slip.defectiveContractQuantity) || 0;
+      const goodSizes = Object.entries(slip.goodSizeQuantities || {})
+        .map(([size, quantity]) => `Đạt ${size}: ${formatNumber(Number(quantity) || 0)}`)
+        .join(' · ');
+      const defectiveSizes = Object.entries(slip.defectiveSizeQuantities || {})
+        .map(([size, quantity]) => `Loại ${size}: ${formatNumber(Number(quantity) || 0)}`)
+        .join(' · ');
+      entries.push({
+        id: `knitting-out:${slip.id}`,
+        stage: 'Xuất hàng đan',
+        date: slip.date || '',
+        slipNo: slip.slipNo || '—',
+        contractNo: slip.companyBContractNo || slip.sourceContractNo || '—',
+        partner: slip.parentCompanyName || slip.receivingDriver || '—',
+        quantity: `${formatNumber(goodQuantity + defectiveQuantity)} ${slip.unit || 'bộ'}`,
+        details: [
+          slip.is_graded === false ? 'Chưa phân loại' : `Đạt ${formatNumber(goodQuantity)} · Loại ${formatNumber(defectiveQuantity)}`,
+          goodSizes,
+          defectiveSizes,
+          slip.note
+        ].filter(Boolean).join(' · ') || '—',
+        attachments
+      });
+    });
+
+    entries.sort((first, second) => {
+      const firstDate = parseScheduleDate(first.date)?.getTime() || 0;
+      const secondDate = parseScheduleDate(second.date)?.getTime() || 0;
+      return secondDate - firstDate || first.slipNo.localeCompare(second.slipNo, 'vi');
+    });
+
+    return { entries, attachments: Array.from(attachmentMap.values()) };
+  }, [contracts, frameReceipts, knittingExportSlips, selectedProductCode]);
   const getContractContactPhone = (contract: typeof contracts[number]) => {
     const contactFields = contract as typeof contract & {
       companyPhone?: unknown;
@@ -473,12 +843,23 @@ export default function DashboardView({
     };
   }), [parentContracts, knittingExportSlips, getParentReceivedQuantity, findParentForExport, repairedGoodQuantityByExport]);
 
-  const { totalRealizedRevenue, totalGoodExportQuantity, totalDefectiveExportQuantity, totalExportQuantity } = useMemo(() => ({
-    totalRealizedRevenue: realizedRevenueContracts.reduce((sum, item) => sum + item.realizedRevenue, 0),
-    totalGoodExportQuantity: realizedRevenueContracts.reduce((sum, item) => sum + item.goodQuantity, 0),
-    totalDefectiveExportQuantity: realizedRevenueContracts.reduce((sum, item) => sum + item.defectiveQuantity, 0),
-    totalExportQuantity: realizedRevenueContracts.reduce((sum, item) => sum + item.totalExportQuantity, 0)
-  }), [realizedRevenueContracts]);
+  const { totalRealizedRevenue, totalExportByUnit } = useMemo(() => {
+    const totalsByUnit = new Map<string, { unit: string; good: number; defective: number; total: number }>();
+    realizedRevenueContracts.forEach(item => {
+      const unit = item.contract.unit || 'sản phẩm';
+      const key = unit.trim().toLocaleLowerCase('vi');
+      const totals = totalsByUnit.get(key) || { unit, good: 0, defective: 0, total: 0 };
+      totals.good += item.goodQuantity;
+      totals.defective += item.defectiveQuantity;
+      totals.total += item.totalExportQuantity;
+      totalsByUnit.set(key, totals);
+    });
+
+    return {
+      totalRealizedRevenue: realizedRevenueContracts.reduce((sum, item) => sum + item.realizedRevenue, 0),
+      totalExportByUnit: Array.from(totalsByUnit.values())
+    };
+  }, [realizedRevenueContracts]);
   const actualNetRevenue = totalRealizedRevenue - weavingContractValue;
 
   const parentMaterialSummary = useMemo(() => {
@@ -590,6 +971,101 @@ export default function DashboardView({
   ) : (
     <article style={{ ...cardStyle, backgroundColor, borderColor }}>{content}</article>
   );
+  const exportProductReconciliation = async () => {
+    if (!selectedProductCode) return;
+    setIsExportingReconciliation(true);
+    try {
+      const entriesByStage = (stage: ReconciliationStage) =>
+        reconciliation.entries.filter(entry => entry.stage === stage);
+      const rows = RECONCILIATION_STAGES.flatMap(stage => {
+        const stageEntries = entriesByStage(stage);
+        if (stageEntries.length === 0) {
+          return [[stage, '—', selectedProductCode, selectedProduct?.name || '—', '—', '—', '—', '—', 'Chưa có dữ liệu', '']];
+        }
+        return stageEntries.map(entry => [
+          entry.stage,
+          entry.date ? formatScheduleDate(entry.date) : '—',
+          selectedProductCode,
+          selectedProduct?.name || '—',
+          entry.slipNo,
+          entry.contractNo,
+          entry.partner,
+          entry.quantity,
+          entry.details,
+          entry.attachments.map(attachment => attachment.name).join('; ')
+        ]);
+      });
+      rows.push(...reconciliation.attachments.map(attachment => [
+        'Tệp đính kèm',
+        '—',
+        selectedProductCode,
+        selectedProduct?.name || '—',
+        attachment.source,
+        '—',
+        '—',
+        '—',
+        attachment.name,
+        attachment.url
+      ]));
+      await exportRowsToExcel({
+        fileNamePrefix: 'Doi_chung_ma_hang',
+        sheetName: 'Doi chung',
+        filters: {
+          'Ma_hang': selectedProductCode,
+          'Ten_hang': selectedProduct?.name || ''
+        },
+        headers: [
+          'Giai đoạn',
+          'Ngày',
+          'Mã hàng',
+          'Tên hàng',
+          'Mã phiếu / Tệp',
+          'Số hợp đồng',
+          'Đối tác / Tổ đan',
+          'Số lượng',
+          'Chi tiết',
+          'Tệp liên quan / Đường dẫn'
+        ],
+        rows
+      });
+    } finally {
+      setIsExportingReconciliation(false);
+    }
+  };
+  const exportProductPriceHistory = async () => {
+    if (!selectedProductCode || productPriceHistory.length === 0) return;
+    setIsExportingPriceHistory(true);
+    try {
+      await exportRowsToExcel({
+        fileNamePrefix: 'Lich_su_gia_ma_hang',
+        sheetName: 'Lich su gia',
+        filters: {
+          'Ma_hang': selectedProductCode,
+          'Ten_hang': selectedProduct?.name || ''
+        },
+        headers: [
+          'Hợp đồng Công ty',
+          'Hạn giao Công ty',
+          'Giá công ty',
+          'Tổ đan',
+          'Hợp đồng giao tổ đan',
+          'Hạn giao tổ đan',
+          'Giá giao cho tổ đan'
+        ],
+        rows: productPriceHistory.map(entry => [
+          entry.companyContractNo,
+          entry.companyDueDate ? formatScheduleDate(entry.companyDueDate) : '—',
+          formatUnitPrice(entry.companyPrice, entry.companyUnit),
+          entry.craftGroupLeader || '—',
+          entry.craftContractNo || '—',
+          entry.craftDueDate ? formatScheduleDate(entry.craftDueDate) : '—',
+          formatUnitPrice(entry.craftPrice, entry.craftUnit)
+        ])
+      });
+    } finally {
+      setIsExportingPriceHistory(false);
+    }
+  };
 
   return (
     <section aria-label="Tổng quan hoạt động xưởng" style={{ display: 'grid', gap: '18px' }}>
@@ -601,6 +1077,383 @@ export default function DashboardView({
           Số liệu tổng hợp trực tiếp từ hợp đồng và phiếu kho đang lưu trong hệ thống.
         </p>
       </header>
+
+      <section
+        aria-label="Tra cứu đối chứng theo mã hàng"
+        style={{ ...cardStyle, backgroundColor: '#f8fafc', borderColor: '#cbd5e1' }}
+      >
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '12px' }}>
+          <div>
+            <h3 style={{ margin: '0 0 5px', color: '#0f172a', fontSize: '17px', fontWeight: 800 }}>
+              Tra cứu đối chứng hàng hóa
+            </h3>
+            <p style={{ margin: 0, color: '#475569', fontSize: '13px' }}>
+              Tìm theo tên hoặc mã hàng để xem lịch sử khung, hàng đan và chứng từ liên quan.
+            </p>
+          </div>
+          {selectedProductCode && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+              <button
+                type="button"
+                className="erp-reconciliation-export"
+                onClick={() => void exportProductReconciliation()}
+                disabled={isExportingReconciliation}
+                style={{
+                  minHeight: '38px',
+                  padding: '8px 14px',
+                  border: '1px solid #1d4ed8',
+                  borderRadius: '6px',
+                  color: '#fff',
+                  fontSize: '13px',
+                  fontWeight: 700,
+                  cursor: isExportingReconciliation ? 'wait' : 'pointer'
+                }}
+              >
+                {isExportingReconciliation ? 'Đang xuất…' : 'Xuất Excel đối chứng'}
+              </button>
+              {showProductPriceHistory && productPriceHistory.length > 0 && (
+                <button
+                  type="button"
+                  className="erp-reconciliation-export"
+                  onClick={() => void exportProductPriceHistory()}
+                  disabled={isExportingPriceHistory}
+                  style={{
+                    minHeight: '38px',
+                    padding: '8px 14px',
+                    border: '1px solid #1d4ed8',
+                    borderRadius: '6px',
+                    color: '#fff',
+                    fontSize: '13px',
+                    fontWeight: 700,
+                    cursor: isExportingPriceHistory ? 'wait' : 'pointer'
+                  }}
+                >
+                  {isExportingPriceHistory ? 'Đang xuất…' : 'Xuất Excel lịch sử giá'}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div style={{ marginTop: '14px', maxWidth: '680px' }}>
+          <label htmlFor="dashboard-product-search" style={{ display: 'block', marginBottom: '6px', color: '#334155', fontSize: '13px', fontWeight: 700 }}>
+            Tên hàng hoặc mã hàng
+          </label>
+          <div style={{ display: 'flex', gap: '8px' }}>
+            <input
+              id="dashboard-product-search"
+              type="search"
+              className="erp-reconciliation-input"
+              role="combobox"
+              aria-autocomplete="list"
+              aria-expanded={matchingProductSuggestions.length > 0}
+              aria-controls="dashboard-product-suggestions"
+              aria-activedescendant={matchingProductSuggestions[activeProductSuggestion]
+                ? `dashboard-product-option-${activeProductSuggestion}`
+                : undefined}
+              autoComplete="off"
+              placeholder="Ví dụ: bộ 3 hoặc nhập mã hàng"
+              value={productSearchTerm}
+              onChange={event => {
+                setProductSearchTerm(event.target.value);
+                setSelectedProductCode('');
+                setActiveProductSuggestion(0);
+              }}
+              onKeyDown={event => {
+                if (event.key === 'ArrowDown' && matchingProductSuggestions.length > 0) {
+                  event.preventDefault();
+                  setActiveProductSuggestion(index => (index + 1) % matchingProductSuggestions.length);
+                } else if (event.key === 'ArrowUp' && matchingProductSuggestions.length > 0) {
+                  event.preventDefault();
+                  setActiveProductSuggestion(index =>
+                    (index - 1 + matchingProductSuggestions.length) % matchingProductSuggestions.length
+                  );
+                } else if (event.key === 'Enter' && matchingProductSuggestions[activeProductSuggestion]) {
+                  event.preventDefault();
+                  const option = matchingProductSuggestions[activeProductSuggestion];
+                  setSelectedProductCode(option.code);
+                  setProductSearchTerm(`${option.name} · ${option.code}`);
+                } else if (event.key === 'Escape') {
+                  setProductSearchTerm('');
+                  setSelectedProductCode('');
+                }
+              }}
+              style={{
+                width: '100%',
+                minWidth: 0,
+                minHeight: '42px',
+                padding: '9px 12px',
+                border: '1px solid #94a3b8',
+                borderRadius: '6px',
+                backgroundColor: '#fff',
+                color: '#0f172a',
+                fontSize: '14px',
+                boxSizing: 'border-box'
+              }}
+            />
+            {(productSearchTerm || selectedProductCode) && (
+              <button
+                type="button"
+                className="erp-reconciliation-clear"
+                onClick={() => {
+                  setProductSearchTerm('');
+                  setSelectedProductCode('');
+                  setActiveProductSuggestion(0);
+                }}
+                aria-label="Xóa tìm kiếm mã hàng"
+                style={{
+                  flexShrink: 0,
+                  padding: '8px 12px',
+                  border: '1px solid #cbd5e1',
+                  borderRadius: '6px',
+                  color: '#334155',
+                  fontWeight: 700,
+                  cursor: 'pointer'
+                }}
+              >
+                Xóa
+              </button>
+            )}
+          </div>
+          {matchingProductSuggestions.length > 0 && (
+            <ul
+              id="dashboard-product-suggestions"
+              role="listbox"
+              aria-label="Hàng hóa phù hợp"
+              style={{
+                display: 'grid',
+                gap: '4px',
+                margin: '6px 0 0',
+                padding: '5px',
+                listStyle: 'none',
+                border: '1px solid #cbd5e1',
+                borderRadius: '6px',
+                backgroundColor: '#fff'
+              }}
+            >
+              {matchingProductSuggestions.map((option, index) => (
+                <li key={normalizeProductCode(option.code)} role="presentation">
+                  <button
+                    id={`dashboard-product-option-${index}`}
+                    type="button"
+                    className="erp-reconciliation-option"
+                    role="option"
+                    aria-selected={index === activeProductSuggestion}
+                    onMouseEnter={() => setActiveProductSuggestion(index)}
+                    onClick={() => {
+                      setSelectedProductCode(option.code);
+                      setProductSearchTerm(`${option.name} · ${option.code}`);
+                    }}
+                    style={{
+                      display: 'flex',
+                      width: '100%',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: '12px',
+                      padding: '9px 10px',
+                      border: 0,
+                      borderRadius: '4px',
+                      color: '#0f172a',
+                      textAlign: 'left',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{option.name}</span>
+                    <strong style={{ flexShrink: 0, color: '#1d4ed8', fontSize: '12px' }}>
+                      Mã hàng: {option.code}
+                    </strong>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {productSearchTerm.trim() && !selectedProductCode && matchingProductSuggestions.length === 0 && (
+            <p role="status" style={{ margin: '7px 0 0', color: '#64748b', fontSize: '13px' }}>
+              Không tìm thấy hàng hóa khớp tên hoặc mã hàng.
+            </p>
+          )}
+          <label
+            htmlFor="dashboard-search-product-prices"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', marginTop: '10px', color: '#334155', fontSize: '13px', fontWeight: 700, cursor: 'pointer' }}
+          >
+            <input
+              id="dashboard-search-product-prices"
+              type="checkbox"
+              checked={showProductPriceHistory}
+              onChange={event => setShowProductPriceHistory(event.target.checked)}
+              style={{ width: '16px', height: '16px', accentColor: '#1d4ed8', cursor: 'pointer' }}
+            />
+            Tìm kiếm giá của mã hàng
+          </label>
+        </div>
+
+        {selectedProductCode && (
+          <div style={{ marginTop: '18px', paddingTop: '16px', borderTop: '1px solid #cbd5e1' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: '8px 14px', marginBottom: '14px' }}>
+              <h4 style={{ margin: 0, color: '#0f172a', fontSize: '15px' }}>
+                {selectedProduct?.name || 'Hàng hóa đã chọn'}
+              </h4>
+              <span style={{ color: '#1d4ed8', fontSize: '13px', fontWeight: 800 }}>
+                Mã hàng: {selectedProductCode}
+              </span>
+              <span style={{ color: '#64748b', fontSize: '12px' }}>
+                {reconciliation.entries.length} mốc dữ liệu · {reconciliation.attachments.length} tệp
+              </span>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: '12px' }}>
+              {RECONCILIATION_STAGES.map(stage => {
+                const stageEntries = reconciliation.entries.filter(entry => entry.stage === stage);
+                return (
+                  <section
+                    key={stage}
+                    aria-label={`Giai đoạn ${stage}`}
+                    style={{ minWidth: 0, padding: '12px', border: '1px solid #dbe3ec', borderRadius: '7px', backgroundColor: '#fff' }}
+                  >
+                    <h5 style={{ margin: '0 0 8px', color: '#334155', fontSize: '13px', fontWeight: 800 }}>
+                      {stage}
+                    </h5>
+                    {stageEntries.length === 0 ? (
+                      <p style={{ margin: 0, color: '#64748b', fontSize: '12px' }}>Chưa có dữ liệu.</p>
+                    ) : (
+                      <div style={{ display: 'grid', gap: '8px' }}>
+                        {stageEntries.map(entry => (
+                          <article key={entry.id} style={{ paddingTop: '8px', borderTop: '1px solid #e2e8f0', color: '#334155', fontSize: '12px' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '4px 10px' }}>
+                              <strong>{entry.date ? formatScheduleDate(entry.date) : 'Chưa có ngày'}</strong>
+                              <strong style={{ color: '#1d4ed8' }}>{entry.quantity}</strong>
+                            </div>
+                            <div style={{ marginTop: '3px', color: '#475569' }}>
+                              Phiếu: {entry.slipNo} · Hợp đồng: {entry.contractNo}
+                            </div>
+                            <div style={{ marginTop: '2px', color: '#475569' }}>
+                              Đối tác / Tổ đan: {entry.partner}
+                            </div>
+                            {entry.details !== '—' && (
+                              <div style={{ marginTop: '3px', color: '#64748b', overflowWrap: 'anywhere' }}>
+                                {entry.details}
+                              </div>
+                            )}
+                          </article>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                );
+              })}
+            </div>
+
+            <section aria-label="Tệp và hình ảnh chứng từ" style={{ marginTop: '14px' }}>
+              <h5 style={{ margin: '0 0 8px', color: '#334155', fontSize: '13px', fontWeight: 800 }}>
+                Tệp / hình ảnh đính kèm
+              </h5>
+              {reconciliation.attachments.length === 0 ? (
+                <p style={{ margin: 0, color: '#64748b', fontSize: '12px' }}>
+                  Chưa có tệp hoặc hình ảnh được lưu cho mã hàng này.
+                </p>
+              ) : (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(190px, 1fr))', gap: '8px' }}>
+                  {reconciliation.attachments.map((attachment, index) => (
+                    <a
+                      key={`${attachment.source}-${attachment.url}-${index}`}
+                      className="erp-reconciliation-attachment"
+                      href={attachment.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label={`Mở ${attachment.name} từ ${attachment.source}`}
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: attachment.isImage ? '48px minmax(0, 1fr)' : 'minmax(0, 1fr)',
+                        alignItems: 'center',
+                        gap: '9px',
+                        minWidth: 0,
+                        padding: '8px',
+                        border: '1px solid #cbd5e1',
+                        borderRadius: '6px',
+                        backgroundColor: '#fff',
+                        color: '#1d4ed8',
+                        fontSize: '12px',
+                        fontWeight: 700,
+                        textDecoration: 'none',
+                        overflowWrap: 'anywhere'
+                      }}
+                    >
+                      {attachment.isImage && (
+                        <img
+                          src={attachment.url}
+                          alt=""
+                          loading="lazy"
+                          style={{ width: '48px', height: '48px', objectFit: 'cover', borderRadius: '4px', backgroundColor: '#f1f5f9' }}
+                        />
+                      )}
+                      <span style={{ minWidth: 0 }}>
+                        <span style={{ display: 'block' }}>{attachment.name}</span>
+                        <small style={{ display: 'block', marginTop: '3px', color: '#64748b', fontWeight: 400 }}>
+                          {attachment.source}
+                        </small>
+                      </span>
+                    </a>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            {showProductPriceHistory && (
+              <section aria-label="Lịch sử giá mã hàng" style={{ marginTop: '16px' }}>
+                <h5 style={{ margin: '0 0 8px', color: '#0f172a', fontSize: '14px', fontWeight: 800 }}>
+                  Lịch Sử Giá
+                </h5>
+                {productPriceHistory.length === 0 ? (
+                  <p role="status" style={{ margin: 0, color: '#64748b', fontSize: '12px' }}>
+                    Chưa có hợp đồng lưu giá cho mã hàng này.
+                  </p>
+                ) : (
+                  <div className="w-full overflow-x-auto erp-table-scroll" style={{ overflowX: 'auto', border: '1px solid #cbd5e1', borderRadius: '6px', backgroundColor: '#fff' }}>
+                    <ExcelExportTable style={{ width: '100%', minWidth: '760px', borderCollapse: 'collapse', fontSize: '12px' }}>
+                      <thead>
+                        <tr>
+                          {['Hợp đồng Công ty / hạn giao', 'Giá công ty', 'Tổ đan / hợp đồng / hạn giao', 'Giá giao cho tổ đan'].map(header => (
+                            <th key={header} scope="col" style={{ padding: '9px 10px', borderBottom: '1px solid #cbd5e1', backgroundColor: '#f1f5f9', color: '#334155', textAlign: 'left', whiteSpace: 'nowrap' }}>
+                              {header}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {productPriceHistory.map(entry => (
+                          <tr key={entry.id} style={{ borderTop: '1px solid #e2e8f0' }}>
+                            <td style={{ padding: '9px 10px', color: '#334155' }}>
+                              <strong>{entry.companyContractNo}</strong>
+                              <span style={{ display: 'block', marginTop: '3px', color: '#64748b' }}>
+                                Hạn giao: {entry.companyDueDate ? formatScheduleDate(entry.companyDueDate) : '—'}
+                              </span>
+                            </td>
+                            <td style={{ padding: '9px 10px', color: '#0f172a', fontWeight: 700, whiteSpace: 'nowrap' }}>
+                              {formatUnitPrice(entry.companyPrice, entry.companyUnit)}
+                            </td>
+                            <td style={{ padding: '9px 10px', color: '#334155' }}>
+                              {entry.craftGroupLeader && <strong>{entry.craftGroupLeader}</strong>}
+                              <span style={{ display: 'block', marginTop: '3px' }}>
+                                {entry.craftContractNo ? `Hợp đồng Tổ Đan: ${entry.craftContractNo}` : 'Chưa có hợp đồng giao tổ đan'}
+                              </span>
+                              <span style={{ display: 'block', marginTop: '3px', color: '#64748b' }}>
+                                Hạn giao: {entry.craftDueDate ? formatScheduleDate(entry.craftDueDate) : '—'}
+                              </span>
+                            </td>
+                            <td style={{ padding: '9px 10px', color: '#0f172a', fontWeight: 700, whiteSpace: 'nowrap' }}>
+                              {formatUnitPrice(entry.craftPrice, entry.craftUnit)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </ExcelExportTable>
+                  </div>
+                )}
+              </section>
+            )}
+          </div>
+        )}
+      </section>
 
       {lowStockMaterials.length > 0 && (
         <section
@@ -1164,7 +2017,7 @@ export default function DashboardView({
                         <div style={{ color: '#475569', fontSize: '12px' }}>{contract.productName || '—'}</div>
                       </td>
                       <td className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right' }}>
-                        <span style={{ fontWeight: 600, color: '#0369a1' }}>{formatNumber(receivedFrames)}</span> / {formatNumber(contractQuantity)} {unit}
+                        <span style={{ fontWeight: 600, color: '#0369a1' }}>{formatNumber(receivedFrames)}</span> / {formatNumber(contractQuantity)} = {contractQuantity > 0 ? `${Math.min(100, Math.round(receivedFrames / contractQuantity * 100))}%` : '—'} {unit}
                       </td>
                       <td className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right' }}>
                         <div><strong>{formatNumber(contractQuantity)}</strong> {unit}</div>
@@ -1174,14 +2027,13 @@ export default function DashboardView({
                         {formatCurrency(unitPrice)}
                       </td>
                       <td className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right' }}>
-                        <div>
-                          <strong style={{ color: totalExportQuantity > 0 ? '#1e293b' : '#64748b' }}>Tổng giao: {formatNumber(totalExportQuantity)} {unit}</strong>
-                        </div>
-                        <small style={{ display: 'block', color: '#475569' }}>
+                        <div style={{ color: '#475569' }}>
                           <span style={{ color: '#15803d', fontWeight: 700 }}>{formatNumber(goodQuantity)} đạt</span>
                           {' / '}
                           <span style={{ color: '#b91c1c', fontWeight: 700 }}>{formatNumber(defectiveQuantity)} loại</span>
-                        </small>
+                          {' = '}
+                          <strong style={{ color: totalExportQuantity > 0 ? '#1e293b' : '#64748b' }}>{formatNumber(totalExportQuantity)} {unit}</strong>
+                        </div>
                         {exportCount > 0 && <small style={{ display: 'block', color: '#64748b' }}>{exportCount} đợt xuất</small>}
                       </td>
                       <td className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right', fontWeight: 800, color: realizedRevenue > 0 ? '#166534' : '#64748b' }}>
@@ -1192,7 +2044,7 @@ export default function DashboardView({
                           <div style={{ width: '60px', height: '6px', borderRadius: '999px', backgroundColor: '#e2e8f0', overflow: 'hidden' }}>
                             <div style={{ width: `${fulfillmentPercent}%`, height: '100%', borderRadius: '999px', backgroundColor: fulfillmentPercent >= 100 ? '#16a34a' : '#2563eb' }} />
                           </div>
-                          <span style={{ fontSize: '11px', fontWeight: 700, color: fulfillmentPercent >= 100 ? '#166534' : '#1e40af' }}>{fulfillmentPercent}%</span>
+                          <span style={{ fontSize: '11px', fontWeight: 700, color: fulfillmentPercent >= 100 ? '#166534' : '#1e40af' }}>{formatNumber(goodQuantity)} / {formatNumber(contractQuantity)} = {fulfillmentPercent}%</span>
                         </div>
                       </td>
                     </tr>
@@ -1213,12 +2065,15 @@ export default function DashboardView({
                     <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right', color: '#1e40af' }}>{formatCurrency(companyContractValue)}</td>
                     <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right' }}>—</td>
                     <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right', color: '#1e293b' }}>
-                      <div><strong>Tổng giao: {formatNumber(totalExportQuantity)} sản phẩm</strong></div>
-                      <small style={{ color: '#475569' }}>
-                        <span style={{ color: '#166534' }}>{formatNumber(totalGoodExportQuantity)} đạt</span>
-                        {' / '}
-                        <span style={{ color: '#b91c1c' }}>{formatNumber(totalDefectiveExportQuantity)} loại</span>
-                      </small>
+                      {totalExportByUnit.map(({ unit, good, defective, total }) => (
+                        <div key={unit} style={{ color: '#475569' }}>
+                          <span style={{ color: '#166534' }}>{formatNumber(good)} đạt</span>
+                          {' / '}
+                          <span style={{ color: '#b91c1c' }}>{formatNumber(defective)} loại</span>
+                          {' = '}
+                          <strong style={{ color: '#1e293b' }}>{formatNumber(total)} {unit}</strong>
+                        </div>
+                      ))}
                     </td>
                     <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right', color: '#166534', fontSize: '15px' }}>{formatCurrency(totalRealizedRevenue)}</td>
                     <td className="whitespace-nowrap" style={{ padding: '10px' }}>—</td>

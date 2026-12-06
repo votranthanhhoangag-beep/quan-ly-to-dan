@@ -311,7 +311,7 @@ export default function ExpenseAllocationManager() {
                 <small style={{ color: '#64748b' }}>Gợi ý phân bổ theo tỷ trọng giá trị hợp đồng; có thể nhập lại từng số tiền.</small>
               </div>
               <strong style={{ color: allocatedTotal !== Math.round(selectedCost.amount) ? '#b91c1c' : '#166534' }}>
-                Tổng phân bổ: {formatCurrency(allocatedTotal)} / {formatCurrency(Math.round(selectedCost.amount))}
+                Tổng phân bổ: {formatCurrency(allocatedTotal)} / {formatCurrency(Math.round(selectedCost.amount))} = {Math.round(selectedCost.amount) > 0 ? `${Math.round(allocatedTotal / Math.round(selectedCost.amount) * 100)}%` : '—'}
               </strong>
             </div>
             <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll" style={{ overflowX: 'auto' }}>

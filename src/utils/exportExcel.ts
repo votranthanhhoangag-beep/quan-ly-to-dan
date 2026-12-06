@@ -14,13 +14,21 @@ interface ExcelRowsExportOptions {
   filters?: Readonly<Record<string, string | undefined>>;
 }
 
-const getCellText = (cell: HTMLTableCellElement) =>
-  (cell.innerText || cell.textContent || '')
+const normalizeExportText = (value: string) => {
+  const lines = value
     .replace(/\u00a0/g, ' ')
     .split(/\r?\n/)
-    .map(line => line.trim())
-    .filter(Boolean)
-    .join('\n');
+    .map(line => line.trim()
+      .replace(/(HĐ)(?:\s+HĐ)+/gi, '$1')
+      .replace(/\s*\+\s*0(?:[.,]0+)?\s*cái lẻ/gi, '')
+      .replace(/(^|\s)0(?:[.,]0+)?\s*cái lẻ(?=\s|$)/gi, '$1')
+      .trim())
+    .filter(Boolean);
+  return lines.join('\n');
+};
+
+const getCellText = (cell: HTMLTableCellElement) =>
+  normalizeExportText(cell.innerText || cell.textContent || '');
 
 const getAlignment = (cell: HTMLTableCellElement) => {
   const alignment = window.getComputedStyle(cell).textAlign;
@@ -126,7 +134,10 @@ export const exportTableToExcel = async ({
     const XLSX = normalizeXlsxModule(await import('xlsx-js-style'));
     const rows = Array.from(table.rows).filter(row => {
       if (window.getComputedStyle(row).display === 'none') return false;
-      return !(row.cells.length === 1 && row.cells[0].colSpan > 1 && !row.closest('thead'));
+      if (row.cells.length === 1 && row.cells[0].colSpan > 1 && !row.closest('thead')) return false;
+      return Array.from(row.cells).some(cell =>
+        window.getComputedStyle(cell).display !== 'none' && Boolean(getCellText(cell))
+      );
     });
     const values: string[][] = [];
     const alignments: Array<Array<'left' | 'center' | 'right'>> = [];
@@ -139,7 +150,10 @@ export const exportTableToExcel = async ({
       const headerValues = Array.from(table.tHead?.rows || []).map(row =>
         Array.from(row.cells).map(getCellText)
       );
-      const outputRows = [...headerValues, ...dataRows.map(row => row.map(String))];
+      const normalizedDataRows = dataRows
+        .map(row => row.map(value => normalizeExportText(String(value))))
+        .filter(row => row.some(Boolean));
+      const outputRows = [...headerValues, ...normalizedDataRows];
       outputRows.forEach((row, rowIndex) => {
         values[rowIndex] = row;
         alignments[rowIndex] = row.map(() => 'left');

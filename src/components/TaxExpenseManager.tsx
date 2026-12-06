@@ -31,7 +31,7 @@ interface SettlementRevenueRow {
 }
 
 interface ExpenseLine {
-  category: 'Tiền trả hàng đan' | 'Sửa khoán' | 'Chi phí phát sinh';
+  category: 'Chi phí tổ đan' | 'Chi phí nguyên phụ liệu' | 'Sửa khoán' | 'Chi phí phát sinh';
   categoryLabel: string;
   name: string;
   unit: string;
@@ -58,6 +58,8 @@ interface ExpenseGroup {
 const formatCurrency = (amount: number) => `${amount.toLocaleString('vi-VN')} đ`;
 const formatNumber = (amount: number) => amount.toLocaleString('vi-VN');
 const isInMonth = (date: string | undefined, month: string) => matchesMonthFilter(date, month);
+const sumExpenseCategory = (groups: ExpenseGroup[], category: ExpenseGroup['category']) =>
+  groups.filter(group => group.category === category).reduce((sum, group) => sum + group.amount, 0);
 
 const findCompanyContract = (
   contracts: ContractItem[],
@@ -160,8 +162,9 @@ const getExpenseLines = (
     (Array.isArray(contract.receivedGoodsLogs) ? contract.receivedGoodsLogs : [])
       .filter(log => isInMonth(log.receivedDate, month))
       .flatMap(log => {
-        const amount = (Number(log.paidAmount) || 0) + (Number(log.deductedDeposit) || 0);
-        if (amount <= 0) return [];
+        const weavingCost = (Number(log.paidAmount) || 0) + (Number(log.deductedDeposit) || 0);
+        const materialCost = Number(log.deductedMaterialAmount) || 0;
+        if (weavingCost <= 0 && materialCost <= 0) return [];
         const linkedCompanyContracts = Array.from(new Map(knittingExports
           .filter(exportSlip => String(exportSlip.sourceContractId) === String(contract.id))
           .flatMap(exportSlip => {
@@ -169,18 +172,34 @@ const getExpenseLines = (
             return companyContract ? [[String(companyContract.id), companyContract] as const] : [];
           })).values());
         const companyContract = linkedCompanyContracts.length === 1 ? linkedCompanyContracts[0] : undefined;
-        return [{
-          category: 'Tiền trả hàng đan',
-          categoryLabel: 'Tiền trả hàng đan',
-          name: `${contract.productName || contract.productCode || 'Hàng đan'} · ${contract.craftGroupLeader || 'Tổ đan'}`,
-          unit: contract.unit || '',
-          date: log.receivedDate,
-          amount,
-          quantity: Number(log.quantity) || 0,
-          note: log.note?.trim() || '',
-          reference: contract.contractNo || '',
-          contractId: companyContract ? String(companyContract.id) : undefined
-        }];
+        const source = `${contract.productName || contract.productCode || 'Hàng đan'} · ${contract.craftGroupLeader || 'Tổ đan'}`;
+        const reference = `HĐ Tổ Đan ${contract.contractNo || '—'} · phiếu nhận ${log.id}`;
+        return [
+          ...(weavingCost > 0 ? [{
+            category: 'Chi phí tổ đan' as const,
+            categoryLabel: 'Chi phí tổ đan',
+            name: source,
+            unit: contract.unit || '',
+            date: log.receivedDate,
+            amount: weavingCost,
+            quantity: Number(log.quantity) || 0,
+            note: log.note?.trim() || 'Đã trả tiền công và trừ tiền cọc',
+            reference,
+            contractId: companyContract ? String(companyContract.id) : undefined
+          }] : []),
+          ...(materialCost > 0 ? [{
+            category: 'Chi phí nguyên phụ liệu' as const,
+            categoryLabel: 'Chi phí nguyên phụ liệu',
+            name: `Nguyên phụ liệu đã trừ · ${source}`,
+            unit: '',
+            date: log.receivedDate,
+            amount: materialCost,
+            quantity: 0,
+            note: log.note?.trim() || 'Số tiền nguyên phụ liệu đã trừ theo phiếu nhận',
+            reference,
+            contractId: companyContract ? String(companyContract.id) : undefined
+          }] : [])
+        ];
       })
   );
 
@@ -353,11 +372,11 @@ export default function TaxExpenseManager() {
   const expenseGroups = useMemo(() => {
     const groups = new Map<string, ExpenseGroup>();
     expenseLines.forEach(line => {
-      const key = `${line.contractId || 'unassigned'}::${line.category}::${line.categoryLabel.trim().toLocaleLowerCase('vi')}::${line.unit}`;
+      const key = `${line.contractId || 'unassigned'}::${line.category}::${line.categoryLabel.trim().toLocaleLowerCase('vi')}::${line.name.trim().toLocaleLowerCase('vi')}::${line.unit}`;
       const group = groups.get(key) || {
         category: line.category,
         categoryLabel: line.categoryLabel,
-        name: line.categoryLabel,
+        name: line.name,
         unit: line.unit,
         amount: 0,
         quantity: 0,
@@ -386,6 +405,9 @@ export default function TaxExpenseManager() {
     sum + (settlementByContract.get(String(row.contract.id))?.settlementAmount || 0), 0);
   const totalExpenses = expenseGroups.reduce((sum, group) => sum + group.amount, 0);
   const profit = totalRevenue - totalExpenses;
+  const totalWeavingCosts = sumExpenseCategory(expenseGroups, 'Chi phí tổ đan');
+  const totalMaterialCosts = sumExpenseCategory(expenseGroups, 'Chi phí nguyên phụ liệu');
+  const totalRelatedCosts = totalExpenses - totalWeavingCosts - totalMaterialCosts;
   const contractSummaries = Array.from(new Set([
     ...revenueRows.map(row => String(row.contract.id)),
     ...settlementRows.map(row => String(row.contract.id)),
@@ -402,12 +424,21 @@ export default function TaxExpenseManager() {
       settlement: settlementByContract.get(contractId),
       costs,
       costTotal,
+      weavingCost: sumExpenseCategory(costs, 'Chi phí tổ đan'),
+      materialCost: sumExpenseCategory(costs, 'Chi phí nguyên phụ liệu'),
+      relatedCost: costTotal -
+        sumExpenseCategory(costs, 'Chi phí tổ đan') -
+        sumExpenseCategory(costs, 'Chi phí nguyên phụ liệu'),
       profit: (revenue?.amount || 0) - costTotal
     }];
   }).sort((first, second) =>
     String(first.contract.contractNo || '').localeCompare(String(second.contract.contractNo || ''), 'vi', { numeric: true })
   );
   const sharedExpenseGroups = expenseGroups.filter(group => !group.contractId);
+  const sharedExpenseTotal = sharedExpenseGroups.reduce((sum, group) => sum + group.amount, 0);
+  const sharedWeavingCost = sumExpenseCategory(sharedExpenseGroups, 'Chi phí tổ đan');
+  const sharedMaterialCost = sumExpenseCategory(sharedExpenseGroups, 'Chi phí nguyên phụ liệu');
+  const sharedRelatedCost = sharedExpenseTotal - sharedWeavingCost - sharedMaterialCost;
 
   return (
     <div style={{ display: 'grid', gap: '16px' }}>
@@ -451,7 +482,7 @@ export default function TaxExpenseManager() {
         <div>
           <h3 style={{ margin: 0, color: '#1e3a8a', fontSize: '18px' }}>📊 Bảng Tổng Hợp Kết Quả Kinh Doanh</h3>
           <p style={{ margin: '5px 0 0', color: '#64748b', fontSize: '12px' }}>
-            Chi phí được gắn vào hợp đồng khi dữ liệu nguồn có liên kết rõ ràng; khoản chi chung được tách riêng, không phân bổ tùy ý.
+            Trong kỳ: chi phí tổ đan (đã trả + cọc đã trừ) + nguyên phụ liệu (đã trừ theo phiếu nhận) + chi phí liên quan khác = tổng chi phí. Khoản chưa liên kết được với hợp đồng hiển thị riêng.
           </p>
         </div>
         <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll" style={{ overflowX: 'auto' }}>
@@ -464,11 +495,25 @@ export default function TaxExpenseManager() {
               </tr>
             </thead>
             <tbody>
-              {contractSummaries.map(({ contract, revenue, settlement, costs, costTotal, profit: contractProfit }) => (
+              {contractSummaries.map(({ contract, revenue, settlement, costs, costTotal, weavingCost, materialCost, relatedCost, profit: contractProfit }) => (
                 <Fragment key={`contract-${String(contract.id)}`}>
                   <tr style={{ backgroundColor: '#f8fafc', fontWeight: 800 }}>
                     <td className="whitespace-nowrap" style={cellStyle}>{contract.contractNo || '—'}<br /><small>{contract.productCode || ''}</small></td>
-                    <td className="whitespace-nowrap" style={cellStyle}>{costTotal > 0 ? `Tổng chi phí liên kết: ${formatCurrency(costTotal)}` : '—'}</td>
+                    <td className="whitespace-nowrap" style={cellStyle}>
+                      {costTotal > 0 ? (
+                        <>
+                          <div>Chi phí tổ đan: {formatCurrency(weavingCost)}</div>
+                          <div>Chi phí nguyên phụ liệu: {formatCurrency(materialCost)}</div>
+                          <strong>Tổng chi phí (tổ đan + nguyên phụ liệu): {formatCurrency(weavingCost + materialCost)}</strong>
+                          {relatedCost > 0 && (
+                            <>
+                              <div>Chi phí liên quan khác: {formatCurrency(relatedCost)}</div>
+                              <strong>Tổng chi phí trong kỳ: {formatCurrency(costTotal)}</strong>
+                            </>
+                          )}
+                        </>
+                      ) : '—'}
+                    </td>
                     <td className="whitespace-nowrap" style={cellStyle}>{contract.productCode || '—'}</td>
                     <td className="whitespace-nowrap" style={cellStyle}>{formatCurrency(revenue?.depositAmount || getReceivedDeposit(contract))}</td>
                     <td className="whitespace-nowrap" style={cellStyle}>{formatCurrency(revenue?.grossAmount || 0)}</td>
@@ -479,10 +524,13 @@ export default function TaxExpenseManager() {
                   {costs.map(group => (
                     <tr key={`cost-${String(contract.id)}-${group.category}-${group.name}`}>
                       <td className="whitespace-nowrap" style={{ ...cellStyle, paddingLeft: '24px', color: '#64748b' }}>↳</td>
-                      <td className="whitespace-nowrap" style={cellStyle}>{group.categoryLabel}<br /><small style={{ color: '#64748b' }}>{group.lineCount} đợt</small></td>
-                      <td className="whitespace-nowrap" style={cellStyle}>{contract.productCode || '—'}</td>
+                      <td className="whitespace-nowrap" style={cellStyle}>
+                        {group.categoryLabel}<br /><strong>{formatCurrency(group.amount)}</strong>
+                        <br /><small style={{ color: '#64748b' }}>{group.lineCount} đợt</small>
+                      </td>
+                      <td className="whitespace-nowrap" style={cellStyle}>{group.name || contract.productCode || '—'}</td>
                       <td className="whitespace-nowrap" style={cellStyle}>—</td>
-                      <td className="whitespace-nowrap" style={{ ...cellStyle, color: '#9a3412', fontWeight: 700 }}>{formatCurrency(group.amount)}</td>
+                      <td className="whitespace-nowrap" style={cellStyle}>—</td>
                       <td className="whitespace-nowrap" style={cellStyle}>—</td>
                       <td className="whitespace-nowrap" style={cellStyle}>—</td>
                       <td className="whitespace-nowrap" style={{ ...cellStyle, whiteSpace: 'pre-wrap' }}>{Array.from(group.notes).join('\n') || '—'}</td>
@@ -494,10 +542,20 @@ export default function TaxExpenseManager() {
                 <>
                   <tr style={{ backgroundColor: '#fff7ed', fontWeight: 800 }}>
                     <td className="whitespace-nowrap" style={cellStyle}>CHI PHÍ CHUNG</td>
-                    <td className="whitespace-nowrap" style={cellStyle}>Chưa gắn được với hợp đồng cụ thể</td>
+                    <td className="whitespace-nowrap" style={cellStyle}>
+                      <div>Chi phí tổ đan: {formatCurrency(sharedWeavingCost)}</div>
+                      <div>Chi phí nguyên phụ liệu: {formatCurrency(sharedMaterialCost)}</div>
+                      <strong>Tổng chi phí (tổ đan + nguyên phụ liệu): {formatCurrency(sharedWeavingCost + sharedMaterialCost)}</strong>
+                      {sharedRelatedCost > 0 && (
+                        <>
+                          <div>Chi phí liên quan khác: {formatCurrency(sharedRelatedCost)}</div>
+                          <strong>Tổng chi phí chung trong kỳ: {formatCurrency(sharedExpenseTotal)}</strong>
+                        </>
+                      )}
+                    </td>
                     <td className="whitespace-nowrap" style={cellStyle}>—</td>
                     <td className="whitespace-nowrap" style={cellStyle}>—</td>
-                    <td className="whitespace-nowrap" style={{ ...cellStyle, color: '#9a3412' }}>{formatCurrency(sharedExpenseGroups.reduce((sum, group) => sum + group.amount, 0))}</td>
+                    <td className="whitespace-nowrap" style={cellStyle}>—</td>
                     <td className="whitespace-nowrap" style={cellStyle}>—</td>
                     <td className="whitespace-nowrap" style={cellStyle}>—</td>
                     <td className="whitespace-nowrap" style={cellStyle}>Không phân bổ vào lợi nhuận hợp đồng</td>
@@ -505,10 +563,13 @@ export default function TaxExpenseManager() {
                   {sharedExpenseGroups.map(group => (
                     <tr key={`shared-${group.category}-${group.name}-${group.unit}`}>
                       <td className="whitespace-nowrap" style={{ ...cellStyle, paddingLeft: '24px', color: '#64748b' }}>↳</td>
-                      <td className="whitespace-nowrap" style={cellStyle}>{group.categoryLabel}<br /><small style={{ color: '#64748b' }}>{group.lineCount} đợt</small></td>
+                      <td className="whitespace-nowrap" style={cellStyle}>
+                        {group.categoryLabel}<br /><strong>{formatCurrency(group.amount)}</strong>
+                        <br /><small style={{ color: '#64748b' }}>{group.lineCount} đợt</small>
+                      </td>
+                      <td className="whitespace-nowrap" style={cellStyle}>{group.name || '—'}</td>
                       <td className="whitespace-nowrap" style={cellStyle}>—</td>
                       <td className="whitespace-nowrap" style={cellStyle}>—</td>
-                      <td className="whitespace-nowrap" style={{ ...cellStyle, color: '#9a3412', fontWeight: 700 }}>{formatCurrency(group.amount)}</td>
                       <td className="whitespace-nowrap" style={cellStyle}>—</td>
                       <td className="whitespace-nowrap" style={cellStyle}>—</td>
                       <td className="whitespace-nowrap" style={{ ...cellStyle, whiteSpace: 'pre-wrap' }}>{Array.from(group.notes).join('\n') || '—'}</td>
@@ -524,13 +585,23 @@ export default function TaxExpenseManager() {
               <tfoot>
                 <tr style={{ backgroundColor: '#eff6ff', fontWeight: 800 }}>
                   <td className="whitespace-nowrap" style={cellStyle}>TỔNG CỘNG</td>
-                  <td className="whitespace-nowrap" style={cellStyle}>Tổng chi phí</td>
-                  <td className="whitespace-nowrap" style={cellStyle}>—</td>
+                  <td className="whitespace-nowrap" style={cellStyle}>
+                    <div>Chi phí tổ đan: {formatCurrency(totalWeavingCosts)}</div>
+                    <div>Chi phí nguyên phụ liệu: {formatCurrency(totalMaterialCosts)}</div>
+                    <strong>Tổng chi phí (tổ đan + nguyên phụ liệu): {formatCurrency(totalWeavingCosts + totalMaterialCosts)}</strong>
+                    {totalRelatedCosts > 0 && (
+                      <>
+                        <div>Chi phí liên quan khác: {formatCurrency(totalRelatedCosts)}</div>
+                        <strong>Tổng chi phí trong kỳ: {formatCurrency(totalExpenses)}</strong>
+                      </>
+                    )}
+                  </td>
+                  <td className="whitespace-nowrap" style={cellStyle}>Tổng hợp theo hợp đồng / khoản mục</td>
                   <td className="whitespace-nowrap" style={cellStyle}>{formatCurrency(totalDeposits)}</td>
                   <td className="whitespace-nowrap" style={cellStyle}>{formatCurrency(totalGrossRevenue)}</td>
                   <td className="whitespace-nowrap" style={{ ...cellStyle, color: profit >= 0 ? '#166534' : '#b91c1c' }}>{formatCurrency(profit)}</td>
                   <td className="whitespace-nowrap" style={{ ...cellStyle, color: '#166534' }}>{formatCurrency(totalSettlementReceived)}</td>
-                  <td className="whitespace-nowrap" style={cellStyle}>Doanh thu xuất đạt: {formatCurrency(totalRevenue)} − Chi phí: {formatCurrency(totalExpenses)}</td>
+                  <td className="whitespace-nowrap" style={cellStyle}>Doanh thu xuất đạt {formatCurrency(totalRevenue)} − tổng chi phí trong kỳ {formatCurrency(totalExpenses)} = lợi nhuận {formatCurrency(profit)}</td>
                 </tr>
               </tfoot>
             )}
@@ -693,7 +764,7 @@ export default function TaxExpenseManager() {
               <div style={{ color: '#9a3412', fontSize: '12px', fontWeight: 800 }}>TỔNG CHI PHÍ TRONG KỲ</div>
               <strong style={{ display: 'block', marginTop: '6px', color: '#9a3412', fontSize: '22px' }}>{formatCurrency(totalExpenses)}</strong>
             </article>
-            {(['Tiền trả hàng đan', 'Sửa khoán', 'Chi phí phát sinh'] as const).map(category => (
+            {(['Chi phí tổ đan', 'Chi phí nguyên phụ liệu', 'Sửa khoán', 'Chi phí phát sinh'] as const).map(category => (
               <article key={category} style={cardStyle}>
                 <div style={{ color: '#475569', fontSize: '12px', fontWeight: 800 }}>{category.toLocaleUpperCase('vi')}</div>
                 <strong style={{ display: 'block', marginTop: '6px', color: '#1e293b', fontSize: '18px' }}>

@@ -1081,7 +1081,32 @@ export default function InventoryStockReport() {
     });
 
     const sourceContracts = new Map(contracts.map(contract => [String(contract.id), contract]));
-    const gradedSourceKeys = getGradedDefectiveSourceKeys(knittingExportSlips);
+    const activeContractReceiptKeys = new Set(contracts.flatMap(contract =>
+      (Array.isArray(contract.receivedGoodsLogs) ? contract.receivedGoodsLogs : [])
+        .map(log => getDefectiveReceiptSourceKey(contract.id, String(log.id)))
+    ));
+    const activeRepairReceiptIds = new Set(repairReceiptSlips.flatMap(repairSlip =>
+      getRepairLines(repairSlip).map(line => `repair-${repairSlip.id}-${line.id}`)
+    ));
+    const hasCurrentReceiptSource = (sourceContractId: number | string, sourceReceiptId: string) => {
+      if (!sourceContracts.has(String(sourceContractId)) || !sourceReceiptId) return false;
+      return activeContractReceiptKeys.has(
+        getDefectiveReceiptSourceKey(sourceContractId, sourceReceiptId)
+      ) || activeRepairReceiptIds.has(sourceReceiptId);
+    };
+    // Ignore grade slips whose source receipt was deleted so orphaned quantities cannot remain in NXT.
+    const activeKnittingExportSlips = knittingExportSlips.filter(slip => {
+      const sourceReferences = Array.isArray(slip.sourceAllocations) && slip.sourceAllocations.length > 0
+        ? slip.sourceAllocations
+        : [{ sourceContractId: slip.sourceContractId, sourceReceiptId: slip.sourceReceiptId }];
+      return sourceReferences.some(reference =>
+        hasCurrentReceiptSource(reference.sourceContractId, reference.sourceReceiptId)
+      );
+    });
+    const activeDefectiveGoodsImportSlips = defectiveGoodsImportSlips.filter(slip =>
+      hasCurrentReceiptSource(slip.sourceContractId, slip.sourceReceiptId)
+    );
+    const gradedSourceKeys = getGradedDefectiveSourceKeys(activeKnittingExportSlips);
     type RepairQuantityBreakdown = { bundles: number; sizes: Record<string, number> };
     const repairedQuantitiesByKnittingExport = new Map<string, RepairQuantityBreakdown>();
     const repairedQuantitiesByDefectiveImport = new Map<string, RepairQuantityBreakdown>();
@@ -1117,17 +1142,17 @@ export default function InventoryStockReport() {
           const sourceDefectiveStockSourceId = String(line.sourceDefectiveStockSourceId || '');
           const productKey = line.productCode.trim().toLowerCase();
           const sourceMatchesProduct = (code: string) => code.trim().toLowerCase() === productKey;
-          let matchingKnittingExport = knittingExportSlips.find(item =>
+          let matchingKnittingExport = activeKnittingExportSlips.find(item =>
             String(item.id) === String(sourceKnittingExportSlipId || '') &&
             sourceMatchesProduct(item.productCode)
           );
-          let matchingDefectiveImport = defectiveGoodsImportSlips.find(item =>
+          let matchingDefectiveImport = activeDefectiveGoodsImportSlips.find(item =>
             String(item.id) === String(sourceDefectiveGoodsImportSlipId || '') &&
             sourceMatchesProduct(item.productCode)
           );
           if (!matchingDefectiveImport && sourceDefectiveStockSourceId.startsWith('import:')) {
             const fallbackImportId = sourceDefectiveStockSourceId.slice('import:'.length);
-            matchingDefectiveImport = defectiveGoodsImportSlips.find(item =>
+            matchingDefectiveImport = activeDefectiveGoodsImportSlips.find(item =>
               String(item.id) === fallbackImportId &&
               sourceMatchesProduct(item.productCode)
             );
@@ -1137,7 +1162,7 @@ export default function InventoryStockReport() {
               const parsedSource = JSON.parse(sourceDefectiveStockSourceId.slice('receipt:'.length)) as unknown[];
               const sourceContractId = String(parsedSource[0] || '');
               const sourceReceiptId = String(parsedSource[1] || '');
-              matchingKnittingExport = knittingExportSlips.find(item =>
+              matchingKnittingExport = activeKnittingExportSlips.find(item =>
                 sourceMatchesProduct(item.productCode) &&
                 String(item.sourceContractId || '') === sourceContractId &&
                 (String(item.sourceReceiptId || '') === sourceReceiptId ||
@@ -1196,7 +1221,7 @@ export default function InventoryStockReport() {
       bundles: number;
       ordinaryQuantity: number;
     }> = [];
-    knittingExportSlips.forEach(slip => {
+    activeKnittingExportSlips.forEach(slip => {
       const date = normalizeFilterDate(slip.date);
       const beforePeriod = Boolean(periodStart && (!date || date < periodStart));
       if (periodEnd && date && date > periodEnd) return;
@@ -1254,7 +1279,7 @@ export default function InventoryStockReport() {
       }
     });
 
-    defectiveGoodsImportSlips.forEach(slip => {
+    activeDefectiveGoodsImportSlips.forEach(slip => {
       const sourceKey = `${String(slip.sourceContractId)}::${String(slip.sourceReceiptId)}`;
       // The inspection already moves this quantity into defective stock; this slip only tracks its repair flow.
       if (gradedSourceKeys.has(sourceKey)) return;

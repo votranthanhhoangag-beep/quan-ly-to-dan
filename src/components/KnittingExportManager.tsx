@@ -533,7 +533,7 @@ export default function KnittingExportManager() {
   const selectedItemTypeOption = selectedContract?.itemTypeOption || (isSetProduct ? 'BO' : 'CAI');
   const isBundleOnlyFlow = isSetProduct && selectedItemTypeOption === 'BO';
   const hasBundleInput = isSetProduct && selectedItemTypeOption !== 'CAI';
-  const hasPieceInput = !isSetProduct || selectedItemTypeOption !== 'BO';
+  const hasPieceInput = Boolean(selectedContract);
   const parentContract = selectedContract
     ? contracts.find(contract =>
       contract.contractType !== 'SUB' &&
@@ -825,14 +825,10 @@ export default function KnittingExportManager() {
       ? gradedPhysicalPieces
       : ungradedQuantity * (isBundleOnlyFlow ? piecesPerSet : 1);
     const remainingPieces = Math.max(0, availablePieces - alreadyExportedPieces);
-    const editingSlip = knittingExportSlips.find(item => String(item.id) === String(editingId));
-    if (isGraded && editingSlip?.is_graded === false &&
-      Math.abs(gradedPhysicalPieces - (Number(editingSlip.totalExportedPieces) || 0)) > Number.EPSILON) {
-      setError(`Tổng số lượng Đạt/Loại quy đổi (${formatNumber(gradedPhysicalPieces)} cái) phải bằng tổng số đã giao (${formatNumber(Number(editingSlip.totalExportedPieces) || 0)} cái).`);
-      return;
-    }
     if (currentPhysicalPieces > remainingPieces + Number.EPSILON) {
-      setError(`Số lượng thực xuất (${formatNumber(currentPhysicalPieces)} cái) vượt tổng tồn khả dụng của các phiếu nhận nguồn (${formatNumber(remainingPieces)} cái).`);
+      setError(isSetProduct
+        ? 'Số lượng xuất vượt tồn khả dụng của các phiếu nhận nguồn đã chọn.'
+        : `Số lượng thực xuất (${formatNumber(currentPhysicalPieces)} cái) vượt tổng tồn khả dụng của các phiếu nhận nguồn (${formatNumber(remainingPieces)} cái).`);
       return;
     }
     let remainingToAllocate = currentPhysicalPieces;
@@ -1186,14 +1182,13 @@ export default function KnittingExportManager() {
     const headers = [
       'Phiếu / Ngày',
       'Mã hàng',
-      'HĐ CTY',
+      'HĐ Công ty B',
       'HĐ Công ty A',
       'Tài xế nhận hàng',
       'Tổng giao theo ĐVT',
       'Đạt',
       'Loại',
       'Trạng thái kiểm định',
-      'HĐ đối chiếu B-A',
       'Ghi chú',
       'Chứng từ / Hình ảnh'
     ];
@@ -1249,7 +1244,6 @@ export default function KnittingExportManager() {
         goodSummary,
         defectiveSummary,
         slip.is_graded === false ? 'Chưa có kết quả' : 'Đã phân loại',
-        `Công ty B: ${slip.companyBContractNo || '—'}\nCông ty A: ${slip.parentContractNo || '—'}`,
         slip.note || '—',
         (slip.attachments || []).map(attachment => attachment.name).join('\n') || '—'
       ];
@@ -1342,9 +1336,9 @@ export default function KnittingExportManager() {
                         {' · '}{source.contract.productName}
                         <br />
                         <small>
-                          Còn tồn Đạt: {formatNumber(Math.max(0, source.remainingPieces ?? 0))} cái
-                          {' · '}HĐ Tổ Đan {source.contract.contractNo}
-                          {' · '}{formatDate(source.receipt.receivedDate)}
+                          {getPiecesPerSet(source.contract.productCode) === 1 &&
+                            <>Còn tồn Đạt: {formatNumber(Math.max(0, source.remainingPieces ?? 0))} cái · </>}
+                          HĐ Tổ Đan {source.contract.contractNo} · {formatDate(source.receipt.receivedDate)}
                         </small>
                       </>
                     ) : (
@@ -1355,7 +1349,8 @@ export default function KnittingExportManager() {
                           Phiếu nhận {formatDate(source.receipt.receivedDate)} ·
                           {' '}{formatNumber(getReceiptQuantityInContractUnits(source.contract, source.receipt))}
                           {' '}{getPiecesPerSet(source.contract.productCode) > 1 ? 'Bộ' : 'Cái'}
-                          {(source.remainingPieces ?? 0) < getSourcePhysicalQuantity(source) &&
+                          {getPiecesPerSet(source.contract.productCode) === 1 &&
+                            (source.remainingPieces ?? 0) < getSourcePhysicalQuantity(source) &&
                             ` · còn ${formatNumber(Math.max(0, source.remainingPieces ?? 0))} cái`}
                         </small>
                       </>
@@ -1431,7 +1426,7 @@ export default function KnittingExportManager() {
             <div><strong>Mã hàng:</strong> {selectedContract.productCode}<br /><strong>Tên hàng:</strong> {getProductName(selectedContract) || selectedContract.productName}</div>
             <div><strong>Số tổ/phiếu nguồn đã chọn:</strong> {formatNumber(selectedSources.length)}<br /><strong>Tổ Đan:</strong> {Array.from(new Set(selectedSources.map(source => source.contract.craftGroupLeader || 'Tổ Đan'))).join(', ') || '—'}</div>
             <div><strong>HĐ Công ty A:</strong> {parentContract?.contractNo || selectedContract.parentContractNo || '—'}<br /><strong>Công ty:</strong> {parentContract?.companyName || parentContract?.company || '—'}</div>
-            <div><strong>SL đã nhận:</strong> {formatNumber(issuedQuantity)} {isSetProduct ? 'Bộ quy đổi' : 'Cái'}<br /><strong>ĐVT xuất:</strong> {isSetProduct ? 'Bộ + Cái theo size' : 'Cái'}<br /><strong>Tồn vật lý khả dụng:</strong> {formatNumber(Math.max(0, sourceAvailablePieces - sourceExportedPieces))} cái</div>
+            <div><strong>Số lượng đã nhận:</strong> {formatNumber(issuedQuantity)} {isSetProduct ? 'Bộ' : 'Cái'}<br /><strong>ĐVT xuất:</strong> {isSetProduct ? 'Bộ + Cái theo size' : 'Cái'}</div>
           </div>
         )}
 
@@ -1450,7 +1445,7 @@ export default function KnittingExportManager() {
 
         {isGraded && activeEditingSlip?.is_graded === false && (
           <div style={{ maxWidth: '520px', padding: '10px 12px', border: '1px solid #bfdbfe', borderRadius: '7px', backgroundColor: '#eff6ff', color: '#1e40af', fontSize: '12px', fontWeight: 700 }}>
-            Phiếu đã giao {formatNumber(Number(activeEditingSlip.totalExportedPieces) || 0)} cái. Tổng Đạt và Loại quy đổi phải bằng đúng số lượng này.
+            Đang bổ sung kết quả kiểm định Đạt/Loại cho phiếu đã xuất. Nhập số lượng thực tế theo bộ nguyên và từng size; không cần khớp một mức quy đổi cứng.
           </div>
         )}
 
@@ -1468,7 +1463,7 @@ export default function KnittingExportManager() {
               style={inputStyle}
             />
             <small style={{ color: '#64748b', fontWeight: 400 }}>
-              Nhập đúng đơn vị của luồng hiện tại. Tồn nguồn vẫn được đối soát theo số cái vật lý.
+              Nhập đúng đơn vị của luồng hiện tại. Tồn nguồn vẫn được đối chiếu nội bộ theo quy cách nhập.
             </small>
           </label>
         )}
@@ -1536,7 +1531,7 @@ export default function KnittingExportManager() {
                   </div>
                   <div style={{ marginTop: '6px' }}>
                     Bộ lẻ được cộng dồn riêng cho Đạt và Loại; số bộ mới hoàn thành được tính theo min giữa các size.
-                    {' '}Tồn sau phiếu này ước tính: {formatNumber(displayedStockAfterCurrent)} cái.
+                    {!isSetProduct && ` Tồn sau phiếu này ước tính: ${formatNumber(displayedStockAfterCurrent)} cái.`}
                   </div>
                 </div>
               )}
@@ -1571,17 +1566,19 @@ export default function KnittingExportManager() {
 
         {parentContract && (
           <div style={{ padding: '12px', borderRadius: '8px', backgroundColor: '#f0fdf4', color: '#166534', fontSize: '12px' }}>
-            <strong>Tiến độ Công ty A (chỉ tính Hàng Đạt):</strong> {formatNumber(totalGoodForParent)} / {formatNumber(progressQuantity)} {isSetProduct ? 'Bộ' : 'Cái'}
+            <strong>Tiến độ Công ty A (chỉ tính Hàng Đạt):</strong> {formatNumber(totalGoodForParent)} / {formatNumber(progressQuantity)} = {progressQuantity > 0 ? `${progressPercent.toFixed(1)}%` : '—'} {isSetProduct ? 'Bộ' : 'Cái'}
             <div style={{ height: '7px', marginTop: '8px', borderRadius: '99px', backgroundColor: '#dcfce7', overflow: 'hidden' }}>
               <div style={{ width: `${progressPercent}%`, height: '100%', backgroundColor: '#16a34a' }} />
             </div>
-            <div style={{ marginTop: '5px' }}>Hoàn thành {progressPercent.toFixed(1)}% · Doanh thu đạt tạm tính theo đơn giá HĐ: {(Math.min(totalGoodForParent, progressQuantity) * (Number(parentContract.unitPrice) || 0)).toLocaleString('vi-VN')} đ</div>
+            <div style={{ marginTop: '5px' }}>Doanh thu đạt tạm tính theo đơn giá HĐ: {(Math.min(totalGoodForParent, progressQuantity) * (Number(parentContract.unitPrice) || 0)).toLocaleString('vi-VN')} đ</div>
           </div>
         )}
 
         {sourceOverage && (
           <div role="alert" style={{ padding: '10px 12px', border: '1px solid #fca5a5', borderRadius: '7px', backgroundColor: '#fef2f2', color: '#b91c1c', fontSize: '13px', fontWeight: 800 }}>
-            Cảnh báo: Số lượng xuất {formatNumber(draftPhysicalPieces)} cái vượt tổng số lượng còn khả dụng từ các phiếu nhập nguồn ({formatNumber(sourceRemainingPieces)} cái).
+            {isSetProduct
+              ? 'Cảnh báo: Số lượng xuất vượt số lượng còn khả dụng từ các phiếu nguồn đã chọn.'
+              : `Cảnh báo: Số lượng xuất ${formatNumber(draftPhysicalPieces)} cái vượt tổng số lượng còn khả dụng từ các phiếu nhập nguồn (${formatNumber(sourceRemainingPieces)} cái).`}
           </div>
         )}
         {error && <div role="alert" style={{ color: '#b91c1c', fontSize: '13px', fontWeight: 700 }}>{error}</div>}
@@ -1619,7 +1616,7 @@ export default function KnittingExportManager() {
           </div>
         </div>
         <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll"><ExcelExportTable showExportButton={false} style={{ borderCollapse: 'collapse' }} className="min-w-[1400px] divide-y divide-gray-200 text-sm">
-          <thead><tr>{['Phiếu / Ngày', 'Mã hàng', 'HĐ CTY', 'HĐ Công ty A', 'Tài xế nhận hàng', 'Tổng giao theo ĐVT', 'Đạt', 'Loại', 'Trạng thái kiểm định', 'HĐ đối chiếu B-A', 'Ghi chú', 'Chứng từ / Hình ảnh', 'Thao tác'].map(label => <th className="whitespace-nowrap" key={label} style={tableHeaderStyle}>{label}</th>)}</tr></thead>
+          <thead><tr>{['Phiếu / Ngày', 'Mã hàng', 'HĐ Công ty B', 'HĐ Công ty A', 'Tài xế nhận hàng', 'Tổng giao theo ĐVT', 'Đạt', 'Loại', 'Trạng thái kiểm định', 'Ghi chú', 'Chứng từ / Hình ảnh', 'Thao tác'].map(label => <th className="whitespace-nowrap" key={label} style={tableHeaderStyle}>{label}</th>)}</tr></thead>
           <tbody>
             {filteredSlips.map(slip => (
               <tr key={slip.id} style={{ borderTop: '1px solid #e2e8f0' }}>
@@ -1632,7 +1629,6 @@ export default function KnittingExportManager() {
                 <td className="whitespace-nowrap" style={{ padding: '10px', color: '#166534', fontWeight: 700 }}>{slip.is_graded === false ? '—' : getQuantitySummary(slip.goodBundles, slip.goodSizeQuantities, getSlipSizeNames(slip), getSlipPreviousSizeCounts(slip, 'good'), slip.unit === 'Bộ')}</td>
                 <td className="whitespace-nowrap" style={{ padding: '10px', color: '#b91c1c' }}>{slip.is_graded === false ? '—' : getQuantitySummary(slip.defectiveBundles, slip.defectiveSizeQuantities, getSlipSizeNames(slip), getSlipPreviousSizeCounts(slip, 'defective'), slip.unit === 'Bộ')}</td>
                 <td className="whitespace-nowrap" style={{ padding: '10px', color: slip.is_graded === false ? '#b91c1c' : '#166534', fontWeight: 800 }}>{slip.is_graded === false ? 'Chưa có kết quả' : 'Đã phân loại'}</td>
-                <td className="whitespace-nowrap" style={{ padding: '10px' }}>Công ty B: {slip.companyBContractNo || '—'}<br />Công ty A: {slip.parentContractNo || '—'}</td>
                 <td style={{ padding: '10px', whiteSpace: 'pre-wrap' }}>{slip.note || '—'}</td>
                 <td style={{ padding: '10px' }}>{(slip.attachments || []).length
                   ? slip.attachments?.map(attachment => <div key={attachment.id}>{attachment.name}</div>)
@@ -1648,7 +1644,7 @@ export default function KnittingExportManager() {
                 </td>
               </tr>
             ))}
-            {filteredSlips.length === 0 && <tr><td className="whitespace-nowrap" colSpan={13} style={{ padding: '20px', textAlign: 'center', color: '#64748b' }}>Không có phiếu xuất hàng đan phù hợp với bộ lọc.</td></tr>}
+            {filteredSlips.length === 0 && <tr><td className="whitespace-nowrap" colSpan={12} style={{ padding: '20px', textAlign: 'center', color: '#64748b' }}>Không có phiếu xuất hàng đan phù hợp với bộ lọc.</td></tr>}
           </tbody>
         </ExcelExportTable></div>
       </section>

@@ -2,6 +2,7 @@ import ExcelExportTable from './ExcelExportTable';
 import { Fragment, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useApp, type ContractItem, type ReceivedGoodsLog } from '../context/AppContext';
 import { usePersistentFormDraft } from '../hooks/usePersistentFormDraft';
+import { normalizeFilterText } from '../utils/listFilters';
 import {
   getContractFinancialSummary,
   getContractMaterialAmount,
@@ -138,6 +139,12 @@ const getReceivedContractQuantity = (contract: ContractItem, excludedLogId: stri
       if (itemTypeOption === 'CA_HAI') return sum + quantity + completeSets;
       return sum + getReceivedBundles(contract, log);
     }, 0);
+const isRunningSubContract = (contract: ContractItem) => {
+  const targetQuantity = Number(contract.quantity) || 0;
+  return !contract.isLiquidated &&
+    targetQuantity > 0 &&
+    getReceivedContractQuantity(contract) < targetQuantity;
+};
 const getReceivedQuantity = (contract: ContractItem) => getReceivedContractQuantity(contract);
 const getFormContractQuantity = (contract: ContractItem, row: ReceiveFormRow) => {
   const quantity = Number(row.quantity) || 0;
@@ -189,6 +196,7 @@ export default function FrameExportManager() {
       return firstId - secondId;
     }), [contracts]);
   const [rows, setRows] = useState<ReceiveFormRow[]>([createRow()]);
+  const [artisanSearchTerm, setArtisanSearchTerm] = useState('');
   const [editingReceiptId, setEditingReceiptId] = useState<string | null>(null);
   const [editingSourceContractId, setEditingSourceContractId] = useState<string | null>(null);
   const [note, setNote] = useState('');
@@ -204,14 +212,38 @@ export default function FrameExportManager() {
     (Array.isArray(contract.receivedGoodsLogs) ? contract.receivedGoodsLogs : [])
       .map(log => ({ contract, log }))
   ).sort((first, second) => second.log.receivedDate.localeCompare(first.log.receivedDate));
-  const selectableSubContracts = subContracts.filter(contract =>
-    String(contract.id) === editingSourceContractId ||
-    (Number(contract.quantity) > 0 &&
-    getReceivedContractQuantity(contract) < Number(contract.quantity))
-  );
+  const selectableSubContracts = useMemo(() => subContracts.filter(contract =>
+    String(contract.id) === editingSourceContractId || isRunningSubContract(contract)
+  ), [editingSourceContractId, subContracts]);
+  const matchingSubContractSuggestions = useMemo(() => {
+    const query = normalizeFilterText(artisanSearchTerm);
+    if (!query) return [];
+    const selectedContractIds = new Set(rows.map(row => row.contractId).filter(Boolean));
+    return selectableSubContracts
+      .filter(contract =>
+        isRunningSubContract(contract) &&
+        !selectedContractIds.has(String(contract.id)) &&
+        normalizeFilterText(contract.craftGroupLeader).includes(query)
+      )
+  }, [artisanSearchTerm, rows, selectableSubContracts]);
 
   const updateRow = (id: string, updates: Partial<ReceiveFormRow>) => {
     setRows(current => current.map(row => row.id === id ? { ...row, ...updates } : row));
+  };
+  const selectContractSuggestion = (contract: ContractItem) => {
+    const rowValues = {
+      contractId: String(contract.id),
+      itemTypeOption: contract.itemTypeOption || 'BO' as const,
+      debtDueDate: getDateAfterDaysString(2),
+      sizeQuantities: Object.fromEntries(getSetSizeKeys(contract).map(key => [key, '']))
+    };
+    const emptyRow = rows.find(row => !row.contractId);
+    if (emptyRow) {
+      updateRow(emptyRow.id, rowValues);
+      return;
+    }
+
+    setRows(current => [...current, { ...createRow(), ...rowValues }]);
   };
   const getNextContract = (contract: ContractItem) => {
     const sameOrder = subContracts.filter(item =>
@@ -558,12 +590,124 @@ export default function FrameExportManager() {
             <h3 style={{ margin: 0, color: '#1e293b', fontSize: '15px' }}>
               {editingReceiptId ? '✏️ Sửa Phiếu Nhận Hàng' : '➕ Lập Phiếu Nhận Hàng Mới'}
             </h3>
-            <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
-              <button type="button" onClick={() => setRows(current => [...current, createRow()])} style={{ padding: '8px 12px', border: 0, borderRadius: '6px', backgroundColor: '#059669', color: '#fff', fontWeight: 700, cursor: 'pointer' }}>
+            <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'flex-end', flexWrap: 'wrap', gap: '8px' }}>
+              <div style={{ width: 'min(100%, 340px)' }}>
+                <label htmlFor="frame-export-team-search" style={{ display: 'block', marginBottom: '5px', color: '#334155', fontSize: '12px', fontWeight: 700 }}>
+                  Tìm tên tổ đan
+                </label>
+                <div style={{ display: 'flex', gap: '6px' }}>
+                  <input
+                    id="frame-export-team-search"
+                    className="erp-frame-export-team-search"
+                    type="search"
+                    autoComplete="off"
+                    aria-label="Tìm tên tổ đan đang có hợp đồng chưa hoàn thành"
+                    aria-autocomplete="list"
+                    aria-controls={matchingSubContractSuggestions.length > 0
+                      ? 'frame-export-team-suggestions'
+                      : undefined}
+                    aria-expanded={matchingSubContractSuggestions.length > 0}
+                    placeholder="Nhập tên tổ đan"
+                    value={artisanSearchTerm}
+                    onChange={event => setArtisanSearchTerm(event.target.value)}
+                    style={{
+                      ...inputStyle,
+                      minWidth: 0,
+                      minHeight: '38px',
+                      padding: '8px 10px',
+                      fontSize: '13px'
+                    }}
+                  />
+                  {artisanSearchTerm && (
+                    <button
+                      type="button"
+                      className="erp-frame-export-search-clear"
+                      onClick={() => setArtisanSearchTerm('')}
+                      aria-label="Xóa tên tổ đan đang tìm"
+                      style={{
+                        flexShrink: 0,
+                        padding: '7px 10px',
+                        border: '1px solid #cbd5e1',
+                        borderRadius: '6px',
+                        color: '#334155',
+                        fontWeight: 700
+                      }}
+                    >
+                      Xóa
+                    </button>
+                  )}
+                </div>
+              </div>
+              <button type="button" onClick={() => setRows(current => [...current, createRow()])} style={{ minHeight: '38px', padding: '8px 12px', border: 0, borderRadius: '6px', backgroundColor: '#059669', color: '#fff', fontWeight: 700, cursor: 'pointer' }}>
                 + Thêm dòng hàng
               </button>
             </div>
           </div>
+          {artisanSearchTerm.trim() && (
+            <div style={{ margin: '0 0 12px', padding: '10px', border: '1px solid #cbd5e1', borderRadius: '7px', backgroundColor: '#fff' }}>
+              <p style={{ margin: '0 0 8px', color: '#334155', fontSize: '12px', fontWeight: 700 }}>
+                Mã hàng đang chạy phù hợp với tổ đan:
+              </p>
+              {matchingSubContractSuggestions.length > 0 ? (
+                <ul
+                  id="frame-export-team-suggestions"
+                  role="listbox"
+                  aria-label="Hợp đồng đang chạy phù hợp với tên tổ đan"
+                  style={{
+                    display: 'grid',
+                    gap: '5px',
+                    maxHeight: '280px',
+                    overflowY: 'auto',
+                    margin: 0,
+                    padding: 0,
+                    listStyle: 'none'
+                  }}
+                >
+                  {matchingSubContractSuggestions.map(contract => (
+                    <li key={String(contract.id)} role="presentation">
+                      <button
+                        type="button"
+                        role="option"
+                        aria-selected={false}
+                        className="erp-frame-export-suggestion"
+                        onClick={() => selectContractSuggestion(contract)}
+                        style={{
+                          display: 'flex',
+                          width: '100%',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: '10px',
+                          padding: '9px 10px',
+                          border: '1px solid #e2e8f0',
+                          borderRadius: '5px',
+                          color: '#334155',
+                          textAlign: 'left',
+                          cursor: 'pointer'
+                        }}
+                      >
+                        <span style={{ minWidth: 0 }}>
+                          <strong style={{ display: 'block', color: '#0f172a', overflowWrap: 'anywhere' }}>
+                            {contract.craftGroupLeader || 'Tổ chưa đặt tên'} · {contract.contractNo}
+                          </strong>
+                          <span style={{ display: 'block', marginTop: '3px', color: '#475569', fontSize: '12px', overflowWrap: 'anywhere' }}>
+                            Mã hàng: <strong style={{ color: '#1d4ed8' }}>{contract.productCode}</strong>
+                            {' · '}{getProductName(contract) || contract.productName}
+                          </span>
+                        </span>
+                        <span style={{ flexShrink: 0, color: '#047857', fontSize: '12px', fontWeight: 800 }}>
+                          Chọn
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p role="status" style={{ margin: 0, color: '#64748b', fontSize: '12px' }}>
+                  Không có mã hàng đang chạy phù hợp, hoặc các hợp đồng phù hợp đã được thêm vào phiếu.
+                </p>
+              )}
+            </div>
+          )}
           <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll" style={{ overflowX: 'auto' }}>
             <ExcelExportTable style={{ borderCollapse: 'collapse' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
               <thead>
@@ -974,7 +1118,7 @@ export default function FrameExportManager() {
                   <td className="whitespace-nowrap" style={{ padding: '9px 10px' }}>{contract.craftGroupLeader || '—'}<br /><small>{contract.contractNo}</small></td>
                   <td className="whitespace-nowrap" style={{ padding: '9px 10px' }}>{contract.productCode}</td>
                   <td className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right', whiteSpace: 'nowrap' }}>{formatNumber(log.quantity)} {getContractUnit(contract).toLowerCase()}</td>
-                  <td className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right', whiteSpace: 'nowrap', fontWeight: 700 }}>{formatNumber(getReceivedQuantity(contract))} / {formatNumber(summary.totalQuantity)}</td>
+                  <td className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right', whiteSpace: 'nowrap', fontWeight: 700 }}>{formatNumber(getReceivedQuantity(contract))} / {formatNumber(summary.totalQuantity)} = {summary.totalQuantity > 0 ? `${Math.min(100, Math.round(getReceivedQuantity(contract) / summary.totalQuantity * 100))}%` : '—'}</td>
                   <td className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right', whiteSpace: 'nowrap' }}>{formatCurrency(Number(contract.unitPrice) || 0)}</td>
                   <td className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right', whiteSpace: 'nowrap', fontWeight: 700 }}>{formatCurrency(log.amount)}</td>
                   <td className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right', whiteSpace: 'nowrap', color: '#0f766e', fontWeight: 700 }}>{formatCurrency(Number(log.deductedMaterialAmount) || 0)}</td>
@@ -1065,7 +1209,7 @@ export default function FrameExportManager() {
                   <div><strong>Mã hàng:</strong> {imageReceipt.contract.productCode || '—'}</div>
                   <div><strong>Tên hàng:</strong> {getProductName(imageReceipt.contract) || '—'}</div>
                   <div><strong>Số lượng nhận đợt này:</strong> {formatNumber(imageReceipt.log.quantity)} {getContractUnit(imageReceipt.contract).toLowerCase()}</div>
-                  <div><strong>Lũy kế nhận / tổng giao khoán:</strong> {formatNumber(getReceivedQuantity(imageReceipt.contract))} / {formatNumber(receiptSummary.totalQuantity)} {getContractUnit(imageReceipt.contract).toLowerCase()}</div>
+                  <div><strong>Lũy kế nhận / tổng giao khoán:</strong> {formatNumber(getReceivedQuantity(imageReceipt.contract))} / {formatNumber(receiptSummary.totalQuantity)} = {receiptSummary.totalQuantity > 0 ? `${Math.min(100, Math.round(getReceivedQuantity(imageReceipt.contract) / receiptSummary.totalQuantity * 100))}%` : '—'} {getContractUnit(imageReceipt.contract).toLowerCase()}</div>
                   <div><strong>Đơn giá:</strong> {formatCurrency(Number(imageReceipt.contract.unitPrice) || 0)} / {getContractUnit(imageReceipt.contract).toLowerCase()}</div>
                   <div><strong>Đã phát khung:</strong> {formatNumber(getIssuedQuantity(imageReceipt.contract))} {getContractUnit(imageReceipt.contract).toLowerCase()}</div>
                 </section>

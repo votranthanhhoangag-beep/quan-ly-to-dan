@@ -3613,7 +3613,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
             <div style={{ padding: '12px', backgroundColor: '#f0fdf4', borderRadius: '6px', fontSize: '14px', fontWeight: 'bold', display: 'flex', justifyContent: 'space-between', alignItems: 'center', border: '1px solid #bbf7d0' }}>
               <div>
                 <span>Tiến độ đã nhận: </span>
-                <span style={{ color: '#059669', fontSize: '18px', fontWeight: '800' }}>{totalActualExported} / {targetContractQtyNum}</span>
+                <span style={{ color: '#059669', fontSize: '18px', fontWeight: '800' }}>{totalActualExported} / {targetContractQtyNum} = {targetContractQtyNum > 0 ? `${Math.min(100, Math.round(totalActualExported / targetContractQtyNum * 100))}%` : '—'}</span>
                 <span style={{ fontSize: '13px', color: '#047857', fontWeight: '600', marginLeft: '4px' }}>{isSetItem ? 'bộ' : 'cái'}</span>
               </div>
               <div>
@@ -4631,18 +4631,19 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                       <div style={{ background: '#f8fafc', padding: '6px', borderRadius: '6px' }}>
                         <span style={{ color: '#64748b' }}>Đã Nhận / Giao:</span>
                         <div style={{ fontWeight: 'bold', color: isQuantityComplete ? '#15803d' : '#c2410c' }}>
-                          {receivedQty.toLocaleString()} / {targetQty.toLocaleString()} ({targetQty > 0 ? `${Math.min(100, Math.round(receivedQty / targetQty * 100))}%` : '—'})
+                          {receivedQty.toLocaleString()} / {targetQty.toLocaleString()} = {targetQty > 0 ? `${Math.min(100, Math.round(receivedQty / targetQty * 100))}%` : '—'}
                         </div>
                       </div>
                       <div style={{ gridColumn: '1 / -1', background: '#f0fdf4', padding: '8px', borderRadius: '6px', border: '1px solid #bbf7d0' }}>
                         <span style={{ color: '#166534', fontWeight: 700 }}>Tổng Xuất Giao Cty:</span>
                         <div style={{ marginTop: '3px', fontWeight: 800, color: '#0f172a' }}>
-                          Tổng giao: {exportSummary.total.toLocaleString('vi-VN')} {getUnitFromProductCode(String(item.productCode || '')) || item.unit || 'Cái'}
-                        </div>
-                        <div style={{ marginTop: '3px', fontSize: '12px' }}>
                           <span style={{ color: '#15803d' }}>{exportSummary.good.toLocaleString('vi-VN')} đạt</span>
                           {' / '}
                           <span style={{ color: '#b91c1c' }}>{exportSummary.defective.toLocaleString('vi-VN')} loại</span>
+                          {' = '}
+                          {exportSummary.total.toLocaleString('vi-VN')} {getUnitFromProductCode(String(item.productCode || '')) || item.unit || 'Cái'}
+                        </div>
+                        <div style={{ marginTop: '3px', fontSize: '12px' }}>
                           {exportSummary.exportCount > 0 && <small style={{ display: 'block', color: '#64748b', marginTop: '2px' }}>{exportSummary.exportCount} đợt xuất</small>}
                         </div>
                       </div>
@@ -4823,18 +4824,16 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                       <td style={{ padding: '10px', minWidth: '140px' }}>{item.note || '—'}</td>
                       <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right', whiteSpace: 'nowrap' }}>
                         <strong style={{ color: isQuantityComplete ? '#15803d' : '#c2410c' }}>
-                          {receivedQty.toLocaleString()} / {targetQty.toLocaleString()}
+                          {receivedQty.toLocaleString()} / {targetQty.toLocaleString()} = {targetQty > 0 ? `${Math.min(100, Math.round(receivedQty / targetQty * 100))}%` : '—'}
                         </strong>
-                        <div style={{ color: '#64748b', fontSize: '11px', marginTop: '3px' }}>
-                          {targetQty > 0 ? `${Math.min(100, Math.round(receivedQty / targetQty * 100))}%` : '—'}
-                        </div>
                       </td>
                       <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right', whiteSpace: 'nowrap' }}>
-                        <strong style={{ color: '#1e293b' }}>Tổng giao: {exportSummary.total.toLocaleString('vi-VN')} {getUnitFromProductCode(String(item.productCode || '')) || item.unit || 'Cái'}</strong>
                         <div style={{ marginTop: '3px', fontSize: '12px' }}>
                           <span style={{ color: '#15803d', fontWeight: 700 }}>{exportSummary.good.toLocaleString('vi-VN')} đạt</span>
                           {' / '}
                           <span style={{ color: '#b91c1c', fontWeight: 700 }}>{exportSummary.defective.toLocaleString('vi-VN')} loại</span>
+                          {' = '}
+                          <strong style={{ color: '#1e293b' }}>{exportSummary.total.toLocaleString('vi-VN')} {getUnitFromProductCode(String(item.productCode || '')) || item.unit || 'Cái'}</strong>
                         </div>
                         {exportSummary.exportCount > 0 && <small style={{ display: 'block', color: '#64748b', marginTop: '2px' }}>{exportSummary.exportCount} đợt xuất</small>}
                       </td>
@@ -5073,7 +5072,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                       <div style={{ background: '#faf5ff', padding: '6px', borderRadius: '6px' }}>
                         <span style={{ color: '#64748b' }}>Đang ở tổ / Khung phát:</span>
                         <div style={{ fontWeight: 'bold', color: issueComplete ? '#15803d' : '#c2410c' }}>
-                          {itemRec.toLocaleString()} / {grossIssued.toLocaleString()}
+                          {itemRec.toLocaleString()} / {grossIssued.toLocaleString()} = {grossIssued > 0 ? `${Math.min(100, Math.round(itemRec / grossIssued * 100))}%` : '—'}
                         </div>
                       </div>
                       <div style={{ background: '#faf5ff', padding: '6px', borderRadius: '6px' }}>
@@ -5253,7 +5252,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                       <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right', fontWeight: 'bold', color: '#059669' }}>{itemRec.toLocaleString()}</td>
                       <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right' }}>
                         <strong style={{ color: issueComplete ? '#15803d' : '#c2410c' }}>
-                          {itemRec.toLocaleString()} / {grossIssued.toLocaleString()}
+                          {itemRec.toLocaleString()} / {grossIssued.toLocaleString()} = {grossIssued > 0 ? `${Math.min(100, Math.round(itemRec / grossIssued * 100))}%` : '—'}
                         </strong>
                         <div style={{ marginTop: '3px', fontSize: '11px', color: '#64748b' }}>
                           Đã thu hồi: {returnedFrames.toLocaleString()}
