@@ -4,7 +4,11 @@ import { useApp } from '../context/AppContext';
 import { exportRowsToExcel } from '../utils/exportExcel';
 import { normalizeFilterText } from '../utils/listFilters';
 import {
-  getContractMaterialAmount,
+  findClosestProductName,
+  matchesProductNameSearch,
+  normalizeProductNameSearch
+} from '../utils/productNameSearch';
+import {
   getContractFinancialSummary,
   getContractReceivedDeposit,
   getDebtDueBadge,
@@ -157,13 +161,15 @@ export default function DashboardView({
     second.daysOverdue - first.daysOverdue ||
     String(first.slip.slipNo || '').localeCompare(String(second.slip.slipNo || ''), 'vi')
   );
-  const lowStockMaterials = getMaterialStockRows(
+  const materialStockRows = getMaterialStockRows(
     materials,
     slips,
     contracts,
     expenses,
     currentMonth
-  ).flatMap(stock => {
+  );
+  const rawMaterialIssueCost = materialStockRows.reduce((sum, stock) => sum + stock.outgoingValue, 0);
+  const lowStockMaterials = materialStockRows.flatMap(stock => {
     const material = materials.find(item => `id:${item.id}` === stock.key);
     const minimum = Number(material?.lowStockLimit);
     if (!material || !Number.isFinite(minimum) || minimum <= 0 || stock.closing >= minimum) return [];
@@ -263,15 +269,22 @@ export default function DashboardView({
     );
   }, [contracts, knittingExportSlips, products, slips]);
   const matchingProductSuggestions = useMemo(() => {
-    const query = normalizeFilterText(productSearchTerm);
-    if (!query || selectedProductCode) return [];
+    if (!productSearchTerm.trim() || selectedProductCode) return [];
+    const compactQuery = normalizeProductNameSearch(productSearchTerm).replace(/\s/g, '');
     return productOptions
       .filter(option =>
-        normalizeFilterText(option.code).includes(query) ||
-        option.aliases.some(alias => normalizeFilterText(alias).includes(query))
+        normalizeProductNameSearch(option.code).replace(/\s/g, '').includes(compactQuery) ||
+        option.aliases.some(alias => matchesProductNameSearch(alias, productSearchTerm))
       )
       .slice(0, 8);
   }, [productOptions, productSearchTerm, selectedProductCode]);
+  const closestProductSuggestion = useMemo(() => {
+    if (!productSearchTerm.trim() || selectedProductCode || matchingProductSuggestions.length > 0) return null;
+    return findClosestProductName(
+      productSearchTerm,
+      productOptions.flatMap(option => option.aliases.map(name => ({ name, code: option.code })))
+    );
+  }, [matchingProductSuggestions, productOptions, productSearchTerm, selectedProductCode]);
   const selectedProduct = productOptions.find(option =>
     normalizeProductCode(option.code) === normalizeProductCode(selectedProductCode)
   );
@@ -745,8 +758,7 @@ export default function DashboardView({
     Number(contract.totalAmount) || (Number(contract.quantity) || 0) * (Number(contract.unitPrice) || 0);
   const companyContractValue = parentContracts.reduce((sum, contract) => sum + getContractAmount(contract), 0);
   const weavingContractValue = subContracts.reduce((sum, contract) => sum + getContractAmount(contract), 0);
-  const rawMaterialContractCost = parentContracts.reduce((sum, contract) => sum + getContractMaterialAmount(contract), 0);
-  const totalContractCosts = weavingContractValue + rawMaterialContractCost;
+  const totalContractCosts = weavingContractValue + rawMaterialIssueCost;
   const remainingContractValue = companyContractValue - weavingContractValue;
   const totalFinancialParentQty = parentContracts.reduce((sum, contract) => sum + (Number(contract.quantity) || 0), 0);
 
@@ -793,6 +805,7 @@ export default function DashboardView({
 
   const realizedRevenueContracts = useMemo(() => parentContracts.map(contract => {
     const matchedExports = knittingExportSlips.filter(slip => {
+      if (slip.is_graded === false) return false;
       const parent = findParentForExport(slip);
       return parent ? String(parent.id) === String(contract.id) : false;
     });
@@ -1269,7 +1282,22 @@ export default function DashboardView({
           )}
           {productSearchTerm.trim() && !selectedProductCode && matchingProductSuggestions.length === 0 && (
             <p role="status" style={{ margin: '7px 0 0', color: '#64748b', fontSize: '13px' }}>
-              Không tìm thấy hàng hóa khớp tên hoặc mã hàng.
+              {closestProductSuggestion ? (
+                <>
+                  Chưa tìm thấy tên khớp chính xác. Gợi ý:{' '}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedProductCode(closestProductSuggestion.code || '');
+                      setProductSearchTerm(`${closestProductSuggestion.name} · ${closestProductSuggestion.code || ''}`);
+                    }}
+                    style={{ padding: 0, border: 0, background: 'none', color: '#1d4ed8', fontWeight: 700, textDecoration: 'underline', cursor: 'pointer' }}
+                  >
+                    {closestProductSuggestion.name}
+                    {closestProductSuggestion.code ? ` · Mã hàng: ${closestProductSuggestion.code}` : ''}
+                  </button>
+                </>
+              ) : 'Không tìm thấy hàng hóa khớp tên hoặc mã hàng.'}
             </p>
           )}
           <label
@@ -1922,7 +1950,7 @@ export default function DashboardView({
             <div className="erp-dashboard-stat text-2xl sm:text-3xl" style={{ marginTop: '7px', color: '#be123c', fontWeight: 800, wordBreak: 'break-word' }}>{formatCurrency(totalContractCosts)}</div>
             <small style={{ display: 'grid', gap: '3px', marginTop: '5px', color: '#9f1239', wordBreak: 'break-word' }}>
               <span>Chi phí tổ đan: <strong>{formatCurrency(weavingContractValue)}</strong></span>
-              <span>Chi phí nguyên phụ liệu: <strong>{formatCurrency(rawMaterialContractCost)}</strong></span>
+              <span>Chi phí nguyên phụ liệu: <strong>{formatCurrency(rawMaterialIssueCost)}</strong></span>
             </small>
           </div>
 

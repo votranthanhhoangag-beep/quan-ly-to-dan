@@ -5,6 +5,7 @@ import { useAuth } from '../context/AuthContext';
 import { saveDataStore } from '../services/supabaseDataService';
 import { formatVehicleExpiryDate as formatVehicleDate } from '../utils/vehicleExpiry';
 import { recordVehicleMaintenance } from '../utils/vehicleMaintenance';
+import { findClosestProductName } from '../utils/productNameSearch';
 
 const formatVehicleDateInput = (value: string) => {
   const digits = value.replace(/\D/g, '').slice(0, 8);
@@ -68,6 +69,13 @@ export default function CategoryManager() {
   // Form chung (Hàng hóa, NVL, Chi phí)
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
+  const productNameSuggestion = useMemo(() => {
+    if (activeTab !== 'hanghoa') return null;
+    return findClosestProductName(
+      name,
+      products.map(product => ({ name: product.name, code: product.code }))
+    );
+  }, [activeTab, name, products]);
   const [unit, setUnit] = useState('');
   const [note, setNote] = useState('');
   const [lowStockLimit, setLowStockLimit] = useState('');
@@ -515,6 +523,12 @@ export default function CategoryManager() {
               <div>
                 <label style={{ display: 'block', fontSize: '12px', fontWeight: 'bold', marginBottom: '4px' }}>Tên Danh Mục:</label>
                 <input aria-label="Tên danh mục" type="text" required placeholder="Nhập tên..." value={name} onChange={e => setName(e.target.value)} autoCorrect="off" autoCapitalize="off" spellCheck={false} style={{ width: '100%', padding: '8px', borderRadius: '4px', border: '1px solid #cbd5e1', fontSize: '12px' }} />
+                {productNameSuggestion && (
+                  <p role="status" style={{ margin: '5px 0 0', color: '#92400e', fontSize: '12px' }}>
+                    Tên gần giống hàng hóa đã có: <strong>{productNameSuggestion.name}</strong>
+                    {productNameSuggestion.code ? ` · Mã hàng: ${productNameSuggestion.code}` : ''}. Vui lòng kiểm tra tên và dấu tiếng Việt.
+                  </p>
+                )}
               </div>
               {activeTab === 'nguyenvatlieu' && (
                 <div>

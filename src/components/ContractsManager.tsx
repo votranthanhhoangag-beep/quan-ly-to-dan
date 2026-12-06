@@ -13,6 +13,7 @@ import { ErrorBoundary } from './ErrorBoundary';
 import { exportTableToExcel } from '../utils/exportExcel';
 import { generateCompanyContractNumber } from '../utils/companyContractNumber';
 import { matchesDateRange, normalizeFilterText } from '../utils/listFilters';
+import { areProductNamesEqual, findClosestProductName } from '../utils/productNameSearch';
 
 type MaterialUnit = string;
 
@@ -843,6 +844,32 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
       getProductDisplayName(item)
     ])
   ), [productItems]);
+  const productNameCandidates = useMemo(() => {
+    const candidates = new Map<string, { name: string; code?: string }>();
+    productItems.forEach(item => {
+      const name = getProductDisplayName(item);
+      if (name) candidates.set(`${normalizeProductSearch(name)}:${normalizeProductSearch(item.code || item.id)}`, {
+        name,
+        code: String(item.code || item.id || '')
+      });
+    });
+    contractItems.forEach(contract => {
+      const name = String(contract.productName || '');
+      if (name) candidates.set(`${normalizeProductSearch(name)}:${normalizeProductSearch(contract.productCode)}`, {
+        name,
+        code: String(contract.productCode || '')
+      });
+    });
+    return Array.from(candidates.values());
+  }, [contractItems, productItems]);
+  const productNameSuggestion = useMemo(() => {
+    if (!productName.trim()) return null;
+    const selectedProductName = productNameByCode.get(normalizeProductSearch(productCode));
+    if (selectedProductName && !areProductNamesEqual(productName, selectedProductName)) {
+      return { name: selectedProductName, code: productCode };
+    }
+    return findClosestProductName(productName, productNameCandidates);
+  }, [productCode, productName, productNameByCode, productNameCandidates]);
   const applyProductMaterialNorms = useCallback((
     code: string,
     setRows: React.Dispatch<React.SetStateAction<AccompanyingMaterialFormRow[]>>,
@@ -2527,7 +2554,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
             </div>
             <div>
               <label style={{ display: 'block', fontSize: '13px', fontWeight: '600', marginBottom: '6px' }}>Mã Hàng (Có sổ xuống) & Tên Hàng:</label>
-              <div style={{ display: 'flex', gap: '8px' }}>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                 <div style={{ width: '45%', position: 'relative' }}>
                   <input
                     type="text"
@@ -2577,6 +2604,12 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                   onChange={e => setProductName(e.target.value)}
                   style={{ width: '55%', padding: '8px', borderRadius: '6px', border: '1px solid #cbd5e1', boxSizing: 'border-box' }}
                 />
+                {productNameSuggestion && (
+                  <p role="status" style={{ width: '100%', margin: '5px 0 0', color: '#92400e', fontSize: '12px' }}>
+                    Tên chưa khớp tên hàng chuẩn: <strong>{productNameSuggestion.name}</strong>
+                    {productNameSuggestion.code ? ` · Mã hàng: ${productNameSuggestion.code}` : ''}. Vui lòng kiểm tra tên và dấu tiếng Việt.
+                  </p>
+                )}
               </div>
             </div>
           </div>
@@ -3338,6 +3371,12 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
             <div>
               <label style={{ display: 'block', fontSize: '13px', fontWeight: '600', marginBottom: '6px' }}>Tên Hàng (Tự nhảy):</label>
               <input type="text" placeholder="Tên sản phẩm..." value={productName} onChange={e => setProductName(e.target.value)} style={{ width: '100%', padding: '9px 12px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '14px', boxSizing: 'border-box' }} />
+              {productNameSuggestion && (
+                <p role="status" style={{ margin: '5px 0 0', color: '#92400e', fontSize: '12px' }}>
+                  Tên chưa khớp tên hàng chuẩn: <strong>{productNameSuggestion.name}</strong>
+                  {productNameSuggestion.code ? ` · Mã hàng: ${productNameSuggestion.code}` : ''}. Vui lòng kiểm tra tên và dấu tiếng Việt.
+                </p>
+              )}
             </div>
           </div>
 
