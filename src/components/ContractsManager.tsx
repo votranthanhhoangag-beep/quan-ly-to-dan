@@ -1,6 +1,6 @@
 import ExcelExportTable from './ExcelExportTable';
 import React, { useCallback, useEffectEvent, useMemo, useState, useEffect, useRef } from 'react';
-import { useApp, type CategoryItem, type ContractItem, type ContractSettlement } from '../context/AppContext';
+import { useApp, type CategoryItem, type ContractItem, type ContractSettlement, type InvestmentEntry } from '../context/AppContext';
 import { filterPhoneDigits, isValidVietnamMobileNumber } from '../utils/vietnamPhone';
 import { getHighestMaterialUnitPrice, getLatestMaterialUnitPrice, matchesMaterialIdentity, matchesMaterialNameSearch } from '../utils/materialSearch';
 import { usePersistentFormDraft } from '../hooks/usePersistentFormDraft';
@@ -187,6 +187,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
   const { user, hasPermission } = useAuth();
   const isWarehouseUser = user?.role === 'kho_to_dan';
   const appContext = useApp();
+  const legacyAppContext = appContext as any;
   const {
     products,
     materials,
@@ -196,8 +197,6 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
     knittingExportSlips = [],
     expenses = [],
     depositSlips = [],
-    investmentEntries,
-    setInvestmentEntries,
     isDataLoaded,
     isRefreshing,
     dataLoadError,
@@ -207,7 +206,8 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
     saveContractGroup,
     completeParentContract,
     deleteContract
-  } = appContext;
+  } = legacyAppContext;
+  const { investmentEntries, setInvestmentEntries } = appContext;
   const contractItems: ContractItem[] = useMemo(
     () => Array.isArray(contracts)
       ? contracts.filter((item: unknown): item is ContractItem => Boolean(item) && typeof item === 'object')
