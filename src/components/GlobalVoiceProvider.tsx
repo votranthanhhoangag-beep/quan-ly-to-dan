@@ -523,6 +523,12 @@ export const useAssistantCommand = () => {
   return context.submitCommand;
 };
 
+export const useGlobalVoiceControl = () => {
+  const context = useContext(VoiceContext);
+  if (!context) throw new Error('useGlobalVoiceControl phải được sử dụng trong GlobalVoiceProvider.');
+  return { enabled: context.enabled, toggle: context.toggle };
+};
+
 export function GlobalVoiceButton() {
   const voice = useContext(VoiceContext);
   if (!voice) throw new Error('GlobalVoiceButton must be rendered inside GlobalVoiceProvider.');

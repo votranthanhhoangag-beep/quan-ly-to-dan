@@ -752,6 +752,18 @@ main textarea {
     overflow-wrap: break-word;
   }
 
+.erp-voice-notes-trigger:focus-visible,
+.erp-voice-notes-panel button:focus-visible,
+.erp-voice-notes-panel input:focus-visible,
+.erp-voice-notes-panel textarea:focus-visible {
+  outline: 3px solid #93c5fd;
+  outline-offset: 2px;
+}
+
+.erp-voice-notes-panel textarea {
+  resize: vertical;
+}
+
 .erp-voice-status {
   flex: 1 1 100%;
   min-width: 0;

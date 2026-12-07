@@ -11,6 +11,7 @@ import KnittingExportManager from './components/KnittingExportManager';
 import DefectiveGoodsImportManager from './components/DefectiveGoodsImportManager';
 import { ExpenseForm } from './components/ExpenseForm';
 import DashboardView from './components/DashboardView';
+import VoiceNotes from './components/VoiceNotes';
 import {
   AIAssistantPanel,
   AssistantDashboardCard,
@@ -558,6 +559,7 @@ function AppContent({ initialTab }: { initialTab: string }) {
                 </button>
                 <button type="button" className="erp-header-account-action" onClick={() => void signOut()} style={{ padding: '7px 10px', border: '1px solid #cbd5e1', borderRadius: '6px', backgroundColor: '#fff', color: '#334155', fontWeight: 700, cursor: 'pointer' }}>Đăng xuất</button>
                 <GlobalVoiceButton />
+                <VoiceNotes />
                 {isMobileAccountMenuOpen && (
                   <div className="erp-mobile-account-menu">
                     <span>{user?.username} · {roleLabels[user?.role || 'kho_to_dan']}</span>

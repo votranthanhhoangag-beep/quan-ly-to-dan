@@ -62,7 +62,7 @@ const getThinBorder = () => ({
 const getSafeSheetName = (value: string) =>
   value.replace(/[\\/?*:[\]]/g, ' ').trim().slice(0, 31) || 'Du_lieu';
 
-const normalizeXlsxModule = (
+export const normalizeXlsxModule = (
   module: typeof import('xlsx-js-style')
 ): typeof import('xlsx-js-style') => {
   if (module.utils) return module;
