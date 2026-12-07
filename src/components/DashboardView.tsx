@@ -133,6 +133,7 @@ export default function DashboardView({
     knittingExportSlips: loadedKnittingExportSlips,
     materials: loadedMaterials = [],
     expenses: loadedExpenses = [],
+    investmentEntries: loadedInvestmentEntries = [],
     vehicles = [],
     mileageLogs = [],
     updateVehicle
@@ -147,6 +148,7 @@ export default function DashboardView({
   );
   const materials = Array.isArray(loadedMaterials) ? loadedMaterials : [];
   const expenses = Array.isArray(loadedExpenses) ? loadedExpenses : [];
+  const investmentEntries = Array.isArray(loadedInvestmentEntries) ? loadedInvestmentEntries : EMPTY_ARRAY;
   const [productSearchTerm, setProductSearchTerm] = useState('');
   const [selectedProductCode, setSelectedProductCode] = useState('');
   const [activeProductSuggestion, setActiveProductSuggestion] = useState(0);
@@ -770,10 +772,7 @@ export default function DashboardView({
     Number(contract.totalAmount) || (Number(contract.quantity) || 0) * (Number(contract.unitPrice) || 0);
   const companyContractValue = parentContracts.reduce((sum, contract) => sum + getContractAmount(contract), 0);
   const weavingContractValue = subContracts.reduce((sum, contract) => sum + getContractAmount(contract), 0);
-  const totalPaidToKnittingGroups = subContracts.reduce(
-    (sum, contract) => sum + getContractFinancialSummary(contract).paidAmount,
-    0
-  );
+  const totalInvestmentCapital = investmentEntries.reduce((sum, entry) => sum + (Number(entry.amount) || 0), 0);
   const totalContractCosts = weavingContractValue + rawMaterialPurchaseCost;
   const remainingContractValue = companyContractValue - weavingContractValue;
   const totalFinancialParentQty = parentContracts.reduce((sum, contract) => sum + (Number(contract.quantity) || 0), 0);
@@ -1957,11 +1956,8 @@ export default function DashboardView({
           </div>
 
           <div style={{ padding: '14px', borderRadius: '10px', backgroundColor: '#f0fdfa', border: '1px solid #99f6e4', minWidth: 0 }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', minWidth: 0 }}>
-              <small style={{ color: '#115e59', fontWeight: 800 }}>VỐN ĐÃ TRẢ TỔ ĐAN</small>
-            </div>
-            <div className="erp-dashboard-stat text-2xl sm:text-3xl" style={{ marginTop: '7px', color: '#0f766e', fontWeight: 800, wordBreak: 'break-word' }}>{formatCurrency(totalPaidToKnittingGroups)}</div>
-            <small style={{ display: 'block', marginTop: '4px', color: '#115e59' }}>Tiền công đã thanh toán</small>
+            <small style={{ color: '#115e59', fontWeight: 800 }}>VỐN ĐẦU TƯ</small>
+            <div className="erp-dashboard-stat text-2xl sm:text-3xl" style={{ marginTop: '7px', color: '#0f766e', fontWeight: 800, wordBreak: 'break-word' }}>{formatCurrency(totalInvestmentCapital)}</div>
           </div>
 
           <div style={{ padding: '14px', borderRadius: '10px', backgroundColor: '#fff1f2', border: '1px solid #fecdd3', minWidth: 0 }}>

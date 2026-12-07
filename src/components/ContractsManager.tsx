@@ -158,14 +158,6 @@ interface DepositLog {
   method: 'TIEN_MAT' | 'CHUYEN_KHOAN';
 }
 
-interface InvestmentEntry {
-  id: string;
-  date: string;
-  amount: number;
-  contributor: string;
-  note: string;
-}
-
 interface SubContractSlipData {
   parentContractNo: string;
   productCode: string;
@@ -194,7 +186,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
 }) => {
   const { user, hasPermission } = useAuth();
   const isWarehouseUser = user?.role === 'kho_to_dan';
-  const appContext = useApp() as any;
+  const appContext = useApp();
   const {
     products,
     materials,
@@ -204,6 +196,8 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
     knittingExportSlips = [],
     expenses = [],
     depositSlips = [],
+    investmentEntries,
+    setInvestmentEntries,
     isDataLoaded,
     isRefreshing,
     dataLoadError,
@@ -418,7 +412,6 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
   const [activeTab, setActiveTab] = useState<'PARENT' | 'SUB' | 'REVISION' | 'FRAME_MGMT' | 'DEPOSIT_TRACKING' | 'INVESTMENT'>(isWarehouseUser ? 'SUB' : 'PARENT');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const submissionLock = useRef(false);
-  const [investmentEntries, setInvestmentEntries] = useState<InvestmentEntry[]>([]);
   const [investmentDate, setInvestmentDate] = useState(minDateString);
   const [investmentAmount, setInvestmentAmount] = useState('');
   const [investmentContributor, setInvestmentContributor] = useState('Huỳnh Minh Khánh');

@@ -23,6 +23,14 @@ export interface CategoryItem {
   }>;
 }
 
+export interface InvestmentEntry {
+  id: string;
+  date: string;
+  amount: number;
+  contributor: string;
+  note: string;
+}
+
 export interface VehicleCategoryItem {
   id: number;
   vehicleName: string;
@@ -428,6 +436,8 @@ interface AppContextType {
   mileageLogs: MileageLog[];
   depositSlips: DepositSlip[];
   contracts: ContractItem[];
+  investmentEntries: InvestmentEntry[];
+  setInvestmentEntries: React.Dispatch<React.SetStateAction<InvestmentEntry[]>>;
   frameExports: FrameExportItem[];
   knittingExportSlips: KnittingExportSlip[];
   defectiveGoodsImportSlips: DefectiveGoodsImportSlip[];
@@ -529,6 +539,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [mileageLogs, setMileageLogs] = useState<MileageLog[]>([]);
   const [depositSlips, setDepositSlips] = useState<DepositSlip[]>([]);
   const [contracts, setContracts] = useState<ContractItem[]>([]);
+  const [investmentEntries, setInvestmentEntries] = useState<InvestmentEntry[]>([]);
   const [knittingExportSlips, setKnittingExportSlips] = useState<KnittingExportSlip[]>([]);
   const [defectiveGoodsImportSlips, setDefectiveGoodsImportSlips] = useState<DefectiveGoodsImportSlip[]>([]);
   const [systemConfiguration, setSystemConfiguration] = useState<SystemConfiguration | null>(null);
@@ -1286,7 +1297,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         products, materials, expensesCat, otherExpensesCat, vehicles,
         slips, 
         inventoryLogs: slips, // CHÍNH XÁC: Liên kết inventoryLogs với slips
-        expenses, expenseAllocations, mileageLogs, depositSlips, contracts, frameExports, knittingExportSlips, defectiveGoodsImportSlips, systemConfiguration, isDataLoaded, isRefreshing, dataLoadError, reloadData, reloadDataInBackground, isSystemConfigurationLoaded,
+        expenses, expenseAllocations, mileageLogs, depositSlips, contracts, investmentEntries, setInvestmentEntries, frameExports, knittingExportSlips, defectiveGoodsImportSlips, systemConfiguration, isDataLoaded, isRefreshing, dataLoadError, reloadData, reloadDataInBackground, isSystemConfigurationLoaded,
         addProduct, updateProduct, deleteProduct,
         addMaterial, updateMaterial, deleteMaterial,
         addExpenseCat, updateExpenseCat, deleteExpenseCat,
