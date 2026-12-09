@@ -59,6 +59,10 @@ interface ExpenseGroup {
 const formatCurrency = (amount: number) => `${amount.toLocaleString('vi-VN')} đ`;
 const formatNumber = (amount: number) => amount.toLocaleString('vi-VN');
 const isInMonth = (date: string | undefined, month: string) => matchesMonthFilter(date, month);
+const getCurrentMonth = () => {
+  const today = new Date();
+  return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
+};
 const sumExpenseCategory = (groups: ExpenseGroup[], category: ExpenseGroup['category']) =>
   groups.filter(group => group.category === category).reduce((sum, group) => sum + group.amount, 0);
 
@@ -315,7 +319,7 @@ export default function TaxExpenseManager() {
   const { contracts = [], knittingExportSlips = [], defectiveGoodsImportSlips = [], slips = [], expenses = [] } = useApp();
   const [activeTab, setActiveTab] = useState<'overview' | 'allocation'>('overview');
   const [reportTab, setReportTab] = useState<ReportTab>('revenue');
-  const [month, setMonth] = useState('');
+  const [month, setMonth] = useState(getCurrentMonth);
   const currentGradedKnittingExportSlips = useMemo(
     () => getCurrentGradedKnittingExportSlips(contracts, slips, knittingExportSlips),
     [contracts, slips, knittingExportSlips]
@@ -413,6 +417,19 @@ export default function TaxExpenseManager() {
   const totalWeavingCosts = sumExpenseCategory(expenseGroups, 'Chi phí tổ đan');
   const totalMaterialCosts = sumExpenseCategory(expenseGroups, 'Chi phí nguyên phụ liệu');
   const totalRelatedCosts = totalExpenses - totalWeavingCosts - totalMaterialCosts;
+  const monthlyRealizedRevenue = useMemo(
+    () => revenueRows
+      .filter(row => row.contract.isLiquidated === true)
+      .reduce((sum, row) => sum + row.amount, 0),
+    [revenueRows]
+  );
+  const monthlyOperatingCost = totalExpenses - totalWeavingCosts - totalMaterialCosts;
+  const monthlyProfitLoss = monthlyRealizedRevenue - totalExpenses;
+  const monthlyNote = monthlyProfitLoss < 0
+    ? 'Lỗ — chi phí vượt tiền thực nhận; cần rà soát.'
+    : monthlyProfitLoss > 0
+      ? 'Lời — tiền thực nhận cao hơn chi phí.'
+      : 'Hòa vốn — tiền thực nhận cân bằng chi phí.';
   const contractSummaries = Array.from(new Set([
     ...revenueRows.map(row => String(row.contract.id)),
     ...settlementRows.map(row => String(row.contract.id)),
@@ -456,7 +473,7 @@ export default function TaxExpenseManager() {
           Kỳ báo cáo
           <input type="month" value={month} onChange={event => setMonth(event.target.value)} style={{ padding: '8px', border: '1px solid #cbd5e1', borderRadius: '6px', color: '#1e293b' }} />
         </label>
-        <button type="button" onClick={() => setMonth('')} style={{ padding: '8px 12px', border: '1px solid #cbd5e1', borderRadius: '6px', backgroundColor: '#fff', color: '#334155', fontWeight: 700, cursor: 'pointer' }}>
+        <button type="button" onClick={() => setMonth(getCurrentMonth())} style={{ padding: '8px 12px', border: '1px solid #cbd5e1', borderRadius: '6px', backgroundColor: '#fff', color: '#334155', fontWeight: 700, cursor: 'pointer' }}>
           Đặt lại
         </button>
       </header>
@@ -472,7 +489,6 @@ export default function TaxExpenseManager() {
             aria-pressed={activeTab === tab.id}
             onClick={() => {
               setActiveTab(tab.id);
-              setMonth('');
             }}
             style={{ padding: '10px 16px', border: 0, borderRadius: '7px', backgroundColor: activeTab === tab.id ? '#1d4ed8' : '#e2e8f0', color: activeTab === tab.id ? '#fff' : '#334155', fontWeight: 800, cursor: 'pointer' }}
           >
@@ -484,6 +500,56 @@ export default function TaxExpenseManager() {
       {activeTab === 'allocation' ? <ExpenseAllocationManager /> : (
       <>
       <section aria-label="Tổng hợp kết quả kinh doanh" style={{ ...cardStyle, display: 'grid', gap: '14px', borderColor: '#93c5fd', boxShadow: '0 4px 16px rgba(30, 64, 175, 0.08)' }}>
+        <div style={{ display: 'grid', gap: '10px' }}>
+          <div>
+            <h3 style={{ margin: 0, color: '#1e3a8a', fontSize: '18px' }}>Đối Chiếu Lời / Lỗ Trong Tháng</h3>
+            <p style={{ margin: '5px 0 0', color: '#64748b', fontSize: '12px' }}>
+              Tiền thực nhận được đối chiếu từ số lượng hàng Đạt hợp lệ nhân đơn giá; chỉ tính hợp đồng đã thanh lý. Chi phí vận hành gồm sửa khoán và các khoản chi phát sinh.
+            </p>
+          </div>
+          <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch shadow-sm rounded-lg border border-gray-100 erp-table-scroll" style={{ overflowX: 'auto' }}>
+            <ExcelExportTable
+              aria-label="Đối chiếu lời lỗ theo tháng"
+              exportFileName="Doi_chieu_tien_thuc_nhan_chi_phi"
+              exportSheetName="Loi_Lo_theo_thang"
+              exportFilters={{ Thang: month || 'Tat_ca_thang' }}
+              style={{ borderCollapse: 'collapse' }}
+              className="min-w-[700px] divide-y divide-gray-200 text-sm"
+            >
+              <thead>
+                <tr style={{ backgroundColor: '#dbeafe', color: '#1e3a8a' }}>
+                  {['Tháng', 'Tiền thực nhận theo HĐ (Tháng)', 'Chi phí (Tháng)', 'Lời / Lỗ (Tháng)', 'Ghi chú'].map(label => (
+                    <th className="whitespace-nowrap" key={label} style={{ ...cellStyle, fontWeight: 800 }}>{label}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td className="whitespace-nowrap" style={cellStyle}>{month || 'Tất cả kỳ'}</td>
+                  <td className="whitespace-nowrap" style={{ ...cellStyle, color: '#166534', fontWeight: 800 }}>{formatCurrency(monthlyRealizedRevenue)}</td>
+                  <td className="whitespace-nowrap" style={{ ...cellStyle, color: '#9a3412', fontWeight: 800 }}>{formatCurrency(totalExpenses)}</td>
+                  <td className="whitespace-nowrap" style={{
+                    ...cellStyle,
+                    color: monthlyProfitLoss < 0 ? '#b91c1c' : '#166534',
+                    fontWeight: 900
+                  }}>
+                    {formatCurrency(monthlyProfitLoss)}
+                  </td>
+                  <td className="whitespace-nowrap" style={{
+                    ...cellStyle,
+                    color: monthlyProfitLoss < 0 ? '#b91c1c' : '#166534',
+                    fontWeight: 800
+                  }}>
+                    {monthlyNote}
+                  </td>
+                </tr>
+              </tbody>
+            </ExcelExportTable>
+          </div>
+          <small style={{ color: '#64748b' }}>
+            Chi phí gồm tổ đan {formatCurrency(totalWeavingCosts)}, nguyên phụ liệu {formatCurrency(totalMaterialCosts)} và vận hành {formatCurrency(monthlyOperatingCost)}.
+          </small>
+        </div>
         <div>
           <h3 style={{ margin: 0, color: '#1e3a8a', fontSize: '18px' }}>📊 Bảng Tổng Hợp Kết Quả Kinh Doanh</h3>
           <p style={{ margin: '5px 0 0', color: '#64748b', fontSize: '12px' }}>
@@ -626,7 +692,6 @@ export default function TaxExpenseManager() {
             aria-pressed={reportTab === tab.id}
             onClick={() => {
               setReportTab(tab.id);
-              setMonth('');
             }}
             style={{ padding: '10px 16px', border: 0, borderRadius: '7px', backgroundColor: reportTab === tab.id ? '#1d4ed8' : '#e2e8f0', color: reportTab === tab.id ? '#fff' : '#334155', fontWeight: 800, cursor: 'pointer' }}
           >

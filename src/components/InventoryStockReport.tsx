@@ -202,6 +202,42 @@ const normalizeSizeCounts = (
   return normalized;
 };
 
+const getWholeSetBreakdown = (
+  sizes: Record<string, number> | undefined,
+  sizeCount: number
+) => {
+  const toWholePieceCount = (count: number) => {
+    const nonnegativeCount = Math.max(0, Number(count) || 0);
+    const precisionTolerance = Number.EPSILON * Math.max(1, nonnegativeCount) * 4;
+    return Math.floor(nonnegativeCount + precisionTolerance);
+  };
+  if (sizeCount <= 1) {
+    const pieces = Object.values(sizes || {})
+      .reduce((sum, count) => sum + toWholePieceCount(count), 0);
+    return { completeSets: pieces, looseSizes: {} as Record<string, number>, looseCount: 0 };
+  }
+
+  const normalizedSizes = Object.fromEntries(
+    Object.entries(sizes || {}).map(([size, count]) => [
+      size,
+      toWholePieceCount(count)
+    ])
+  );
+  const sizeValues = Array.from({ length: sizeCount }, (_, index) => (
+    normalizedSizes[`Cái ${index + 1}`] || 0
+  ));
+  const completeSets = sizeValues.length > 0 ? Math.max(0, Math.floor(Math.min(...sizeValues))) : 0;
+  const looseSizes = Object.fromEntries(
+    Object.entries(normalizedSizes).map(([size, count]) => [
+      size,
+      Math.max(0, count - completeSets)
+    ])
+  );
+  const looseCount = Object.values(looseSizes)
+    .reduce((sum, count) => sum + count, 0);
+  return { completeSets, looseSizes, looseCount };
+};
+
 const getRepairLines = (slip: SlipItem): RepairStockLine[] => {
   if (!slip || typeof slip !== 'object') return [];
   if (Array.isArray(slip.repairLines)) {
@@ -1543,6 +1579,14 @@ export default function InventoryStockReport() {
       ]));
       const total = (sizes: Record<string, number>) =>
         Object.values(sizes).reduce((sum, count) => sum + count, 0);
+      const openingQualifiedBreakdown = getWholeSetBreakdown(openingQualifiedSizes, entry.sizeCount);
+      const openingDefectiveBreakdown = getWholeSetBreakdown(openingDefectiveSizes, entry.sizeCount);
+      const incomingQualifiedBreakdown = getWholeSetBreakdown(incomingQualifiedSizes, entry.sizeCount);
+      const incomingDefectiveBreakdown = getWholeSetBreakdown(incomingDefectiveSizes, entry.sizeCount);
+      const outgoingQualifiedBreakdown = getWholeSetBreakdown(outgoingQualifiedSizes, entry.sizeCount);
+      const outgoingDefectiveBreakdown = getWholeSetBreakdown(outgoingDefectiveSizes, entry.sizeCount);
+      const endingQualifiedBreakdown = getWholeSetBreakdown(endingQualifiedSizes, entry.sizeCount);
+      const endingDefectiveBreakdown = getWholeSetBreakdown(endingDefectiveSizes, entry.sizeCount);
       return {
         ...entry,
         openingQualified: total(openingQualifiedSizes),
@@ -1554,6 +1598,14 @@ export default function InventoryStockReport() {
         endingQualifiedSizes,
         endingDefectiveSizes,
         endingSizes,
+        openingQualifiedBreakdown,
+        openingDefectiveBreakdown,
+        incomingQualifiedBreakdown,
+        incomingDefectiveBreakdown,
+        outgoingQualifiedBreakdown,
+        outgoingDefectiveBreakdown,
+        endingQualifiedBreakdown,
+        endingDefectiveBreakdown,
         exceedsFrameExport: contractsExceedingFrameExport.has(key)
       };
     }).sort((first, second) => first.productCode.localeCompare(second.productCode, 'vi', { numeric: true }));
@@ -2662,20 +2714,11 @@ export default function InventoryStockReport() {
               {displayedReportRows.length === 0 ? (
                 <tr><td className="whitespace-nowrap" colSpan={12} style={{ padding: '18px', textAlign: 'center', color: '#64748b' }}>Chưa có dữ liệu nhập, xuất hoặc tồn.</td></tr>
               ) : displayedReportRows.map(row => {
-                const qualifiedSizes = Object.entries(row.endingQualifiedSizes);
-                const defectiveSizes = Object.entries(row.endingDefectiveSizes);
                 const hasSet = row.sizeCount > 1;
-                const getEndingQuantity = (sizes: [string, number][]) => {
-                  if (hasSet) return Math.max(0, Math.floor(Math.min(...sizes.map(([, count]) => count)) + Number.EPSILON));
-                  return sizes.reduce((sum, [, count]) => sum + count, 0);
-                };
-                const qualifiedCompleteSets = getEndingQuantity(qualifiedSizes);
-                const defectiveCompleteSets = getEndingQuantity(defectiveSizes);
-                const getLooseSizes = (sizes: [string, number][], completeSets: number) => hasSet
-                  ? Object.fromEntries(sizes.map(([size, count]) => [size, Math.max(0, count - completeSets)]))
-                  : {};
-                const qualifiedLoose = getLooseSizes(qualifiedSizes, qualifiedCompleteSets);
-                const defectiveLoose = getLooseSizes(defectiveSizes, defectiveCompleteSets);
+                const qualifiedCompleteSets = row.endingQualifiedBreakdown.completeSets;
+                const defectiveCompleteSets = row.endingDefectiveBreakdown.completeSets;
+                const qualifiedLoose = row.endingQualifiedBreakdown.looseSizes;
+                const defectiveLoose = row.endingDefectiveBreakdown.looseSizes;
                 const looseCount = [...Object.values(qualifiedLoose), ...Object.values(defectiveLoose)]
                   .reduce((sum, count) => sum + count, 0);
                 const getLooseDescription = (quality: string, looseSizes: Record<string, number>) => Object.entries(looseSizes)
@@ -2691,12 +2734,12 @@ export default function InventoryStockReport() {
                   <tr key={row.productCode} style={{ borderTop: '1px solid #e2e8f0' }}>
                     <td className="report-sticky-column whitespace-nowrap" style={{ padding: '9px', fontWeight: 700 }}>{row.productCode}</td>
                     <td className="whitespace-nowrap" style={{ padding: '9px' }}>{row.productName || '—'}</td>
-                    <td className="whitespace-nowrap" style={{ padding: '9px', textAlign: 'right', color: '#166534', fontVariantNumeric: 'tabular-nums' }}>{formatNumber(row.openingQualified / row.sizeCount)} {unit}</td>
-                    <td className="whitespace-nowrap" style={{ padding: '9px', textAlign: 'right', color: '#b91c1c', fontVariantNumeric: 'tabular-nums' }}>{formatNumber(row.openingDefective / row.sizeCount)} {unit}</td>
-                    <td className="whitespace-nowrap" style={{ padding: '9px', textAlign: 'right', color: '#166534', fontVariantNumeric: 'tabular-nums' }}>{formatNumber(row.incomingQualified / row.sizeCount)} {unit}</td>
-                    <td className="whitespace-nowrap" style={{ padding: '9px', textAlign: 'right', color: '#b91c1c', fontVariantNumeric: 'tabular-nums' }}>{formatNumber(row.incomingDefective / row.sizeCount)} {unit}</td>
-                    <td className="whitespace-nowrap" style={{ padding: '9px', textAlign: 'right', color: '#166534', fontVariantNumeric: 'tabular-nums' }}>{formatNumber(row.outgoingQualified / row.sizeCount)} {unit}</td>
-                    <td className="whitespace-nowrap" style={{ padding: '9px', textAlign: 'right', color: '#b91c1c', fontVariantNumeric: 'tabular-nums' }}>{formatNumber(row.outgoingDefective / row.sizeCount)} {unit}</td>
+                    <td className="whitespace-nowrap" style={{ padding: '9px', textAlign: 'right', color: '#166534', fontVariantNumeric: 'tabular-nums' }}>{formatNumber(row.openingQualifiedBreakdown.completeSets)} {unit}</td>
+                    <td className="whitespace-nowrap" style={{ padding: '9px', textAlign: 'right', color: '#b91c1c', fontVariantNumeric: 'tabular-nums' }}>{formatNumber(row.openingDefectiveBreakdown.completeSets)} {unit}</td>
+                    <td className="whitespace-nowrap" style={{ padding: '9px', textAlign: 'right', color: '#166534', fontVariantNumeric: 'tabular-nums' }}>{formatNumber(row.incomingQualifiedBreakdown.completeSets)} {unit}</td>
+                    <td className="whitespace-nowrap" style={{ padding: '9px', textAlign: 'right', color: '#b91c1c', fontVariantNumeric: 'tabular-nums' }}>{formatNumber(row.incomingDefectiveBreakdown.completeSets)} {unit}</td>
+                    <td className="whitespace-nowrap" style={{ padding: '9px', textAlign: 'right', color: '#166534', fontVariantNumeric: 'tabular-nums' }}>{formatNumber(row.outgoingQualifiedBreakdown.completeSets)} {unit}</td>
+                    <td className="whitespace-nowrap" style={{ padding: '9px', textAlign: 'right', color: '#b91c1c', fontVariantNumeric: 'tabular-nums' }}>{formatNumber(row.outgoingDefectiveBreakdown.completeSets)} {unit}</td>
                     <td className="whitespace-nowrap" style={{ padding: '9px', textAlign: 'right', color: '#166534', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{formatNumber(qualifiedCompleteSets)} {unit}</td>
                     <td className="whitespace-nowrap" style={{ padding: '9px', textAlign: 'right', color: '#b91c1c', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{formatNumber(defectiveCompleteSets)} {unit}</td>
                     <td className="whitespace-nowrap" style={{ padding: '9px', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{hasSet ? formatNumber(looseCount) : '—'}</td>

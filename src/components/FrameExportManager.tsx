@@ -197,6 +197,7 @@ export default function FrameExportManager() {
     }), [contracts]);
   const [rows, setRows] = useState<ReceiveFormRow[]>([createRow()]);
   const [artisanSearchTerm, setArtisanSearchTerm] = useState('');
+  const [selectedArtisanName, setSelectedArtisanName] = useState('');
   const [editingReceiptId, setEditingReceiptId] = useState<string | null>(null);
   const [editingSourceContractId, setEditingSourceContractId] = useState<string | null>(null);
   const [note, setNote] = useState('');
@@ -215,17 +216,28 @@ export default function FrameExportManager() {
   const selectableSubContracts = useMemo(() => subContracts.filter(contract =>
     String(contract.id) === editingSourceContractId || isRunningSubContract(contract)
   ), [editingSourceContractId, subContracts]);
-  const matchingSubContractSuggestions = useMemo(() => {
+  const matchingArtisanSuggestions = useMemo(() => {
     const query = normalizeFilterText(artisanSearchTerm);
-    if (!query) return [];
-    const selectedContractIds = new Set(rows.map(row => row.contractId).filter(Boolean));
-    return selectableSubContracts
-      .filter(contract =>
-        isRunningSubContract(contract) &&
-        !selectedContractIds.has(String(contract.id)) &&
-        normalizeFilterText(contract.craftGroupLeader).includes(query)
-      )
-  }, [artisanSearchTerm, rows, selectableSubContracts]);
+    if (!query || selectedArtisanName) return [];
+    const names = new Map<string, string>();
+    selectableSubContracts.forEach(contract => {
+      const name = String(contract.craftGroupLeader || '').trim();
+      const normalizedName = normalizeFilterText(name);
+      if (name && normalizedName.includes(query) && !names.has(normalizedName)) {
+        names.set(normalizedName, name);
+      }
+    });
+    return Array.from(names.values());
+  }, [artisanSearchTerm, selectedArtisanName, selectableSubContracts]);
+  const selectedArtisanContracts = useMemo(() => {
+    const selectedIds = new Set(rows.map(row => row.contractId).filter(Boolean));
+    const normalizedName = normalizeFilterText(selectedArtisanName);
+    if (!normalizedName) return [];
+    return selectableSubContracts.filter(contract =>
+      normalizeFilterText(contract.craftGroupLeader) === normalizedName &&
+      !selectedIds.has(String(contract.id))
+    );
+  }, [rows, selectableSubContracts, selectedArtisanName]);
 
   const updateRow = (id: string, updates: Partial<ReceiveFormRow>) => {
     setRows(current => current.map(row => row.id === id ? { ...row, ...updates } : row));
@@ -245,10 +257,33 @@ export default function FrameExportManager() {
 
     setRows(current => [...current, { ...createRow(), ...rowValues }]);
   };
+  const selectArtisanSuggestion = (name: string) => {
+    const normalizedName = normalizeFilterText(name);
+    const hasContractsFromAnotherArtisan = rows.some(row => {
+      if (!row.contractId) return false;
+      const contract = subContracts.find(item => String(item.id) === row.contractId);
+      return contract && normalizeFilterText(contract.craftGroupLeader) !== normalizedName;
+    });
+    if (hasContractsFromAnotherArtisan) {
+      if (!window.confirm('Đổi tổ đan sẽ xóa các dòng nhận hàng đang chọn. Bạn có muốn tiếp tục không?')) return;
+      setRows([createRow()]);
+    }
+    setSelectedArtisanName(name);
+    setArtisanSearchTerm(name);
+  };
+  const clearArtisanSelection = () => {
+    if (selectedArtisanName && rows.some(row => row.contractId)) {
+      if (!window.confirm('Xóa lựa chọn tổ đan sẽ xóa các dòng nhận hàng đang chọn. Bạn có muốn tiếp tục không?')) return;
+      setRows([createRow()]);
+    }
+    setSelectedArtisanName('');
+    setArtisanSearchTerm('');
+  };
   const getNextContract = (contract: ContractItem) => {
     const sameOrder = subContracts.filter(item =>
       String(item.craftGroupLeader || '').trim().toLowerCase() === String(contract.craftGroupLeader || '').trim().toLowerCase() &&
-      String(item.productCode || '').trim().toLowerCase() === String(contract.productCode || '').trim().toLowerCase()
+      String(item.productCode || '').trim().toLowerCase() === String(contract.productCode || '').trim().toLowerCase() &&
+      (String(item.id) === String(contract.id) || isRunningSubContract(item))
     );
     const currentIndex = sameOrder.findIndex(item => String(item.id) === String(contract.id));
     return currentIndex >= 0 ? sameOrder[currentIndex + 1] : undefined;
@@ -281,6 +316,8 @@ export default function FrameExportManager() {
         Object.entries(pieceQuantities).map(([key, value]) => [key, String(value)])
       )
     }]);
+    setSelectedArtisanName(String(contract.craftGroupLeader || '').trim());
+    setArtisanSearchTerm(String(contract.craftGroupLeader || '').trim());
     setEditingReceiptId(log.id);
     setEditingSourceContractId(String(contract.id));
     setNote(log.note || '');
@@ -293,6 +330,8 @@ export default function FrameExportManager() {
     setRows([createRow()]);
     setEditingReceiptId(null);
     setEditingSourceContractId(null);
+    setSelectedArtisanName('');
+    setArtisanSearchTerm('');
     setNote('');
     setError('');
   };
@@ -328,6 +367,13 @@ export default function FrameExportManager() {
       const contract = subContracts.find(item => String(item.id) === row.contractId);
       if (!contract) {
         setError('Không tìm thấy hợp đồng Tổ Đan đã chọn. Vui lòng tải lại và thử lại.');
+        return;
+      }
+      const isEditingSelectedReceipt = Boolean(
+        editingReceiptId && String(contract.id) === editingSourceContractId
+      );
+      if (!isEditingSelectedReceipt && !isRunningSubContract(contract)) {
+        setError(`Hợp đồng ${contract.contractNo} đã hoàn tất, không thể lập phiếu nhận hàng mới.`);
         return;
       }
       const previousRows = projectedByContract.get(row.contractId) || 0;
@@ -603,11 +649,14 @@ export default function FrameExportManager() {
                     autoComplete="off"
                     aria-label="Tìm tên tổ đan đang có hợp đồng chưa hoàn thành"
                     aria-autocomplete="list"
-                    aria-controls={matchingSubContractSuggestions.length > 0
+                    aria-controls={matchingArtisanSuggestions.length > 0
                       ? 'frame-export-team-suggestions'
-                      : undefined}
-                    aria-expanded={matchingSubContractSuggestions.length > 0}
+                      : selectedArtisanContracts.length > 0
+                        ? 'frame-export-contract-suggestions'
+                        : undefined}
+                    aria-expanded={matchingArtisanSuggestions.length > 0 || selectedArtisanContracts.length > 0}
                     placeholder="Nhập tên tổ đan"
+                    readOnly={Boolean(selectedArtisanName)}
                     value={artisanSearchTerm}
                     onChange={event => setArtisanSearchTerm(event.target.value)}
                     style={{
@@ -622,8 +671,8 @@ export default function FrameExportManager() {
                     <button
                       type="button"
                       className="erp-frame-export-search-clear"
-                      onClick={() => setArtisanSearchTerm('')}
-                      aria-label="Xóa tên tổ đan đang tìm"
+                      onClick={clearArtisanSelection}
+                      aria-label={selectedArtisanName ? 'Bỏ chọn tổ đan' : 'Xóa tên tổ đan đang tìm'}
                       style={{
                         flexShrink: 0,
                         padding: '7px 10px',
@@ -645,66 +694,126 @@ export default function FrameExportManager() {
           </div>
           {artisanSearchTerm.trim() && (
             <div style={{ margin: '0 0 12px', padding: '10px', border: '1px solid #cbd5e1', borderRadius: '7px', backgroundColor: '#fff' }}>
-              <p style={{ margin: '0 0 8px', color: '#334155', fontSize: '12px', fontWeight: 700 }}>
-                Mã hàng đang chạy phù hợp với tổ đan:
-              </p>
-              {matchingSubContractSuggestions.length > 0 ? (
-                <ul
-                  id="frame-export-team-suggestions"
-                  role="listbox"
-                  aria-label="Hợp đồng đang chạy phù hợp với tên tổ đan"
-                  style={{
-                    display: 'grid',
-                    gap: '5px',
-                    maxHeight: '280px',
-                    overflowY: 'auto',
-                    margin: 0,
-                    padding: 0,
-                    listStyle: 'none'
-                  }}
-                >
-                  {matchingSubContractSuggestions.map(contract => (
-                    <li key={String(contract.id)} role="presentation">
-                      <button
-                        type="button"
-                        role="option"
-                        aria-selected={false}
-                        className="erp-frame-export-suggestion"
-                        onClick={() => selectContractSuggestion(contract)}
-                        style={{
-                          display: 'flex',
-                          width: '100%',
-                          justifyContent: 'space-between',
-                          alignItems: 'center',
-                          gap: '10px',
-                          padding: '9px 10px',
-                          border: '1px solid #e2e8f0',
-                          borderRadius: '5px',
-                          color: '#334155',
-                          textAlign: 'left',
-                          cursor: 'pointer'
-                        }}
-                      >
-                        <span style={{ minWidth: 0 }}>
-                          <strong style={{ display: 'block', color: '#0f172a', overflowWrap: 'anywhere' }}>
-                            {contract.craftGroupLeader || 'Tổ chưa đặt tên'} · {contract.contractNo}
-                          </strong>
-                          <span style={{ display: 'block', marginTop: '3px', color: '#475569', fontSize: '12px', overflowWrap: 'anywhere' }}>
-                            Mã hàng: <strong style={{ color: '#1d4ed8' }}>{contract.productCode}</strong>
-                            {' · '}{getProductName(contract) || contract.productName}
-                          </span>
-                        </span>
-                        <span style={{ flexShrink: 0, color: '#047857', fontSize: '12px', fontWeight: 800 }}>
-                          Chọn
-                        </span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
+              {selectedArtisanName ? (
+                <>
+                  <p style={{ margin: '0 0 8px', color: '#334155', fontSize: '12px', fontWeight: 700 }}>
+                    Hợp đồng/mã hàng đang chạy của {selectedArtisanName}:
+                  </p>
+                  {selectedArtisanContracts.length > 0 ? (
+                    <ul
+                      id="frame-export-contract-suggestions"
+                      role="listbox"
+                      aria-label={`Hợp đồng đang chạy của ${selectedArtisanName}`}
+                      style={{
+                        display: 'grid',
+                        gap: '5px',
+                        maxHeight: '280px',
+                        overflowY: 'auto',
+                        margin: 0,
+                        padding: 0,
+                        listStyle: 'none'
+                      }}
+                    >
+                      {selectedArtisanContracts.map(contract => (
+                        <li key={String(contract.id)} role="presentation">
+                          <button
+                            type="button"
+                            role="option"
+                            aria-selected={false}
+                            className="erp-frame-export-suggestion"
+                            onClick={() => selectContractSuggestion(contract)}
+                            style={{
+                              display: 'flex',
+                              width: '100%',
+                              justifyContent: 'space-between',
+                              alignItems: 'center',
+                              gap: '10px',
+                              padding: '9px 10px',
+                              border: '1px solid #e2e8f0',
+                              borderRadius: '5px',
+                              color: '#334155',
+                              textAlign: 'left',
+                              cursor: 'pointer'
+                            }}
+                          >
+                            <span style={{ minWidth: 0 }}>
+                              <strong style={{ display: 'block', color: '#0f172a', overflowWrap: 'anywhere' }}>
+                                {contract.contractNo}
+                              </strong>
+                              <span style={{ display: 'block', marginTop: '3px', color: '#475569', fontSize: '12px', overflowWrap: 'anywhere' }}>
+                                Mã hàng: <strong style={{ color: '#1d4ed8' }}>{contract.productCode}</strong>
+                                {' · '}{getProductName(contract) || contract.productName}
+                              </span>
+                            </span>
+                            <span style={{ flexShrink: 0, color: '#047857', fontSize: '12px', fontWeight: 800 }}>
+                              Chọn
+                            </span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p role="status" style={{ margin: 0, color: '#64748b', fontSize: '12px' }}>
+                      Tổ đan này không còn hợp đồng đang chạy chưa được thêm vào phiếu.
+                    </p>
+                  )}
+                </>
               ) : (
-                <p role="status" style={{ margin: 0, color: '#64748b', fontSize: '12px' }}>
-                  Không có mã hàng đang chạy phù hợp, hoặc các hợp đồng phù hợp đã được thêm vào phiếu.
-                </p>
+                <>
+                  <p style={{ margin: '0 0 8px', color: '#334155', fontSize: '12px', fontWeight: 700 }}>
+                    Tên tổ đan phù hợp:
+                  </p>
+                  {matchingArtisanSuggestions.length > 0 ? (
+                    <ul
+                      id="frame-export-team-suggestions"
+                      role="listbox"
+                      aria-label="Tên tổ đan đang có hợp đồng chạy"
+                      style={{
+                        display: 'grid',
+                        gap: '5px',
+                        maxHeight: '280px',
+                        overflowY: 'auto',
+                        margin: 0,
+                        padding: 0,
+                        listStyle: 'none'
+                      }}
+                    >
+                      {matchingArtisanSuggestions.map(name => (
+                        <li key={normalizeFilterText(name)} role="presentation">
+                          <button
+                            type="button"
+                            role="option"
+                            aria-selected={false}
+                            className="erp-frame-export-suggestion"
+                            onClick={() => selectArtisanSuggestion(name)}
+                            style={{
+                              display: 'flex',
+                              width: '100%',
+                              justifyContent: 'space-between',
+                              alignItems: 'center',
+                              gap: '10px',
+                              padding: '9px 10px',
+                              border: '1px solid #e2e8f0',
+                              borderRadius: '5px',
+                              color: '#334155',
+                              textAlign: 'left',
+                              cursor: 'pointer'
+                            }}
+                          >
+                            <strong style={{ color: '#0f172a', overflowWrap: 'anywhere' }}>{name}</strong>
+                            <span style={{ flexShrink: 0, color: '#047857', fontSize: '12px', fontWeight: 800 }}>
+                              Chọn tổ
+                            </span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p role="status" style={{ margin: 0, color: '#64748b', fontSize: '12px' }}>
+                      Không có tên tổ đan phù hợp trong các hợp đồng đang chạy.
+                    </p>
+                  )}
+                </>
               )}
             </div>
           )}
@@ -829,7 +938,12 @@ export default function FrameExportManager() {
                       .filter(Boolean)
                   );
                   const availableSubContracts = selectableSubContracts.filter(
-                    item => String(item.id) === row.contractId || !rowContractIdSet.has(String(item.id))
+                    item => String(item.id) === row.contractId ||
+                      (
+                        (!selectedArtisanName ||
+                          normalizeFilterText(item.craftGroupLeader) === normalizeFilterText(selectedArtisanName)) &&
+                        !rowContractIdSet.has(String(item.id))
+                      )
                   );
 
                   return (

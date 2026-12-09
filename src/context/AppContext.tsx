@@ -1,10 +1,11 @@
-import React, { createContext, useCallback, useContext, useState, useEffect, useRef } from 'react';
+import React, { createContext, useCallback, useContext, useMemo, useState, useEffect, useRef } from 'react';
 import {
   fetchDataStores,
   saveDataStore
 } from '../services/supabaseDataService';
 import { useAuth, type Permission } from './AuthContext';
 import { logAction } from '../services/auditLog';
+import { getKnittingDeadlineFromFirstFrameReceipt } from '../utils/knittingDeadline';
 
 // === ĐỊNH NGHĨA & EXPORT ĐẦY ĐỦ CÁC INTERFACE ===
 export interface CategoryItem {
@@ -348,6 +349,7 @@ const APP_DATA_SHEETS = [
   'mileageLogs',
   'depositSlips',
   'contracts',
+  'investmentEntries',
   'knittingExportSlips',
   'defectiveGoodsImportSlips',
   'systemConfig',
@@ -443,7 +445,7 @@ interface AppContextType {
   depositSlips: DepositSlip[];
   contracts: ContractItem[];
   investmentEntries: InvestmentEntry[];
-  setInvestmentEntries: React.Dispatch<React.SetStateAction<InvestmentEntry[]>>;
+  saveInvestmentEntries: (entries: InvestmentEntry[]) => Promise<unknown> | void;
   voiceNotes: VoiceNote[];
   setVoiceNotes: React.Dispatch<React.SetStateAction<VoiceNote[]>>;
   frameExports: FrameExportItem[];
@@ -556,6 +558,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [dataLoadError, setDataLoadError] = useState('');
   const [isSystemConfigurationLoaded, setIsSystemConfigurationLoaded] = useState(false);
+  const contractsWithKnittingDeadlines = useMemo(() => contracts.map(contract => {
+    if (contract.contractType !== 'SUB' || !contract.parentContractNo) return contract;
+    const dueDate = getKnittingDeadlineFromFirstFrameReceipt(contract.parentContractNo, slips);
+    return dueDate ? { ...contract, dueDate } : contract;
+  }), [contracts, slips]);
   const frameExports: FrameExportItem[] = (Array.isArray(contracts) ? contracts : [])
     .filter((contract): contract is ContractItem =>
       contract !== null && typeof contract === 'object'
@@ -640,6 +647,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const value = normalizeRecordArray<ContractItem>(rawValue);
         suppressedSaveSnapshots.current.set(sheetName, value);
         setContracts(value);
+        break;
+      }
+      case 'investmentEntries': {
+        const value = normalizeRecordArray<InvestmentEntry>(rawValue);
+        suppressedSaveSnapshots.current.set(sheetName, value);
+        setInvestmentEntries(value);
         break;
       }
       case 'knittingExportSlips': {
@@ -1127,6 +1140,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return await persistDirectly('depositSlips', next);
   };
 
+  const saveInvestmentEntries = async (entries: InvestmentEntry[]) => {
+    if (!canWrite('manage_contracts')) return;
+    setInvestmentEntries(entries);
+    return await persistDirectly('investmentEntries', entries);
+  };
+
   const getContractModule = (item: ContractItem) =>
     item.contractType === 'SUB' ? 'HĐ Tổ Đan' : 'HĐ Cty';
   const addContract = async (item: ContractItem) => {
@@ -1306,7 +1325,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         products, materials, expensesCat, otherExpensesCat, vehicles,
         slips, 
         inventoryLogs: slips, // CHÍNH XÁC: Liên kết inventoryLogs với slips
-        expenses, expenseAllocations, mileageLogs, depositSlips, contracts, investmentEntries, setInvestmentEntries, voiceNotes, setVoiceNotes, frameExports, knittingExportSlips, defectiveGoodsImportSlips, systemConfiguration, isDataLoaded, isRefreshing, dataLoadError, reloadData, reloadDataInBackground, isSystemConfigurationLoaded,
+        expenses, expenseAllocations, mileageLogs, depositSlips, contracts: contractsWithKnittingDeadlines, investmentEntries, saveInvestmentEntries, voiceNotes, setVoiceNotes, frameExports, knittingExportSlips, defectiveGoodsImportSlips, systemConfiguration, isDataLoaded, isRefreshing, dataLoadError, reloadData, reloadDataInBackground, isSystemConfigurationLoaded,
         addProduct, updateProduct, deleteProduct,
         addMaterial, updateMaterial, deleteMaterial,
         addExpenseCat, updateExpenseCat, deleteExpenseCat,

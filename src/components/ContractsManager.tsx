@@ -14,6 +14,7 @@ import { exportTableToExcel } from '../utils/exportExcel';
 import { generateCompanyContractNumber } from '../utils/companyContractNumber';
 import { matchesDateRange, normalizeFilterText } from '../utils/listFilters';
 import { areProductNamesEqual, findClosestProductName } from '../utils/productNameSearch';
+import { getKnittingDeadlineFromFirstFrameReceipt } from '../utils/knittingDeadline';
 
 type MaterialUnit = string;
 
@@ -207,7 +208,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
     completeParentContract,
     deleteContract
   } = legacyAppContext;
-  const { investmentEntries, setInvestmentEntries } = appContext;
+  const { investmentEntries, saveInvestmentEntries } = appContext;
   const contractItems: ContractItem[] = useMemo(
     () => Array.isArray(contracts)
       ? contracts.filter((item: unknown): item is ContractItem => Boolean(item) && typeof item === 'object')
@@ -805,12 +806,25 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
     return summaries;
   }, [parentContractsList]);
   const selectedParentContract = parentContractsList.find(
-    (contract: any) => contract && String(contract.contractNo || '') === String(selectedParentNo)
+    (contract: any) => contract &&
+      String(contract.contractNo || '') === String(selectedParentNo) &&
+      (!productCode || String(contract.productCode || '').trim().toLowerCase() === productCode.trim().toLowerCase())
   );
   const parentDueDate = selectedParentContract?.dueDate
     ? formatInputDate(selectedParentContract.dueDate)
     : '';
-  const isSubDueDateInvalid = Boolean(parentDueDate && dueDate && dueDate >= parentDueDate);
+  const autoKnittingDueDate = useMemo(
+    () => getKnittingDeadlineFromFirstFrameReceipt(selectedParentNo, slips),
+    [selectedParentNo, slips]
+  );
+  useEffect(() => {
+    if (activeTab === 'SUB' && autoKnittingDueDate) {
+      setDueDate(autoKnittingDueDate);
+    }
+  }, [activeTab, autoKnittingDueDate]);
+  const isSubDueDateInvalid = Boolean(
+    !autoKnittingDueDate && parentDueDate && dueDate && dueDate >= parentDueDate
+  );
   const isSubPhoneInvalid = !isValidVietnamMobileNumber(phone);
   const isSubZaloInvalid = !isValidVietnamMobileNumber(zalo);
   const parentProductCodeList = useMemo(
@@ -970,12 +984,15 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
       }
       const cleanCode = safeCode.trim().toLowerCase();
       applyProductMaterialNorms(safeCode, setSubContractMaterials, false, subContractActualReceived);
-      const matchedParent = contractItems.find(
-        (contract: any) =>
-          contract &&
-          contract.contractType === 'PARENT' &&
-          String(contract.productCode || '').trim().toLowerCase() === cleanCode
+      const matchingParents = parentContractsList.filter((contract: any) =>
+        contract &&
+        String(contract.productCode || '').trim().toLowerCase() === cleanCode
       );
+      const matchedParent = matchingParents.find((contract: any) =>
+        String(contract.contractNo || '') === selectedParentNo
+      ) || matchingParents.find((contract: any) =>
+        getSubcontractFrameCapacity(String(contract.contractNo || ''), safeCode).available > 0
+      ) || matchingParents[0];
 
       if (!cleanCode || !matchedParent) {
         setSelectedParentNo('');
@@ -989,7 +1006,10 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
       setSelectedParentNo(String(matchedParent?.contractNo || ''));
       setProductName(String(matchedParent?.productName || ''));
       setUnit(getUnitFromProductCode(safeCode) || (typeof matchedParent?.unit === 'string' && matchedParent.unit ? matchedParent.unit : 'Bộ'));
-      if (matchedParent?.dueDate) {
+      const autoDeadline = getKnittingDeadlineFromFirstFrameReceipt(String(matchedParent.contractNo || ''), slips);
+      if (autoDeadline) {
+        setDueDate(autoDeadline);
+      } else if (matchedParent?.dueDate) {
         setDueDate(subtractDaysFromDate(formatInputDate(matchedParent.dueDate), 4) || minDateString);
       } else {
         setDueDate(minDateString);
@@ -1115,7 +1135,17 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
   );
 
   const safeExportLogs = Array.isArray(exportLogs) ? exportLogs : [];
-  const savedExportedTotal = safeExportLogs.reduce((sum, item) => sum + (Number(item.actualQty) || 0), 0);
+  const currentSubContract = activeTab === 'SUB' && editingId
+    ? contractItems.find((contract: any) =>
+      contract &&
+      contract.contractType === 'SUB' &&
+      String(contract.id) === String(editingId)
+    )
+    : null;
+  const savedExportedTotal = Math.max(
+    safeExportLogs.reduce((sum, item) => sum + (Number(item.actualQty) || 0), 0),
+    Number(currentSubContract?.totalActualExported) || 0
+  );
   const inputNewQtyNum = Number(newQty) || 0;
   const totalActualExported = savedExportedTotal + inputNewQtyNum;
 
@@ -1439,7 +1469,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
     return quantity;
   };
 
-  const getParentReturnedTotal = useCallback((contract: any) => {
+  const getParentReturnedTotal = (contract: any) => {
     if (!contract) return 0;
     return (Array.isArray(slips) ? slips : [])
       .filter((slip: any) => slip && String(slip.type || '').toUpperCase() === 'XUAT_KS_TRA_CTY')
@@ -1471,9 +1501,9 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
           ? sum + (Number(line.quantity) || 0)
           : sum;
       }, 0);
-  }, [slips]);
+  };
 
-  const getParentReceivedTotal = useCallback((contract: any) => {
+  const getParentReceivedTotal = (contract: any) => {
     if (!contract) return 0;
     return Math.max(
       0,
@@ -1493,9 +1523,9 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
           sum + getReceiptQuantityInContractUnits(slip, String(contract?.productCode || '')), 0) -
         getParentReturnedTotal(contract)
     );
-  }, [slips, getParentReturnedTotal]);
+  };
 
-  const getSubcontractFrameCapacity = useCallback((
+  const getSubcontractFrameCapacity = (
     parentContractNo: string,
     code: string,
     excludedSubContractId?: string | number | null
@@ -1508,6 +1538,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
       String(contract.productCode || '').trim().toLowerCase() === normalizedCode
     );
     const received = parentContract ? getParentReceivedTotal(parentContract) : 0;
+    const companyContractQuantity = Math.max(0, Number(parentContract?.quantity) || 0);
     const otherSubContracts = subContractsList
       .filter((contract: any) =>
         contract &&
@@ -1517,29 +1548,52 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
       );
     const assignedToOtherContracts = otherSubContracts
       .reduce((sum: number, contract: any) => sum + (Number(contract?.quantity) || 0), 0);
-    const currentSubContractQuantity = excludedSubContractId
-      ? subContractsList
-        .filter((contract: any) =>
-          contract &&
-          String(contract.id) === String(excludedSubContractId) &&
-          String(contract.parentContractNo || '').trim().toLowerCase() === normalizedParentNo &&
-          String(contract.productCode || '').trim().toLowerCase() === normalizedCode
-        )
-        .reduce((sum: number, contract: any) => sum + (Number(contract?.quantity) || 0), 0)
-      : 0;
     return {
       received,
+      companyContractQuantity,
       assignedToOtherContracts,
-      available: Math.max(0, received - assignedToOtherContracts + currentSubContractQuantity)
+      available: Math.max(
+        0,
+        Math.min(received, companyContractQuantity) - assignedToOtherContracts
+      )
     };
-  }, [parentContractsList, getParentReceivedTotal, subContractsList]);
+  };
 
-  const subContractFrameCapacity = useMemo(
-    () => getSubcontractFrameCapacity(selectedParentNo, productCode, editingId),
-    [selectedParentNo, productCode, editingId, getSubcontractFrameCapacity]
-  );
+  const subContractFrameCapacity = getSubcontractFrameCapacity(selectedParentNo, productCode, editingId);
+  const subContractParentOptions = (() => {
+    const uniqueParents = new Map<string, ContractItem>();
+    parentContractsList
+      .filter((contract: ContractItem) =>
+        String(contract.productCode || '').trim().toLowerCase() === productCode.trim().toLowerCase()
+      )
+      .forEach((contract: ContractItem) => {
+        const contractNo = String(contract.contractNo || '').trim();
+        if (!contractNo || uniqueParents.has(contractNo)) return;
+        const capacity = getSubcontractFrameCapacity(contractNo, productCode, editingId);
+        if (capacity.available > 0 || contractNo === selectedParentNo) {
+          uniqueParents.set(contractNo, contract);
+        }
+      });
+    return Array.from(uniqueParents.values());
+  })();
 
-  const availableSubContractProductCodes = useMemo(() => {
+  const handleSubParentContractChange = (contractNo: string) => {
+    const parentContract = subContractParentOptions.find(item => String(item.contractNo) === contractNo);
+    setSelectedParentNo(contractNo);
+    if (!parentContract) return;
+    const autoDeadline = getKnittingDeadlineFromFirstFrameReceipt(contractNo, slips);
+    if (autoDeadline) {
+      setDueDate(autoDeadline);
+    } else if (parentContract.dueDate) {
+      setDueDate(subtractDaysFromDate(formatInputDate(parentContract.dueDate), 4) || minDateString);
+    } else {
+      setDueDate(minDateString);
+    }
+    const companyUnitPrice = Number(parentContract.unitPrice);
+    setUnitPrice(companyUnitPrice > 0 ? String(Math.round(companyUnitPrice * 0.8)) : '');
+  };
+
+  const availableSubContractProductCodes = (() => {
     const editingContract = editingId
       ? contractItems.find((contract: any) =>
         contract &&
@@ -1552,17 +1606,15 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
     const availableCodes = parentProductCodeList.filter(code => {
       if (editingId && editingCode && code.toLowerCase() === editingCode.toLowerCase()) return true;
       if (!code) return false;
-      const parentContract = parentContractsList.find((contract: any) =>
-        contract &&
-        String(contract.productCode || '').trim().toLowerCase() === code.toLowerCase()
+      return parentContractsList.some((parentContract: any) =>
+        parentContract &&
+        String(parentContract.productCode || '').trim().toLowerCase() === code.toLowerCase() &&
+        getSubcontractFrameCapacity(
+          String(parentContract.contractNo || ''),
+          code,
+          editingId
+        ).available > 0
       );
-      if (!parentContract) return false;
-      const capacity = getSubcontractFrameCapacity(
-        String(parentContract.contractNo || ''),
-        code,
-        editingId
-      );
-      return capacity.available > 0;
     });
     if (editingId && editingCode && !availableCodes.some(code =>
       code.toLowerCase() === editingCode.toLowerCase()
@@ -1570,20 +1622,17 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
       availableCodes.push(editingCode);
     }
     return availableCodes;
-  }, [editingId, contractItems, parentProductCodeList, parentContractsList, getSubcontractFrameCapacity]);
+  })();
 
-  const productCodeOptions = useMemo(
-    () => activeTab === 'SUB' ? availableSubContractProductCodes : uniqueProductCodeList,
-    [activeTab, availableSubContractProductCodes, uniqueProductCodeList]
-  );
-  const filteredProductCodeOptions = useMemo(() => {
+  const productCodeOptions = activeTab === 'SUB' ? availableSubContractProductCodes : uniqueProductCodeList;
+  const filteredProductCodeOptions = (() => {
     const query = normalizeProductSearch(productCodeDropdownQuery);
     if (!query) return productCodeOptions;
     return productCodeOptions.filter(code => {
       if (normalizeProductSearch(code).includes(query)) return true;
       return normalizeProductSearch(productNameByCode.get(normalizeProductSearch(code)) || '').includes(query);
     });
-  }, [productCodeOptions, productCodeDropdownQuery, productNameByCode]);
+  })();
   const getProductCodeOptionLabel = (code: string) => {
     const name = productNameByCode.get(normalizeProductSearch(code));
     return name ? `${code} · ${name}` : code;
@@ -1745,6 +1794,8 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
   const handleEdit = (item: any) => {
     try {
     setEditingId(item.id);
+    setNewQty('');
+    setNewNote('');
     const groupId = String(item.contractGroupId || item.id);
     const groupItems = contractItems.filter((contract: any) =>
       String(contract.contractGroupId || contract.id) === groupId
@@ -2007,7 +2058,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
     setInvestmentError('');
   };
 
-  const handleSaveInvestment = (event: React.FormEvent<HTMLFormElement>) => {
+  const handleSaveInvestment = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const amount = Number(investmentAmount);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(investmentDate) ||
@@ -2031,9 +2082,17 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
       contributor: investmentContributor.trim(),
       note: investmentNote.trim()
     };
-    setInvestmentEntries(current => editingInvestmentId
-      ? current.map(item => item.id === editingInvestmentId ? entry : item)
-      : [entry, ...current]);
+    const nextEntries = editingInvestmentId
+      ? investmentEntries.map(item => item.id === editingInvestmentId ? entry : item)
+      : [entry, ...investmentEntries];
+    try {
+      await saveInvestmentEntries(nextEntries);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Lỗi không xác định.';
+      setInvestmentError(`Không thể lưu vốn đầu tư lên hệ thống: ${message}`);
+      setEditingInvestmentId(entry.id);
+      return;
+    }
     resetInvestmentForm();
   };
 
@@ -2046,9 +2105,15 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
     setInvestmentError('');
   };
 
-  const deleteInvestmentEntry = (entry: InvestmentEntry) => {
+  const deleteInvestmentEntry = async (entry: InvestmentEntry) => {
     if (!window.confirm(`Xóa bản ghi góp vốn ngày ${formatDateVN(entry.date)} của ${entry.contributor}?`)) return;
-    setInvestmentEntries(current => current.filter(item => item.id !== entry.id));
+    try {
+      await saveInvestmentEntries(investmentEntries.filter(item => item.id !== entry.id));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Lỗi không xác định.';
+      setInvestmentError(`Không thể xóa vốn đầu tư khỏi hệ thống: ${message}`);
+      return;
+    }
     if (editingInvestmentId === entry.id) resetInvestmentForm();
   };
 
@@ -3086,6 +3151,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
           }
           for (const line of subLineDrafts.slice(1)) {
             const parent = parentContractsList.find((contract: any) =>
+              String(contract.contractNo || '').trim() === selectedParentNo &&
               String(contract.productCode || '').trim().toLowerCase() === line.productCode.trim().toLowerCase()
             );
             if (!parent) {
@@ -3147,9 +3213,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
             });
           }
           
-          const existingSubContract = editingId
-            ? contractItems.find((contract: any) => contract && String(contract.id) === String(editingId))
-            : null;
+          const existingSubContract = currentSubContract;
           const contractGroupId = String(existingSubContract?.contractGroupId || existingSubContract?.id || createUniqueId('CTR-S-GROUP-'));
           const previousGroupItems = contractItems.filter((contract: any) =>
             String(contract.contractGroupId || contract.id) === contractGroupId
@@ -3187,7 +3251,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
             sizePrices: !isSetItem ? {} : sizePrices,
             boQuantity: !isSetItem ? '' : boQuantity,
             contractNo: existingSubContract?.contractNo || generatedSubNo(),
-            quantity: Math.max(targetContractQtyNum, preservedReceivedTotal),
+            quantity: targetContractQtyNum,
             totalActualExported: preservedReceivedTotal,
             exportLogs: updatedLogs,
             initialRequiredDeposit: Math.max(0,
@@ -3199,7 +3263,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
             unitPrice: Number(unitPrice) || 0,
             unit: isSetItem ? 'Bộ' : 'Cái',
             totalAmount: calculatedTotalAmount,
-            dueDate,
+            dueDate: autoKnittingDueDate || dueDate,
             contractImage,
             accompanyingMaterials: savedSubContractMaterials,
             accompanyingMaterialsIssuedDate: existingSubContract?.accompanyingMaterialsIssuedDate ||
@@ -3208,6 +3272,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
           const savedGroup: any[] = [payload];
           for (const line of subLineDrafts.slice(1)) {
             const parent = parentContractsList.find((contract: any) =>
+              String(contract.contractNo || '').trim() === selectedParentNo &&
               String(contract.productCode || '').trim().toLowerCase() === line.productCode.trim().toLowerCase()
             );
             const existingLine = previousGroupItems.find((contract: any) =>
@@ -3222,6 +3287,13 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
               Number(existingLine?.totalActualExported) || 0,
               lineExportLogs.reduce((sum, log) => sum + (Number(log.actualQty) || 0), 0)
             );
+            if (lineReceived > line.quantity + Number.EPSILON) {
+              alert(
+                `Số lượng HĐ tổ đan của mã hàng ${line.productCode} không được thấp hơn số lượng đã nhận ` +
+                `(${lineReceived.toLocaleString('vi-VN')}).`
+              );
+              return;
+            }
             const lineProduct = productItems.find((item: CategoryItem) =>
               String(item.code || item.id).trim().toLowerCase() === line.productCode.trim().toLowerCase()
             );
@@ -3266,7 +3338,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
               sizePrices: {},
               boQuantity: '',
               contractNo: payload.contractNo,
-              quantity: Math.max(line.quantity, lineReceived),
+              quantity: line.quantity,
               totalActualExported: lineReceived,
               exportLogs: lineExportLogs,
               initialRequiredDeposit: Math.max(0, lineDeposit - laterDepositTotal),
@@ -3275,7 +3347,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
               unitPrice: line.unitPrice,
               unit: getUnitFromProductCode(line.productCode) || 'Bộ',
               totalAmount: lineTotal,
-              dueDate,
+              dueDate: autoKnittingDueDate || dueDate,
               contractImage,
               accompanyingMaterials: lineMaterials,
               accompanyingMaterialsIssuedDate: existingLine?.accompanyingMaterialsIssuedDate || minDateString
@@ -3353,13 +3425,20 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
               </div>
             </div>
             <div>
-              <label style={{ display: 'block', fontSize: '13px', fontWeight: 'bold', marginBottom: '6px', color: '#1e40af' }}>2. HĐ Cty Được Truy Vết (Tự Động):</label>
-              <input
-                type="text"
-                readOnly
-                value={selectedParentNo ? `${selectedParentNo} (Đã khớp hệ thống)` : '⚠️ Chưa khớp mã với HĐ Cty nào'}
+              <label style={{ display: 'block', fontSize: '13px', fontWeight: 'bold', marginBottom: '6px', color: '#1e40af' }}>2. HĐ Công ty liên quan:</label>
+              <select
+                value={selectedParentNo}
+                onChange={event => handleSubParentContractChange(event.target.value)}
+                disabled={!productCode}
                 style={{ width: '100%', padding: '9px 12px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '14px', backgroundColor: selectedParentNo ? '#eff6ff' : '#fef2f2', fontWeight: 'bold', color: selectedParentNo ? '#1e40af' : '#dc2626', boxSizing: 'border-box' }}
-              />
+              >
+                <option value="">Chọn HĐ Công ty</option>
+                {subContractParentOptions.map(parent => (
+                  <option key={String(parent.id)} value={parent.contractNo}>
+                    {parent.contractNo} · {parent.companyName || parent.company || 'Công ty'}
+                  </option>
+                ))}
+              </select>
             </div>
             <div>
               <label style={{ display: 'block', fontSize: '13px', fontWeight: '600', marginBottom: '6px' }}>Tên Hàng (Tự nhảy):</label>
@@ -3537,12 +3616,15 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
             </div>
             <div>
               <label style={{ display: 'block', fontSize: '13px', fontWeight: '600', marginBottom: '6px' }}>
-                Hạn Đan Tổ Đan{parentDueDate ? ` (Hạn HĐ Cty: ${formatDateVN(parentDueDate)})` : ''}:
+                Hạn Đan Tổ Đan{autoKnittingDueDate
+                  ? ' (ngày nhận khung đầu tiên + 19 ngày)'
+                  : parentDueDate ? ` (Hạn HĐ Cty: ${formatDateVN(parentDueDate)})` : ''}:
               </label>
               <input
                 type="date"
                 required
                 value={dueDate}
+                readOnly={Boolean(autoKnittingDueDate)}
                 onChange={e => setDueDate(e.target.value)}
                 style={{ width: '100%', padding: '8px', border: `1px solid ${isSubDueDateInvalid ? '#dc2626' : '#cbd5e1'}`, borderRadius: '6px', fontWeight: 'bold', boxSizing: 'border-box' }}
               />
@@ -3594,7 +3676,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
               style={{ width: '100%', padding: '10px', borderRadius: '6px', border: `2px solid ${exceedsCompanyFrameCapacity ? '#dc2626' : '#d97706'}`, fontSize: '16px', fontWeight: 'bold', color: exceedsCompanyFrameCapacity ? '#b91c1c' : '#b45309', backgroundColor: exceedsCompanyFrameCapacity ? '#fef2f2' : '#fff', boxSizing: 'border-box' }}
             />
             <div style={{ marginTop: '7px', fontSize: '12px', color: exceedsCompanyFrameCapacity ? '#b91c1c' : '#475569', fontWeight: 700 }}>
-              Khung Công ty đã nhận: {formatCurrency(subContractFrameCapacity.received)} · Đã giao khoán cho HĐ khác: {formatCurrency(subContractFrameCapacity.assignedToOtherContracts)} · Tối đa còn có thể giao khoán mã này: {formatCurrency(subContractFrameCapacity.available)}
+              SL HĐ Công ty: {formatCurrency(subContractFrameCapacity.companyContractQuantity)} · Khung đã nhận: {formatCurrency(subContractFrameCapacity.received)} · Đã giao khoán cho HĐ khác: {formatCurrency(subContractFrameCapacity.assignedToOtherContracts)} · Tối đa còn có thể giao khoán: {formatCurrency(subContractFrameCapacity.available)}
             </div>
             {selectedSubContractCodeIsExhausted && (
               <div role="alert" style={{ marginTop: '8px', padding: '9px 10px', border: '1px solid #fca5a5', borderRadius: '6px', backgroundColor: '#fef2f2', color: '#b91c1c', fontSize: '12px', fontWeight: 700 }}>
@@ -4284,7 +4366,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px', flexWrap: 'wrap', marginBottom: '16px' }}>
             <div>
               <h3 style={{ margin: '0 0 6px', color: '#92400e', fontSize: '18px', fontWeight: '800' }}>Vốn Đầu Tư</h3>
-              <p style={{ margin: 0, color: '#57534e', fontSize: '13px' }}>Danh sách và số liệu được giữ trong state của phiên hiện tại.</p>
+              <p style={{ margin: 0, color: '#57534e', fontSize: '13px' }}>Dữ liệu được lưu trên hệ thống và tự nạp lại khi mở phiên mới.</p>
             </div>
             <div style={{ color: '#78350f', fontSize: '14px', fontWeight: 800 }}>
               Tổng theo khoảng lọc: {formatCurrency(filteredInvestmentTotal)} VNĐ

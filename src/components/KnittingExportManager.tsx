@@ -1116,15 +1116,23 @@ export default function KnittingExportManager() {
   ) => {
     const normalizedQuantities = normalizeSizeCounts(quantities, sizeNames);
     const { looseCounts, newlyCompletedSets } = getLooseSizeCounts(normalizedQuantities, previousCounts, sizeNames);
-    const loosePieceCount = Object.values(looseCounts).reduce((sum, count) => sum + count, 0);
     const totalBundles = bundles + newlyCompletedSets;
     if (isSetProduct) {
-      const summaryParts = [
-        ...(totalBundles > 0 ? [`${formatNumber(totalBundles)} bộ`] : []),
-        ...(loosePieceCount > 0 ? [`${formatNumber(loosePieceCount)} cái lẻ`] : [])
-      ];
-      return summaryParts.join(' + ') || '0 bộ';
+      const looseSizeSummary = sizeNames
+        .map((size, index) => {
+          const count = Number(looseCounts[size]) || 0;
+          return count > 0 ? `${formatNumber(count)}c${index + 1}` : '';
+        })
+        .filter(Boolean)
+        .join(', ');
+      if (totalBundles > 0 && looseSizeSummary) {
+        return `${formatNumber(totalBundles)} bộ+${looseSizeSummary}`;
+      }
+      return looseSizeSummary
+        ? looseSizeSummary
+        : `${formatNumber(totalBundles)} bộ`;
     }
+    const loosePieceCount = Object.values(looseCounts).reduce((sum, count) => sum + count, 0);
     const summaryParts = [
       ...(totalBundles > 0 ? [`${formatNumber(totalBundles)} Bộ`] : []),
       getSizeBreakdown(looseCounts, loosePieceCount, sizeNames)
