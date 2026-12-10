@@ -1552,10 +1552,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
       received,
       companyContractQuantity,
       assignedToOtherContracts,
-      available: Math.max(
-        0,
-        Math.min(received, companyContractQuantity) - assignedToOtherContracts
-      )
+      available: Math.max(0, companyContractQuantity - assignedToOtherContracts)
     };
   };
 
@@ -1850,8 +1847,8 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
           unitPriceManuallyEdited: false
         }))
         : [createAccompanyingMaterialRow()]);
-      if (item.quantity) setContractQty(String(item.quantity));
-      if (Array.isArray(item.exportLogs)) setExportLogs(item.exportLogs);
+      setContractQty(String(Number(item.quantity) || 0));
+      setExportLogs(Array.isArray(item.exportLogs) ? item.exportLogs : []);
     } else {
       setActiveTab('PARENT');
       setNoDepositParent(groupItems.some((contract: any) => contract.noDeposit === true));
