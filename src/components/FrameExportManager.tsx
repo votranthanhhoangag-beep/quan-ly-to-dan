@@ -2,7 +2,6 @@ import ExcelExportTable from './ExcelExportTable';
 import { Fragment, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useApp, type ContractItem, type ReceivedGoodsLog } from '../context/AppContext';
 import { usePersistentFormDraft } from '../hooks/usePersistentFormDraft';
-import { normalizeFilterText } from '../utils/listFilters';
 import {
   getContractFinancialSummary,
   getContractMaterialAmount,
@@ -49,6 +48,12 @@ const createRow = (receivedDate = getToday()): ReceiveFormRow => ({
 
 const formatNumber = (value: number) => value.toLocaleString('vi-VN');
 const formatCurrency = (value: number) => `${value.toLocaleString('vi-VN')} đ`;
+const normalizeArtisanName = (value: unknown) => String(value ?? '')
+  .trim()
+  .toLocaleLowerCase('vi')
+  .normalize('NFD')
+  .replace(/[\u0300-\u036f]/g, '')
+  .replace(/đ/g, 'd');
 const getContractUnit = (contract: ContractItem) => {
   const suffix = /\/(\d+)\s*$/.exec(String(contract.productCode || '').trim())?.[1];
   if (suffix) return Number(suffix) === 1 ? 'Cái' : 'Bộ';
@@ -217,12 +222,12 @@ export default function FrameExportManager() {
     String(contract.id) === editingSourceContractId || isRunningSubContract(contract)
   ), [editingSourceContractId, subContracts]);
   const matchingArtisanSuggestions = useMemo(() => {
-    const query = normalizeFilterText(artisanSearchTerm);
+    const query = normalizeArtisanName(artisanSearchTerm);
     if (!query || selectedArtisanName) return [];
     const names = new Map<string, string>();
     selectableSubContracts.forEach(contract => {
       const name = String(contract.craftGroupLeader || '').trim();
-      const normalizedName = normalizeFilterText(name);
+      const normalizedName = normalizeArtisanName(name);
       if (name && normalizedName.includes(query) && !names.has(normalizedName)) {
         names.set(normalizedName, name);
       }
@@ -231,10 +236,10 @@ export default function FrameExportManager() {
   }, [artisanSearchTerm, selectedArtisanName, selectableSubContracts]);
   const selectedArtisanContracts = useMemo(() => {
     const selectedIds = new Set(rows.map(row => row.contractId).filter(Boolean));
-    const normalizedName = normalizeFilterText(selectedArtisanName);
+    const normalizedName = normalizeArtisanName(selectedArtisanName);
     if (!normalizedName) return [];
     return selectableSubContracts.filter(contract =>
-      normalizeFilterText(contract.craftGroupLeader) === normalizedName &&
+      normalizeArtisanName(contract.craftGroupLeader) === normalizedName &&
       !selectedIds.has(String(contract.id))
     );
   }, [rows, selectableSubContracts, selectedArtisanName]);
@@ -258,11 +263,11 @@ export default function FrameExportManager() {
     setRows(current => [...current, { ...createRow(), ...rowValues }]);
   };
   const selectArtisanSuggestion = (name: string) => {
-    const normalizedName = normalizeFilterText(name);
+    const normalizedName = normalizeArtisanName(name);
     const hasContractsFromAnotherArtisan = rows.some(row => {
       if (!row.contractId) return false;
       const contract = subContracts.find(item => String(item.id) === row.contractId);
-      return contract && normalizeFilterText(contract.craftGroupLeader) !== normalizedName;
+      return contract && normalizeArtisanName(contract.craftGroupLeader) !== normalizedName;
     });
     if (hasContractsFromAnotherArtisan) {
       if (!window.confirm('Đổi tổ đan sẽ xóa các dòng nhận hàng đang chọn. Bạn có muốn tiếp tục không?')) return;
@@ -281,7 +286,7 @@ export default function FrameExportManager() {
   };
   const getNextContract = (contract: ContractItem) => {
     const sameOrder = subContracts.filter(item =>
-      String(item.craftGroupLeader || '').trim().toLowerCase() === String(contract.craftGroupLeader || '').trim().toLowerCase() &&
+      normalizeArtisanName(item.craftGroupLeader) === normalizeArtisanName(contract.craftGroupLeader) &&
       String(item.productCode || '').trim().toLowerCase() === String(contract.productCode || '').trim().toLowerCase() &&
       (String(item.id) === String(contract.id) || isRunningSubContract(item))
     );
@@ -779,7 +784,7 @@ export default function FrameExportManager() {
                       }}
                     >
                       {matchingArtisanSuggestions.map(name => (
-                        <li key={normalizeFilterText(name)} role="presentation">
+                        <li key={normalizeArtisanName(name)} role="presentation">
                           <button
                             type="button"
                             role="option"
@@ -941,7 +946,7 @@ export default function FrameExportManager() {
                     item => String(item.id) === row.contractId ||
                       (
                         (!selectedArtisanName ||
-                          normalizeFilterText(item.craftGroupLeader) === normalizeFilterText(selectedArtisanName)) &&
+                          normalizeArtisanName(item.craftGroupLeader) === normalizeArtisanName(selectedArtisanName)) &&
                         !rowContractIdSet.has(String(item.id))
                       )
                   );
