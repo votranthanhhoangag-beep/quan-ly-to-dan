@@ -338,6 +338,39 @@ const normalizeRecordArray = <T,>(value: unknown): T[] => {
   );
 };
 
+const INVESTMENT_ENTRIES_STORAGE_KEY = 'lucbinh_erp_von_dau_tu_v1';
+const INVESTMENT_ENTRIES_PENDING_KEY = `${INVESTMENT_ENTRIES_STORAGE_KEY}_pending`;
+
+const readStoredInvestmentEntries = (): InvestmentEntry[] => {
+  if (typeof window === 'undefined') return [];
+  try {
+    const storedEntries = window.localStorage.getItem(INVESTMENT_ENTRIES_STORAGE_KEY);
+    return storedEntries
+      ? normalizeRecordArray<InvestmentEntry>(JSON.parse(storedEntries))
+      : [];
+  } catch (error) {
+    console.error('Không thể đọc vốn đầu tư đã lưu trên thiết bị:', error);
+    return [];
+  }
+};
+
+const writeStoredInvestmentEntries = (entries: InvestmentEntry[], pendingSync: boolean) => {
+  if (typeof window === 'undefined') return;
+  if (pendingSync) window.localStorage.setItem(INVESTMENT_ENTRIES_PENDING_KEY, 'true');
+  window.localStorage.setItem(INVESTMENT_ENTRIES_STORAGE_KEY, JSON.stringify(entries));
+  if (!pendingSync) window.localStorage.setItem(INVESTMENT_ENTRIES_PENDING_KEY, 'false');
+};
+
+const hasPendingStoredInvestmentEntries = () => {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(INVESTMENT_ENTRIES_PENDING_KEY) === 'true';
+  } catch (error) {
+    console.error('Không thể kiểm tra trạng thái đồng bộ vốn đầu tư trên thiết bị:', error);
+    return false;
+  }
+};
+
 const APP_DATA_SHEETS = [
   'products',
   'materials',
@@ -549,7 +582,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [mileageLogs, setMileageLogs] = useState<MileageLog[]>([]);
   const [depositSlips, setDepositSlips] = useState<DepositSlip[]>([]);
   const [contracts, setContracts] = useState<ContractItem[]>([]);
-  const [investmentEntries, setInvestmentEntries] = useState<InvestmentEntry[]>([]);
+  const [investmentEntries, setInvestmentEntries] = useState<InvestmentEntry[]>(readStoredInvestmentEntries);
   const [voiceNotes, setVoiceNotes] = useState<VoiceNote[]>([]);
   const [knittingExportSlips, setKnittingExportSlips] = useState<KnittingExportSlip[]>([]);
   const [defectiveGoodsImportSlips, setDefectiveGoodsImportSlips] = useState<DefectiveGoodsImportSlip[]>([]);
@@ -650,7 +683,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         break;
       }
       case 'investmentEntries': {
-        const value = normalizeRecordArray<InvestmentEntry>(rawValue);
+        const remoteValue = normalizeRecordArray<InvestmentEntry>(rawValue);
+        const storedValue = readStoredInvestmentEntries();
+        const hasPendingLocalChanges = hasPendingStoredInvestmentEntries();
+        const remoteMatchesStored = JSON.stringify(remoteValue) === JSON.stringify(storedValue);
+        const useStoredValue = (hasPendingLocalChanges && !remoteMatchesStored) ||
+          (remoteValue.length === 0 && storedValue.length > 0);
+        const value = useStoredValue ? storedValue : remoteValue;
+        try {
+          writeStoredInvestmentEntries(value, useStoredValue);
+        } catch (error) {
+          console.error('Không thể cập nhật bản lưu vốn đầu tư trên thiết bị:', error);
+        }
         suppressedSaveSnapshots.current.set(sheetName, value);
         setInvestmentEntries(value);
         break;
@@ -1142,6 +1186,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const saveInvestmentEntries = async (entries: InvestmentEntry[]) => {
     if (!canWrite('manage_contracts')) return;
+    writeStoredInvestmentEntries(entries, true);
     setInvestmentEntries(entries);
     return await persistDirectly('investmentEntries', entries);
   };

@@ -2717,8 +2717,13 @@ export default function InventoryStockReport() {
                 const hasSet = row.sizeCount > 1;
                 const qualifiedCompleteSets = row.endingQualifiedBreakdown.completeSets;
                 const defectiveCompleteSets = row.endingDefectiveBreakdown.completeSets;
-                const qualifiedLoose = row.endingQualifiedBreakdown.looseSizes;
-                const defectiveLoose = row.endingDefectiveBreakdown.looseSizes;
+                const qualifiedLoose = row.outgoingQualifiedBreakdown.looseSizes;
+                const defectiveLoose = row.outgoingDefectiveBreakdown.looseSizes;
+                const endingLooseCount = [
+                  ...Object.values(row.endingQualifiedBreakdown.looseSizes),
+                  ...Object.values(row.endingDefectiveBreakdown.looseSizes)
+                ]
+                  .reduce((sum, count) => sum + count, 0);
                 const looseCount = [...Object.values(qualifiedLoose), ...Object.values(defectiveLoose)]
                   .reduce((sum, count) => sum + count, 0);
                 const getLooseDescription = (looseSizes: Record<string, number>) => Object.entries(looseSizes)
@@ -2743,10 +2748,10 @@ export default function InventoryStockReport() {
                     <td className="whitespace-nowrap" style={{ padding: '9px', textAlign: 'right', color: '#b91c1c', fontVariantNumeric: 'tabular-nums' }}>{formatNumber(row.outgoingDefectiveBreakdown.completeSets)} {unit}</td>
                     <td className="whitespace-nowrap" style={{ padding: '9px', textAlign: 'right', color: '#166534', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{formatNumber(qualifiedCompleteSets)} {unit}</td>
                     <td className="whitespace-nowrap" style={{ padding: '9px', textAlign: 'right', color: '#b91c1c', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{formatNumber(defectiveCompleteSets)} {unit}</td>
-                    <td className="whitespace-nowrap" style={{ padding: '9px', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{hasSet ? formatNumber(looseCount) : '—'}</td>
+                    <td className="whitespace-nowrap" style={{ padding: '9px', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{hasSet ? formatNumber(endingLooseCount) : '—'}</td>
                     <td className="whitespace-nowrap" style={{ padding: '9px', textAlign: 'left', overflowWrap: 'anywhere' }}>
                       {row.exceedsFrameExport && (
-                        <strong style={{ display: 'block', marginBottom: looseDescription ? '4px' : 0, color: '#b91c1c' }}>
+                        <strong style={{ display: 'block', marginBottom: hasLooseItems ? '4px' : 0, color: '#b91c1c' }}>
                           ⚠️ Nhập (Đạt) vượt số khung xuất theo hợp đồng
                         </strong>
                       )}
