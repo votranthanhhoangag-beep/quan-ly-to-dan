@@ -360,8 +360,8 @@ export default function KnittingExportManager() {
   const [printSlip, setPrintSlip] = useState<KnittingExportSlip | null>(null);
   const [actionError, setActionError] = useState('');
   const [filterProductCode, setFilterProductCode] = useState('');
-  const [filterFromDate, setFilterFromDate] = useState<string>(getToday);
-  const [filterToDate, setFilterToDate] = useState<string>(getToday);
+  const [filterFromDate, setFilterFromDate] = useState('');
+  const [filterToDate, setFilterToDate] = useState('');
   const printAreaRef = useRef<HTMLDivElement>(null);
 
   const receiptSources = useMemo<ReceiptSource[]>(() => {
@@ -1613,8 +1613,8 @@ export default function KnittingExportManager() {
           <div style={{ display: 'flex', alignItems: 'end', gap: '8px' }}>
             <button type="button" onClick={() => {
               setFilterProductCode('');
-              setFilterFromDate(getToday());
-              setFilterToDate(getToday());
+              setFilterFromDate('');
+              setFilterToDate('');
             }} style={{ minHeight: '38px', padding: '8px 12px', border: '1px solid #cbd5e1', borderRadius: '6px', backgroundColor: '#fff', color: '#334155', fontWeight: 700, cursor: 'pointer' }}>
               Đặt lại
             </button>
