@@ -2717,24 +2717,28 @@ export default function InventoryStockReport() {
                 const hasSet = row.sizeCount > 1;
                 const qualifiedCompleteSets = row.endingQualifiedBreakdown.completeSets;
                 const defectiveCompleteSets = row.endingDefectiveBreakdown.completeSets;
-                const qualifiedLoose = row.outgoingQualifiedBreakdown.looseSizes;
-                const defectiveLoose = row.outgoingDefectiveBreakdown.looseSizes;
+                const qualifiedLoose = row.outgoingQualifiedBreakdown.looseCount > 0
+                  ? row.outgoingQualifiedBreakdown.looseSizes
+                  : row.endingQualifiedBreakdown.looseSizes;
+                const defectiveLoose = row.outgoingDefectiveBreakdown.looseCount > 0
+                  ? row.outgoingDefectiveBreakdown.looseSizes
+                  : row.endingDefectiveBreakdown.looseSizes;
                 const endingLooseCount = [
                   ...Object.values(row.endingQualifiedBreakdown.looseSizes),
                   ...Object.values(row.endingDefectiveBreakdown.looseSizes)
                 ]
                   .reduce((sum, count) => sum + count, 0);
-                const looseCount = [...Object.values(qualifiedLoose), ...Object.values(defectiveLoose)]
-                  .reduce((sum, count) => sum + count, 0);
                 const getLooseDescription = (looseSizes: Record<string, number>) => Object.entries(looseSizes)
                   .filter(([, count]) => count > 0)
                   .map(([size, count]) => `${formatNumber(count)}c${size.replace('Cái ', '')}`)
                   .join(', ');
+                const qualifiedLooseDescription = getLooseDescription(qualifiedLoose);
+                const defectiveLooseDescription = getLooseDescription(defectiveLoose);
                 const looseDescription = [
-                  `Đạt: ${getLooseDescription(qualifiedLoose) || '—'}`,
-                  `Loại: ${getLooseDescription(defectiveLoose) || '—'}`
+                  `Đạt: ${qualifiedLooseDescription || '—'}`,
+                  `Loại: ${defectiveLooseDescription || '—'}`
                 ].join(' · ');
-                const hasLooseItems = looseCount > 0;
+                const hasLooseItems = Boolean(qualifiedLooseDescription || defectiveLooseDescription);
                 const unit = hasSet ? 'Bộ' : 'Cái';
                 return (
                   <tr key={row.productCode} style={{ borderTop: '1px solid #e2e8f0' }}>

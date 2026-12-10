@@ -2,7 +2,7 @@ import ExcelExportTable from './ExcelExportTable';
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import { useApp } from '../context/AppContext';
 import { exportRowsToExcel } from '../utils/exportExcel';
-import { normalizeFilterText } from '../utils/listFilters';
+import { matchesMonthFilter, normalizeFilterText } from '../utils/listFilters';
 import { getCurrentGradedKnittingExportSlips } from '../utils/knittingExportSources';
 import {
   findClosestProductName,
@@ -157,6 +157,7 @@ export default function DashboardView({
   const [isExportingPriceHistory, setIsExportingPriceHistory] = useState(false);
   const today = new Date();
   const currentMonth = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
+  const [monthlyReportMonth, setMonthlyReportMonth] = useState(currentMonth);
   const todayUtc = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
   const ungradedExportWarnings = knittingExportSlips.flatMap(slip => {
     if (slip.is_graded !== false) return [];
@@ -888,6 +889,89 @@ export default function DashboardView({
     };
   }, [realizedRevenueContracts]);
   const actualNetRevenue = totalRealizedRevenue - weavingContractValue;
+  const monthlyFinancialSummary = useMemo(() => {
+    const monthlyActualRevenue = currentGradedKnittingExportSlips.reduce((sum, slip) => {
+      if (!matchesMonthFilter(slip.date, monthlyReportMonth)) return sum;
+      const contract = findParentForExport(slip);
+      if (!contract) return sum;
+      const goodQuantity = Math.max(0, Number(slip.goodContractQuantity) || 0);
+      return sum + goodQuantity * (Number(contract.unitPrice) || 0);
+    }, 0);
+    const monthlyReceivedRevenue = currentGradedKnittingExportSlips.reduce((sum, slip) => {
+      if (!matchesMonthFilter(slip.date, monthlyReportMonth)) return sum;
+      const contract = findParentForExport(slip);
+      if (!contract || contract.isLiquidated !== true) return sum;
+      const goodQuantity = Math.max(0, Number(slip.goodContractQuantity) || 0);
+      return sum + goodQuantity * (Number(contract.unitPrice) || 0);
+    }, 0);
+
+    const monthlyWeavingCost = contracts.reduce((sum, contract) =>
+      sum + (Array.isArray(contract.receivedGoodsLogs) ? contract.receivedGoodsLogs : [])
+        .filter(log => matchesMonthFilter(log.receivedDate, monthlyReportMonth))
+        .reduce((logTotal, log) => logTotal +
+          (Number(log.paidAmount) || 0) +
+          (Number(log.deductedDeposit) || 0), 0), 0);
+    const monthlyMaterialCost = contracts.reduce((sum, contract) =>
+      sum + (Array.isArray(contract.receivedGoodsLogs) ? contract.receivedGoodsLogs : [])
+        .filter(log => matchesMonthFilter(log.receivedDate, monthlyReportMonth))
+        .reduce((logTotal, log) => logTotal + (Number(log.deductedMaterialAmount) || 0), 0), 0);
+    const monthlyRepairCost = slips
+      .filter(slip =>
+        String(slip.type || '').toUpperCase() === 'XUAT_SUA_KHOAN' &&
+        matchesMonthFilter(slip.date, monthlyReportMonth)
+      )
+      .reduce((sum, slip) => {
+        const repairLines = Array.isArray(slip.repairLines) ? slip.repairLines : [];
+        return sum + (repairLines.length > 0
+          ? repairLines.reduce((lineTotal, line) => lineTotal + (Number(line.amount) || 0), 0)
+          : Number(slip.repairTotal) || 0);
+      }, 0);
+    const monthlyOtherOperatingCost = expenses
+      .filter(expense => matchesMonthFilter(expense.date, monthlyReportMonth))
+      .reduce((sum, expense) => {
+        const items = Array.isArray(expense.items) ? expense.items : [];
+        if (items.length === 0) return sum + (Number(expense.amount) || 0);
+        const subtotal = items.reduce((itemTotal, item) => itemTotal + (Number(item.amount) || 0), 0);
+        const vatAmount = Number(expense.vatAmount) || 0;
+        return sum + items.reduce((itemTotal, item) => {
+          const amount = Number(item.amount) || 0;
+          return itemTotal + amount + (subtotal > 0 ? vatAmount * amount / subtotal : 0);
+        }, 0);
+      }, 0);
+    const monthlyOperatingCost = monthlyRepairCost + monthlyOtherOperatingCost;
+    const monthlyInvestment = investmentEntries
+      .filter(entry => matchesMonthFilter(entry.date, monthlyReportMonth))
+      .reduce((sum, entry) => sum + (Number(entry.amount) || 0), 0);
+    const monthlyTotalCost = monthlyWeavingCost + monthlyMaterialCost + monthlyOperatingCost;
+
+    return {
+      monthlyActualRevenue,
+      monthlyReceivedRevenue,
+      monthlyWeavingCost,
+      monthlyMaterialCost,
+      monthlyOperatingCost,
+      monthlyInvestment,
+      monthlyTotalCost,
+      cashDifference: monthlyActualRevenue + monthlyInvestment - monthlyTotalCost,
+      profitLoss: monthlyReceivedRevenue - monthlyTotalCost
+    };
+  }, [
+    contracts,
+    currentGradedKnittingExportSlips,
+    expenses,
+    findParentForExport,
+    investmentEntries,
+    monthlyReportMonth,
+    slips
+  ]);
+  const monthlyProfitLossNote = monthlyFinancialSummary.profitLoss < 0
+    ? 'Lỗ — chi phí vượt tiền thực nhận; cần rà soát.'
+    : monthlyFinancialSummary.profitLoss > 0
+      ? 'Lời — tiền thực nhận cao hơn chi phí.'
+      : 'Hòa vốn — tiền thực nhận cân bằng chi phí.';
+  const monthlyPeriodLabel = monthlyReportMonth
+    ? `${monthlyReportMonth.slice(5, 7)}/${monthlyReportMonth.slice(0, 4)}`
+    : 'Tất cả kỳ';
 
   const parentMaterialSummary = useMemo(() => {
     const incomingByKey = new Map(materialIncomingBySource.map(row => [row.key, row]));
@@ -2130,6 +2214,127 @@ export default function DashboardView({
               )}
             </ExcelExportTable>
           </div>
+        </div>
+      </section>
+      <section
+        aria-label="Báo cáo tình hình doanh thu, chi phí và vốn trong tháng"
+        style={{ ...cardStyle, backgroundColor: '#fff', borderColor: '#cbd5e1', display: 'grid', gap: '12px', maxWidth: '100%' }}
+      >
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+          <div>
+            <h3 style={{ margin: 0, color: '#1e293b', fontSize: '16px', fontWeight: 800 }}>
+              Báo cáo tình hình DT - CP &amp; Vốn trong tháng
+            </h3>
+            <small style={{ color: '#64748b' }}>
+              Doanh thu chỉ tính hàng Đạt hợp lệ của hợp đồng đã thanh lý; vốn đầu tư lấy từ state đã khôi phục từ localStorage.
+            </small>
+          </div>
+          <label htmlFor="dashboard-monthly-financial-month" style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#334155', fontSize: '12px', fontWeight: 700 }}>
+            Tháng/Năm
+            <input
+              id="dashboard-monthly-financial-month"
+              type="month"
+              value={monthlyReportMonth}
+              onChange={event => setMonthlyReportMonth(event.target.value)}
+              style={{ padding: '7px 8px', border: '1px solid #cbd5e1', borderRadius: '6px', color: '#1e293b' }}
+            />
+          </label>
+        </div>
+        <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch shadow-sm rounded-lg border border-gray-100 erp-table-scroll" style={{ overflowX: 'auto' }}>
+          <ExcelExportTable
+            aria-label="Báo cáo tình hình doanh thu, chi phí và vốn trong tháng"
+            exportFileName="Bao_cao_tinh_hinh_DT_CP_Von_trong_thang"
+            exportSheetName="DT_CP_Von_trong_thang"
+            exportFilters={{ Thang: monthlyReportMonth || 'Tat_ca_ky' }}
+            style={{ borderCollapse: 'collapse' }}
+            className="min-w-[1100px] divide-y divide-gray-200 text-sm"
+          >
+            <thead>
+              <tr style={{ backgroundColor: '#f1f5f9', color: '#334155' }}>
+                {['Tháng', 'Doanh thu thực tế (Đạt)', 'Chi phí tổ đan', 'Chi phí nguyên phụ liệu', 'Chi phí vận hành', 'Tổng chi phí', 'Vốn đầu tư', 'Chênh lệch'].map((label, index) => (
+                  <th className="whitespace-nowrap" key={label} style={{ padding: '9px 10px', textAlign: index === 0 ? 'left' : 'right', fontSize: '12px', fontWeight: 800 }}>{label}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              <tr style={{ borderTop: '1px solid #e2e8f0' }}>
+                <td className="whitespace-nowrap" style={{ padding: '9px 10px', fontWeight: 700 }}>{monthlyPeriodLabel}</td>
+                <td className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right', color: '#166534', fontWeight: 800 }}>{formatCurrency(monthlyFinancialSummary.monthlyActualRevenue)}</td>
+                <td className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right' }}>{formatCurrency(monthlyFinancialSummary.monthlyWeavingCost)}</td>
+                <td className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right' }}>{formatCurrency(monthlyFinancialSummary.monthlyMaterialCost)}</td>
+                <td className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right' }}>{formatCurrency(monthlyFinancialSummary.monthlyOperatingCost)}</td>
+                <td className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right', color: '#9a3412', fontWeight: 800 }}>{formatCurrency(monthlyFinancialSummary.monthlyTotalCost)}</td>
+                <td className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right', color: '#0f766e', fontWeight: 800 }}>{formatCurrency(monthlyFinancialSummary.monthlyInvestment)}</td>
+                <td className="whitespace-nowrap" style={{
+                  padding: '9px 10px',
+                  textAlign: 'right',
+                  color: monthlyFinancialSummary.cashDifference < 0 ? '#b91c1c' : '#166534',
+                  fontWeight: 900
+                }}>{formatCurrency(monthlyFinancialSummary.cashDifference)}</td>
+              </tr>
+            </tbody>
+          </ExcelExportTable>
+        </div>
+        <small style={{ color: '#64748b' }}>
+          Chênh lệch dòng tiền = doanh thu thực tế + vốn đầu tư − tổng chi phí.
+        </small>
+      </section>
+      <section
+        aria-label="Lời lỗ theo tháng"
+        style={{ ...cardStyle, backgroundColor: '#fff', borderColor: monthlyFinancialSummary.profitLoss < 0 ? '#fca5a5' : '#bbf7d0', display: 'grid', gap: '12px', maxWidth: '100%' }}
+      >
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+          <div>
+            <h3 style={{ margin: 0, color: '#1e293b', fontSize: '16px', fontWeight: 800 }}>Lời / Lỗ Theo Tháng</h3>
+            <small style={{ color: '#64748b' }}>Lời/lỗ vận hành không cộng vốn đầu tư vào doanh thu.</small>
+          </div>
+          <label htmlFor="dashboard-monthly-profit-loss-month" style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#334155', fontSize: '12px', fontWeight: 700 }}>
+            Tháng/Năm
+            <input
+              id="dashboard-monthly-profit-loss-month"
+              type="month"
+              value={monthlyReportMonth}
+              onChange={event => setMonthlyReportMonth(event.target.value)}
+              style={{ padding: '7px 8px', border: '1px solid #cbd5e1', borderRadius: '6px', color: '#1e293b' }}
+            />
+          </label>
+        </div>
+        <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch shadow-sm rounded-lg border border-gray-100 erp-table-scroll" style={{ overflowX: 'auto' }}>
+          <ExcelExportTable
+            aria-label="Lời lỗ theo tháng"
+            exportFileName="Loi_Lo_Theo_Thang"
+            exportSheetName="Loi_Lo_Theo_Thang"
+            exportFilters={{ Thang: monthlyReportMonth || 'Tat_ca_ky' }}
+            style={{ borderCollapse: 'collapse' }}
+            className="min-w-[950px] divide-y divide-gray-200 text-sm"
+          >
+            <thead>
+              <tr style={{ backgroundColor: '#f1f5f9', color: '#334155' }}>
+                {['Tháng', 'Tiền thực nhận theo HĐ (Tháng)', 'Chi phí (Tháng)', 'Lời / Lỗ (Tháng)', 'Ghi chú'].map((label, index) => (
+                  <th className="whitespace-nowrap" key={label} style={{ padding: '9px 10px', textAlign: index === 0 || index === 4 ? 'left' : 'right', fontSize: '12px', fontWeight: 800 }}>{label}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              <tr style={{ borderTop: '1px solid #e2e8f0' }}>
+                <td className="whitespace-nowrap" style={{ padding: '9px 10px', fontWeight: 700 }}>{monthlyPeriodLabel}</td>
+                <td className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right', color: '#166534', fontWeight: 800 }}>{formatCurrency(monthlyFinancialSummary.monthlyReceivedRevenue)}</td>
+                <td className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right', color: '#9a3412', fontWeight: 800 }}>{formatCurrency(monthlyFinancialSummary.monthlyTotalCost)}</td>
+                <td className="whitespace-nowrap" style={{
+                  padding: '9px 10px',
+                  textAlign: 'right',
+                  color: monthlyFinancialSummary.profitLoss < 0 ? '#b91c1c' : '#166534',
+                  backgroundColor: monthlyFinancialSummary.profitLoss < 0 ? '#fef2f2' : '#f0fdf4',
+                  fontWeight: 900
+                }}>{formatCurrency(monthlyFinancialSummary.profitLoss)}</td>
+                <td className="whitespace-nowrap" style={{
+                  padding: '9px 10px',
+                  color: monthlyFinancialSummary.profitLoss < 0 ? '#b91c1c' : monthlyFinancialSummary.profitLoss > 0 ? '#166534' : '#475569',
+                  fontWeight: 700
+                }}>{monthlyProfitLossNote}</td>
+              </tr>
+            </tbody>
+          </ExcelExportTable>
         </div>
       </section>
     </section>
