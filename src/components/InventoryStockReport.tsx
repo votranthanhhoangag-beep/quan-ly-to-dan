@@ -2721,14 +2721,15 @@ export default function InventoryStockReport() {
                 const defectiveLoose = row.endingDefectiveBreakdown.looseSizes;
                 const looseCount = [...Object.values(qualifiedLoose), ...Object.values(defectiveLoose)]
                   .reduce((sum, count) => sum + count, 0);
-                const getLooseDescription = (quality: string, looseSizes: Record<string, number>) => Object.entries(looseSizes)
+                const getLooseDescription = (looseSizes: Record<string, number>) => Object.entries(looseSizes)
                   .filter(([, count]) => count > 0)
-                  .map(([size, count]) => `${quality}: ${formatNumber(count)} cái (Size ${size.replace('Cái ', '')})`)
+                  .map(([size, count]) => `${formatNumber(count)}c${size.replace('Cái ', '')}`)
                   .join(', ');
                 const looseDescription = [
-                  getLooseDescription('Đạt', qualifiedLoose),
-                  getLooseDescription('Loại', defectiveLoose)
-                ].filter(Boolean).join(' · ');
+                  `Đạt: ${getLooseDescription(qualifiedLoose) || '—'}`,
+                  `Loại: ${getLooseDescription(defectiveLoose) || '—'}`
+                ].join(' · ');
+                const hasLooseItems = looseCount > 0;
                 const unit = hasSet ? 'Bộ' : 'Cái';
                 return (
                   <tr key={row.productCode} style={{ borderTop: '1px solid #e2e8f0' }}>
@@ -2749,8 +2750,8 @@ export default function InventoryStockReport() {
                           ⚠️ Nhập (Đạt) vượt số khung xuất theo hợp đồng
                         </strong>
                       )}
-                      {looseDescription
-                        ? <span style={{ color: '#b45309' }}>Tồn lẻ: {looseDescription}</span>
+                      {hasLooseItems
+                        ? <span style={{ color: '#b45309' }}>{looseDescription}</span>
                         : !row.exceedsFrameExport ? '—' : null}
                     </td>
                   </tr>
