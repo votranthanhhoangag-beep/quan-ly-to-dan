@@ -146,8 +146,8 @@ export default function DashboardView({
     () => getCurrentGradedKnittingExportSlips(contracts, slips, knittingExportSlips),
     [contracts, slips, knittingExportSlips]
   );
-  const materials = Array.isArray(loadedMaterials) ? loadedMaterials : [];
-  const expenses = Array.isArray(loadedExpenses) ? loadedExpenses : [];
+  const materials = Array.isArray(loadedMaterials) ? loadedMaterials : EMPTY_ARRAY;
+  const expenses = Array.isArray(loadedExpenses) ? loadedExpenses : EMPTY_ARRAY;
   const investmentEntries = Array.isArray(loadedInvestmentEntries) ? loadedInvestmentEntries : EMPTY_ARRAY;
   const [productSearchTerm, setProductSearchTerm] = useState('');
   const [selectedProductCode, setSelectedProductCode] = useState('');
@@ -798,19 +798,16 @@ export default function DashboardView({
           String(item.id) === String(sourceExportId)
         );
         const piecesPerSet = Number(sourceExport?.piecesPerSet) || 1;
-        let repairedQuantity = 0;
-        if (line.goodQuantity !== undefined) {
-          repairedQuantity = Math.max(0, Number(line.goodQuantity) || 0);
-        } else {
-          const goodBundles = Math.max(0, Number(line.goodBundleQuantity) || 0);
-          const goodSizes = line.goodSizeQuantities && typeof line.goodSizeQuantities === 'object'
-            ? (Object.values(line.goodSizeQuantities) as unknown[]).reduce((sum: number, quantity) =>
-              sum + (Number(quantity) || 0), 0)
-            : 0;
-          repairedQuantity = piecesPerSet > 1
+        const goodBundles = Math.max(0, Number(line.goodBundleQuantity) || 0);
+        const goodSizes = line.goodSizeQuantities && typeof line.goodSizeQuantities === 'object'
+          ? (Object.values(line.goodSizeQuantities) as unknown[]).reduce((sum: number, quantity) =>
+            sum + (Number(quantity) || 0), 0)
+          : 0;
+        const repairedQuantity = line.goodQuantity !== undefined
+          ? Math.max(0, Number(line.goodQuantity) || 0)
+          : piecesPerSet > 1
             ? goodBundles + (goodSizes / piecesPerSet)
             : goodBundles + goodSizes;
-        }
         if (repairedQuantity <= 0) return;
         const key = String(sourceExportId);
         result.set(key, (result.get(key) || 0) + repairedQuantity);

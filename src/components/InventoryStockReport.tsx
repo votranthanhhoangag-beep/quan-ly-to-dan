@@ -1561,19 +1561,34 @@ export default function InventoryStockReport() {
       const incomingDefectiveSizes = buckets.incoming.defective.get(key)?.sizes || {};
       const outgoingQualifiedSizes = buckets.outgoing.qualified.get(key)?.sizes || {};
       const outgoingDefectiveSizes = buckets.outgoing.defective.get(key)?.sizes || {};
-      const endingQualifiedSizes = Object.fromEntries(Object.keys(entry.sizes).map(size => [
+      const allSizeKeys = new Set([
+        ...Object.keys(entry.sizes),
+        ...Object.keys(openingQualifiedSizes),
+        ...Object.keys(openingDefectiveSizes),
+        ...Object.keys(incomingQualifiedSizes),
+        ...Object.keys(incomingDefectiveSizes),
+        ...Object.keys(outgoingQualifiedSizes),
+        ...Object.keys(outgoingDefectiveSizes)
+      ]);
+      const getEndingSizeCounts = (
+        opening: Record<string, number>,
+        incoming: Record<string, number>,
+        outgoing: Record<string, number>
+      ) => Object.fromEntries(Array.from(allSizeKeys).map(size => [
         size,
-        Math.max(0, (openingQualifiedSizes[size] || 0) +
-          (incomingQualifiedSizes[size] || 0) -
-          (outgoingQualifiedSizes[size] || 0))
+        Math.max(0, (opening[size] || 0) + (incoming[size] || 0) - (outgoing[size] || 0))
       ]));
-      const endingDefectiveSizes = Object.fromEntries(Object.keys(entry.sizes).map(size => [
-        size,
-        Math.max(0, (openingDefectiveSizes[size] || 0) +
-          (incomingDefectiveSizes[size] || 0) -
-          (outgoingDefectiveSizes[size] || 0))
-      ]));
-      const endingSizes = Object.fromEntries(Object.keys(entry.sizes).map(size => [
+      const endingQualifiedSizes = getEndingSizeCounts(
+        openingQualifiedSizes,
+        incomingQualifiedSizes,
+        outgoingQualifiedSizes
+      );
+      const endingDefectiveSizes = getEndingSizeCounts(
+        openingDefectiveSizes,
+        incomingDefectiveSizes,
+        outgoingDefectiveSizes
+      );
+      const endingSizes = Object.fromEntries(Array.from(allSizeKeys).map(size => [
         size,
         (endingQualifiedSizes[size] || 0) + (endingDefectiveSizes[size] || 0)
       ]));
@@ -2755,7 +2770,7 @@ export default function InventoryStockReport() {
                           ⚠️ Nhập (Đạt) vượt số khung xuất theo hợp đồng
                         </strong>
                       )}
-                      {hasLooseItems
+                      {hasSet || hasLooseItems
                         ? <span style={{ color: '#b45309' }}>{looseDescription}</span>
                         : !row.exceedsFrameExport ? '—' : null}
                     </td>
