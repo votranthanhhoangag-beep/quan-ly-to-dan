@@ -1262,6 +1262,8 @@ export default function InventoryStockReport() {
       bundles: number;
       ordinaryQuantity: number;
     }> = [];
+    const exportedQualifiedByProduct = new Map<string, RepairQuantityBreakdown>();
+    const exportedDefectiveByProduct = new Map<string, RepairQuantityBreakdown>();
     activeKnittingExportSlips.forEach(slip => {
       const date = normalizeFilterDate(slip.date);
       const beforePeriod = Boolean(periodStart && (!date || date < periodStart));
@@ -1299,6 +1301,15 @@ export default function InventoryStockReport() {
         ? Object.values(defectiveSizes).reduce((sum, count) => sum + count, 0) || defectivePieces || defectiveLegacyQuantity
         : 0;
       if (slip.is_graded !== false) {
+        const productKey = slip.productCode.trim().toLowerCase();
+        addBreakdown(exportedQualifiedByProduct, productKey, {
+          bundles: goodBundleQuantity,
+          sizes: goodSizes
+        });
+        addBreakdown(exportedDefectiveByProduct, productKey, {
+          bundles: defectiveBundleQuantity,
+          sizes: defectiveSizes
+        });
         addMovement(
           bucket,
           slip.productCode,
@@ -1602,6 +1613,18 @@ export default function InventoryStockReport() {
       const outgoingDefectiveBreakdown = getWholeSetBreakdown(outgoingDefectiveSizes, entry.sizeCount);
       const endingQualifiedBreakdown = getWholeSetBreakdown(endingQualifiedSizes, entry.sizeCount);
       const endingDefectiveBreakdown = getWholeSetBreakdown(endingDefectiveSizes, entry.sizeCount);
+      const getExportedBreakdown = (breakdown: RepairQuantityBreakdown | undefined) => {
+        const bundleQuantity = breakdown?.bundles || 0;
+        const sizesWithBundles = Object.fromEntries(
+          Object.entries(breakdown?.sizes || {}).map(([size, quantity]) => [
+            size,
+            quantity + bundleQuantity
+          ])
+        );
+        return getWholeSetBreakdown(sizesWithBundles, entry.sizeCount);
+      };
+      const exportedQualifiedBreakdown = getExportedBreakdown(exportedQualifiedByProduct.get(key));
+      const exportedDefectiveBreakdown = getExportedBreakdown(exportedDefectiveByProduct.get(key));
       return {
         ...entry,
         openingQualified: total(openingQualifiedSizes),
@@ -1621,6 +1644,8 @@ export default function InventoryStockReport() {
         outgoingDefectiveBreakdown,
         endingQualifiedBreakdown,
         endingDefectiveBreakdown,
+        exportedQualifiedBreakdown,
+        exportedDefectiveBreakdown,
         exceedsFrameExport: contractsExceedingFrameExport.has(key)
       };
     }).sort((first, second) => first.productCode.localeCompare(second.productCode, 'vi', { numeric: true }));
@@ -2732,8 +2757,8 @@ export default function InventoryStockReport() {
                 const hasSet = row.sizeCount > 1;
                 const qualifiedCompleteSets = row.endingQualifiedBreakdown.completeSets;
                 const defectiveCompleteSets = row.endingDefectiveBreakdown.completeSets;
-                const qualifiedLoose = row.endingQualifiedBreakdown.looseSizes;
-                const defectiveLoose = row.endingDefectiveBreakdown.looseSizes;
+                const qualifiedLoose = row.exportedQualifiedBreakdown.looseSizes;
+                const defectiveLoose = row.exportedDefectiveBreakdown.looseSizes;
                 const endingLooseCount = [
                   ...Object.values(row.endingQualifiedBreakdown.looseSizes),
                   ...Object.values(row.endingDefectiveBreakdown.looseSizes)
