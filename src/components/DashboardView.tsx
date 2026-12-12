@@ -897,17 +897,19 @@ export default function DashboardView({
       const goodQuantity = Math.max(0, Number(slip.goodContractQuantity) || 0);
       return sum + goodQuantity * (Number(contract.unitPrice) || 0);
     }, 0);
-    const isBeforeSelectedMonth = (value: unknown) => {
-      if (!monthlyReportMonth) return false;
+    const getMonthKey = (value: unknown) => {
       const date = normalizeFilterDate(value);
-      if (date) return date.slice(0, 7) < monthlyReportMonth;
+      if (date) return date.slice(0, 7);
       const legacyMonth = /^(\d{1,2})\/(\d{4})$/.exec(String(value ?? '').trim());
-      return Boolean(legacyMonth &&
-        `${legacyMonth[2]}-${legacyMonth[1].padStart(2, '0')}` < monthlyReportMonth);
+      if (!legacyMonth) return '';
+      const month = Number(legacyMonth[1]);
+      return month >= 1 && month <= 12
+        ? `${legacyMonth[2]}-${String(month).padStart(2, '0')}`
+        : '';
     };
     const calculateProfitLossPeriod = (isInPeriod: (value: unknown) => boolean) => {
       const monthlySettlementRevenue = contracts.reduce((sum, contract) => {
-        if (contract.contractType === 'SUB') return sum;
+        if (contract.contractType === 'SUB' || contract.isLiquidated !== true) return sum;
         const settlement = contract.completionSettlement;
         if (!settlement || !isInPeriod(settlement.settledAt)) return sum;
         return sum + (Number(settlement.settlementAmount) || 0);
@@ -965,9 +967,60 @@ export default function DashboardView({
         profitLoss: monthlyReceivedRevenue - monthlyTotalCost
       };
     };
-    const monthlyProfitLoss = calculateProfitLossPeriod(value =>
-      matchesMonthFilter(value, monthlyReportMonth));
-    const openingProfitLoss = calculateProfitLossPeriod(isBeforeSelectedMonth);
+    const getMonthOrdinal = (month: string) => {
+      const [year, monthNumber] = month.split('-').map(Number);
+      return year * 12 + monthNumber - 1;
+    };
+    const getMonthFromOrdinal = (ordinal: number) =>
+      `${Math.floor(ordinal / 12)}-${String(ordinal % 12 + 1).padStart(2, '0')}`;
+    const selectedMonth = monthlyReportMonth || currentMonth;
+    const selectedMonthOrdinal = getMonthOrdinal(selectedMonth);
+    const datedValues = [
+      ...contracts.flatMap(contract => [
+        contract.completionSettlement?.settledAt,
+        ...(Array.isArray(contract.receivedGoodsLogs)
+          ? contract.receivedGoodsLogs.map(log => log.receivedDate)
+          : [])
+      ]),
+      ...currentGradedKnittingExportSlips.map(slip => slip.date),
+      ...slips
+        .filter(slip => String(slip.type || '').toUpperCase() === 'XUAT_SUA_KHOAN')
+        .map(slip => slip.date),
+      ...expenses.map(expense => expense.date)
+    ];
+    const historicalMonthOrdinals = datedValues
+      .map(getMonthKey)
+      .filter(Boolean)
+      .map(getMonthOrdinal);
+    const firstMonthOrdinal = historicalMonthOrdinals.reduce(
+      (first, monthOrdinal) => Math.min(first, monthOrdinal),
+      selectedMonthOrdinal
+    );
+    const monthlyProfitLossRows = [];
+    let openingBalance = 0;
+    for (let monthOrdinal = firstMonthOrdinal; monthOrdinal <= selectedMonthOrdinal + 1; monthOrdinal += 1) {
+      const month = getMonthFromOrdinal(monthOrdinal);
+      const period = calculateProfitLossPeriod(value => getMonthKey(value) === month);
+      const endingBalance = openingBalance + period.profitLoss;
+      const note = endingBalance < 0
+        ? 'Lỗ lũy kế — cần rà soát.'
+        : endingBalance > 0
+          ? 'Lời lũy kế — chuyển sang tháng sau.'
+          : 'Hòa vốn lũy kế.';
+      monthlyProfitLossRows.push({
+        month,
+        ...period,
+        openingBalance,
+        endingBalance,
+        note
+      });
+      openingBalance = endingBalance;
+    }
+    const selectedMonthRow = monthlyReportMonth
+      ? monthlyProfitLossRows.find(row => row.month === monthlyReportMonth)
+      : undefined;
+    const monthlyProfitLoss = selectedMonthRow ||
+      calculateProfitLossPeriod(value => matchesMonthFilter(value, monthlyReportMonth));
     const monthlyInvestment = investmentEntries
       .filter(entry => matchesMonthFilter(entry.date, monthlyReportMonth))
       .reduce((sum, entry) => sum + (Number(entry.amount) || 0), 0);
@@ -981,23 +1034,20 @@ export default function DashboardView({
       monthlyInvestment,
       monthlyTotalCost: monthlyProfitLoss.monthlyTotalCost,
       cashDifference: monthlyActualRevenue + monthlyInvestment - monthlyProfitLoss.monthlyTotalCost,
-      openingBalance: openingProfitLoss.profitLoss,
-      endingBalance: openingProfitLoss.profitLoss + monthlyProfitLoss.profitLoss
+      openingBalance: selectedMonthRow?.openingBalance ?? 0,
+      endingBalance: selectedMonthRow?.endingBalance ?? monthlyProfitLoss.profitLoss,
+      monthlyProfitLossRows
     };
   }, [
     contracts,
     currentGradedKnittingExportSlips,
+    currentMonth,
     expenses,
     findParentForExport,
     investmentEntries,
     monthlyReportMonth,
     slips
   ]);
-  const monthlyProfitLossNote = monthlyFinancialSummary.endingBalance < 0
-    ? 'Lỗ lũy kế — cần rà soát.'
-    : monthlyFinancialSummary.endingBalance > 0
-      ? 'Lời lũy kế — chuyển sang tháng sau.'
-      : 'Hòa vốn lũy kế.';
   const monthlyPeriodLabel = monthlyReportMonth
     ? `${monthlyReportMonth.slice(5, 7)}/${monthlyReportMonth.slice(0, 4)}`
     : 'Tất cả kỳ';
@@ -2315,7 +2365,7 @@ export default function DashboardView({
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
           <div>
             <h3 style={{ margin: 0, color: '#1e293b', fontSize: '16px', fontWeight: 800 }}>Lời / Lỗ Theo Tháng</h3>
-            <small style={{ color: '#64748b' }}>Lời/lỗ vận hành không cộng vốn đầu tư vào doanh thu.</small>
+            <small style={{ color: '#64748b' }}>Lời/lỗ vận hành không cộng vốn đầu tư vào doanh thu; bảng hiển thị liên tục đến tháng kế tiếp để kết chuyển.</small>
           </div>
           <label htmlFor="dashboard-monthly-profit-loss-month" style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#334155', fontSize: '12px', fontWeight: 700 }}>
             Tháng/Năm
@@ -2345,29 +2395,37 @@ export default function DashboardView({
               </tr>
             </thead>
             <tbody>
-              <tr style={{ borderTop: '1px solid #e2e8f0' }}>
-                <td className="whitespace-nowrap" style={{ padding: '9px 10px', fontWeight: 700 }}>{monthlyPeriodLabel}</td>
-                <td className="whitespace-nowrap" style={{
-                  padding: '9px 10px',
-                  textAlign: 'right',
-                  color: monthlyFinancialSummary.openingBalance < 0 ? '#b91c1c' : '#0f766e',
-                  fontWeight: 800
-                }}>{formatCurrency(monthlyFinancialSummary.openingBalance)}</td>
-                <td className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right', color: '#166534', fontWeight: 800 }}>{formatCurrency(monthlyFinancialSummary.monthlyReceivedRevenue)}</td>
-                <td className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right', color: '#9a3412', fontWeight: 800 }}>{formatCurrency(monthlyFinancialSummary.monthlyTotalCost)}</td>
-                <td className="whitespace-nowrap" style={{
-                  padding: '9px 10px',
-                  textAlign: 'right',
-                  color: monthlyFinancialSummary.endingBalance < 0 ? '#b91c1c' : '#166534',
-                  backgroundColor: monthlyFinancialSummary.endingBalance < 0 ? '#fef2f2' : '#f0fdf4',
-                  fontWeight: 900
-                }}>{formatCurrency(monthlyFinancialSummary.endingBalance)}</td>
-                <td className="whitespace-nowrap" style={{
-                  padding: '9px 10px',
-                  color: monthlyFinancialSummary.endingBalance < 0 ? '#b91c1c' : monthlyFinancialSummary.endingBalance > 0 ? '#166534' : '#475569',
-                  fontWeight: 700
-                }}>{monthlyProfitLossNote}</td>
-              </tr>
+              {monthlyFinancialSummary.monthlyProfitLossRows.map(row => (
+                <tr
+                  key={row.month}
+                  style={{
+                    borderTop: '1px solid #e2e8f0',
+                    backgroundColor: row.month === monthlyReportMonth ? '#f8fafc' : '#fff'
+                  }}
+                >
+                  <td className="whitespace-nowrap" style={{ padding: '9px 10px', fontWeight: 700 }}>{`${row.month.slice(5, 7)}/${row.month.slice(0, 4)}`}</td>
+                  <td className="whitespace-nowrap" style={{
+                    padding: '9px 10px',
+                    textAlign: 'right',
+                    color: row.openingBalance < 0 ? '#b91c1c' : '#0f766e',
+                    fontWeight: 800
+                  }}>{formatCurrency(row.openingBalance)}</td>
+                  <td className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right', color: '#166534', fontWeight: 800 }}>{formatCurrency(row.monthlyReceivedRevenue)}</td>
+                  <td className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right', color: '#9a3412', fontWeight: 800 }}>{formatCurrency(row.monthlyTotalCost)}</td>
+                  <td className="whitespace-nowrap" style={{
+                    padding: '9px 10px',
+                    textAlign: 'right',
+                    color: row.endingBalance < 0 ? '#b91c1c' : '#166534',
+                    backgroundColor: row.endingBalance < 0 ? '#fef2f2' : '#f0fdf4',
+                    fontWeight: 900
+                  }}>{formatCurrency(row.endingBalance)}</td>
+                  <td className="whitespace-nowrap" style={{
+                    padding: '9px 10px',
+                    color: row.endingBalance < 0 ? '#b91c1c' : row.endingBalance > 0 ? '#166534' : '#475569',
+                    fontWeight: 700
+                  }}>{row.note}</td>
+                </tr>
+              ))}
             </tbody>
           </ExcelExportTable>
         </div>
