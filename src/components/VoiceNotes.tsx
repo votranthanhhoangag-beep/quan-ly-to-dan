@@ -584,6 +584,7 @@ export default function VoiceNotes() {
       className="erp-voice-notes-panel"
       role="dialog"
       aria-label="Bảng ghi chú giọng nói"
+      aria-modal="true"
       data-voice-ignore="true"
       style={{
         position: 'fixed',

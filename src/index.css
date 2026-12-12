@@ -998,6 +998,33 @@ main textarea {
 }
 
 @media screen and (max-width: 760px) {
+    .erp-voice-notes-panel {
+      inset: 8px !important;
+      z-index: 10000 !important;
+      width: auto !important;
+      max-height: none !important;
+    }
+
+    .erp-voice-notes-panel > div {
+      min-height: 0;
+      overscroll-behavior: contain;
+    }
+
+    .erp-voice-notes-panel button,
+    .erp-voice-notes-panel input {
+      min-height: 44px !important;
+    }
+
+    .erp-voice-notes-panel header button {
+      width: 44px !important;
+      height: 44px !important;
+      flex: 0 0 44px;
+    }
+
+    .erp-voice-notes-panel textarea {
+      min-height: 88px !important;
+    }
+
     .erp-app-shell {
       display: block !important;
     }

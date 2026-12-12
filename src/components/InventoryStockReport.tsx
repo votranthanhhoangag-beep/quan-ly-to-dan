@@ -2717,12 +2717,8 @@ export default function InventoryStockReport() {
                 const hasSet = row.sizeCount > 1;
                 const qualifiedCompleteSets = row.endingQualifiedBreakdown.completeSets;
                 const defectiveCompleteSets = row.endingDefectiveBreakdown.completeSets;
-                const qualifiedLoose = row.outgoingQualifiedBreakdown.looseCount > 0
-                  ? row.outgoingQualifiedBreakdown.looseSizes
-                  : row.endingQualifiedBreakdown.looseSizes;
-                const defectiveLoose = row.outgoingDefectiveBreakdown.looseCount > 0
-                  ? row.outgoingDefectiveBreakdown.looseSizes
-                  : row.endingDefectiveBreakdown.looseSizes;
+                const qualifiedLoose = row.endingQualifiedBreakdown.looseSizes;
+                const defectiveLoose = row.endingDefectiveBreakdown.looseSizes;
                 const endingLooseCount = [
                   ...Object.values(row.endingQualifiedBreakdown.looseSizes),
                   ...Object.values(row.endingDefectiveBreakdown.looseSizes)

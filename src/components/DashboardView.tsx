@@ -2,7 +2,7 @@ import ExcelExportTable from './ExcelExportTable';
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import { useApp } from '../context/AppContext';
 import { exportRowsToExcel } from '../utils/exportExcel';
-import { matchesMonthFilter, normalizeFilterText } from '../utils/listFilters';
+import { matchesMonthFilter, normalizeFilterDate, normalizeFilterText } from '../utils/listFilters';
 import { getCurrentGradedKnittingExportSlips } from '../utils/knittingExportSources';
 import {
   findClosestProductName,
@@ -897,63 +897,92 @@ export default function DashboardView({
       const goodQuantity = Math.max(0, Number(slip.goodContractQuantity) || 0);
       return sum + goodQuantity * (Number(contract.unitPrice) || 0);
     }, 0);
-    const monthlyReceivedRevenue = currentGradedKnittingExportSlips.reduce((sum, slip) => {
-      if (!matchesMonthFilter(slip.date, monthlyReportMonth)) return sum;
-      const contract = findParentForExport(slip);
-      if (!contract || contract.isLiquidated !== true) return sum;
-      const goodQuantity = Math.max(0, Number(slip.goodContractQuantity) || 0);
-      return sum + goodQuantity * (Number(contract.unitPrice) || 0);
-    }, 0);
+    const isBeforeSelectedMonth = (value: unknown) => {
+      if (!monthlyReportMonth) return false;
+      const date = normalizeFilterDate(value);
+      if (date) return date.slice(0, 7) < monthlyReportMonth;
+      const legacyMonth = /^(\d{1,2})\/(\d{4})$/.exec(String(value ?? '').trim());
+      return Boolean(legacyMonth &&
+        `${legacyMonth[2]}-${legacyMonth[1].padStart(2, '0')}` < monthlyReportMonth);
+    };
+    const calculateProfitLossPeriod = (isInPeriod: (value: unknown) => boolean) => {
+      const monthlySettlementRevenue = contracts.reduce((sum, contract) => {
+        if (contract.contractType === 'SUB') return sum;
+        const settlement = contract.completionSettlement;
+        if (!settlement || !isInPeriod(settlement.settledAt)) return sum;
+        return sum + (Number(settlement.settlementAmount) || 0);
+      }, 0);
+      const monthlyLegacyReceivedRevenue = currentGradedKnittingExportSlips.reduce((sum, slip) => {
+        if (!isInPeriod(slip.date)) return sum;
+        const contract = findParentForExport(slip);
+        if (!contract || contract.isLiquidated !== true || contract.completionSettlement) return sum;
+        const goodQuantity = Math.max(0, Number(slip.goodContractQuantity) || 0);
+        return sum + goodQuantity * (Number(contract.unitPrice) || 0);
+      }, 0);
+      const monthlyReceivedRevenue = monthlySettlementRevenue + monthlyLegacyReceivedRevenue;
 
-    const monthlyWeavingCost = contracts.reduce((sum, contract) =>
-      sum + (Array.isArray(contract.receivedGoodsLogs) ? contract.receivedGoodsLogs : [])
-        .filter(log => matchesMonthFilter(log.receivedDate, monthlyReportMonth))
-        .reduce((logTotal, log) => logTotal +
-          (Number(log.paidAmount) || 0) +
-          (Number(log.deductedDeposit) || 0), 0), 0);
-    const monthlyMaterialCost = contracts.reduce((sum, contract) =>
-      sum + (Array.isArray(contract.receivedGoodsLogs) ? contract.receivedGoodsLogs : [])
-        .filter(log => matchesMonthFilter(log.receivedDate, monthlyReportMonth))
-        .reduce((logTotal, log) => logTotal + (Number(log.deductedMaterialAmount) || 0), 0), 0);
-    const monthlyRepairCost = slips
-      .filter(slip =>
-        String(slip.type || '').toUpperCase() === 'XUAT_SUA_KHOAN' &&
-        matchesMonthFilter(slip.date, monthlyReportMonth)
-      )
-      .reduce((sum, slip) => {
-        const repairLines = Array.isArray(slip.repairLines) ? slip.repairLines : [];
-        return sum + (repairLines.length > 0
-          ? repairLines.reduce((lineTotal, line) => lineTotal + (Number(line.amount) || 0), 0)
-          : Number(slip.repairTotal) || 0);
-      }, 0);
-    const monthlyOtherOperatingCost = expenses
-      .filter(expense => matchesMonthFilter(expense.date, monthlyReportMonth))
-      .reduce((sum, expense) => {
-        const items = Array.isArray(expense.items) ? expense.items : [];
-        if (items.length === 0) return sum + (Number(expense.amount) || 0);
-        const subtotal = items.reduce((itemTotal, item) => itemTotal + (Number(item.amount) || 0), 0);
-        const vatAmount = Number(expense.vatAmount) || 0;
-        return sum + items.reduce((itemTotal, item) => {
-          const amount = Number(item.amount) || 0;
-          return itemTotal + amount + (subtotal > 0 ? vatAmount * amount / subtotal : 0);
+      const monthlyWeavingCost = contracts.reduce((sum, contract) =>
+        sum + (Array.isArray(contract.receivedGoodsLogs) ? contract.receivedGoodsLogs : [])
+          .filter(log => isInPeriod(log.receivedDate))
+          .reduce((logTotal, log) => logTotal +
+            (Number(log.paidAmount) || 0) +
+            (Number(log.deductedDeposit) || 0), 0), 0);
+      const monthlyMaterialCost = contracts.reduce((sum, contract) =>
+        sum + (Array.isArray(contract.receivedGoodsLogs) ? contract.receivedGoodsLogs : [])
+          .filter(log => isInPeriod(log.receivedDate))
+          .reduce((logTotal, log) => logTotal + (Number(log.deductedMaterialAmount) || 0), 0), 0);
+      const monthlyRepairCost = slips
+        .filter(slip =>
+          String(slip.type || '').toUpperCase() === 'XUAT_SUA_KHOAN' &&
+          isInPeriod(slip.date)
+        )
+        .reduce((sum, slip) => {
+          const repairLines = Array.isArray(slip.repairLines) ? slip.repairLines : [];
+          return sum + (repairLines.length > 0
+            ? repairLines.reduce((lineTotal, line) => lineTotal + (Number(line.amount) || 0), 0)
+            : Number(slip.repairTotal) || 0);
         }, 0);
-      }, 0);
-    const monthlyOperatingCost = monthlyRepairCost + monthlyOtherOperatingCost;
+      const monthlyOtherOperatingCost = expenses
+        .filter(expense => isInPeriod(expense.date))
+        .reduce((sum, expense) => {
+          const items = Array.isArray(expense.items) ? expense.items : [];
+          if (items.length === 0) return sum + (Number(expense.amount) || 0);
+          const subtotal = items.reduce((itemTotal, item) => itemTotal + (Number(item.amount) || 0), 0);
+          const vatAmount = Number(expense.vatAmount) || 0;
+          return sum + items.reduce((itemTotal, item) => {
+            const amount = Number(item.amount) || 0;
+            return itemTotal + amount + (subtotal > 0 ? vatAmount * amount / subtotal : 0);
+          }, 0);
+        }, 0);
+      const monthlyOperatingCost = monthlyRepairCost + monthlyOtherOperatingCost;
+      const monthlyTotalCost = monthlyWeavingCost + monthlyMaterialCost + monthlyOperatingCost;
+      return {
+        monthlyReceivedRevenue,
+        monthlyWeavingCost,
+        monthlyMaterialCost,
+        monthlyOperatingCost,
+        monthlyTotalCost,
+        profitLoss: monthlyReceivedRevenue - monthlyTotalCost
+      };
+    };
+    const monthlyProfitLoss = calculateProfitLossPeriod(value =>
+      matchesMonthFilter(value, monthlyReportMonth));
+    const openingProfitLoss = calculateProfitLossPeriod(isBeforeSelectedMonth);
     const monthlyInvestment = investmentEntries
       .filter(entry => matchesMonthFilter(entry.date, monthlyReportMonth))
       .reduce((sum, entry) => sum + (Number(entry.amount) || 0), 0);
-    const monthlyTotalCost = monthlyWeavingCost + monthlyMaterialCost + monthlyOperatingCost;
 
     return {
       monthlyActualRevenue,
-      monthlyReceivedRevenue,
-      monthlyWeavingCost,
-      monthlyMaterialCost,
-      monthlyOperatingCost,
+      monthlyReceivedRevenue: monthlyProfitLoss.monthlyReceivedRevenue,
+      monthlyWeavingCost: monthlyProfitLoss.monthlyWeavingCost,
+      monthlyMaterialCost: monthlyProfitLoss.monthlyMaterialCost,
+      monthlyOperatingCost: monthlyProfitLoss.monthlyOperatingCost,
       monthlyInvestment,
-      monthlyTotalCost,
-      cashDifference: monthlyActualRevenue + monthlyInvestment - monthlyTotalCost,
-      profitLoss: monthlyReceivedRevenue - monthlyTotalCost
+      monthlyTotalCost: monthlyProfitLoss.monthlyTotalCost,
+      cashDifference: monthlyActualRevenue + monthlyInvestment - monthlyProfitLoss.monthlyTotalCost,
+      openingBalance: openingProfitLoss.profitLoss,
+      endingBalance: openingProfitLoss.profitLoss + monthlyProfitLoss.profitLoss
     };
   }, [
     contracts,
@@ -964,11 +993,11 @@ export default function DashboardView({
     monthlyReportMonth,
     slips
   ]);
-  const monthlyProfitLossNote = monthlyFinancialSummary.profitLoss < 0
-    ? 'Lỗ — chi phí vượt tiền thực nhận; cần rà soát.'
-    : monthlyFinancialSummary.profitLoss > 0
-      ? 'Lời — tiền thực nhận cao hơn chi phí.'
-      : 'Hòa vốn — tiền thực nhận cân bằng chi phí.';
+  const monthlyProfitLossNote = monthlyFinancialSummary.endingBalance < 0
+    ? 'Lỗ lũy kế — cần rà soát.'
+    : monthlyFinancialSummary.endingBalance > 0
+      ? 'Lời lũy kế — chuyển sang tháng sau.'
+      : 'Hòa vốn lũy kế.';
   const monthlyPeriodLabel = monthlyReportMonth
     ? `${monthlyReportMonth.slice(5, 7)}/${monthlyReportMonth.slice(0, 4)}`
     : 'Tất cả kỳ';
@@ -2281,7 +2310,7 @@ export default function DashboardView({
       </section>
       <section
         aria-label="Lời lỗ theo tháng"
-        style={{ ...cardStyle, backgroundColor: '#fff', borderColor: monthlyFinancialSummary.profitLoss < 0 ? '#fca5a5' : '#bbf7d0', display: 'grid', gap: '12px', maxWidth: '100%' }}
+        style={{ ...cardStyle, backgroundColor: '#fff', borderColor: monthlyFinancialSummary.endingBalance < 0 ? '#fca5a5' : '#bbf7d0', display: 'grid', gap: '12px', maxWidth: '100%' }}
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
           <div>
@@ -2310,32 +2339,41 @@ export default function DashboardView({
           >
             <thead>
               <tr style={{ backgroundColor: '#f1f5f9', color: '#334155' }}>
-                {['Tháng', 'Tiền thực nhận theo HĐ (Tháng)', 'Chi phí (Tháng)', 'Lời / Lỗ (Tháng)', 'Ghi chú'].map((label, index) => (
-                  <th className="whitespace-nowrap" key={label} style={{ padding: '9px 10px', textAlign: index === 0 || index === 4 ? 'left' : 'right', fontSize: '12px', fontWeight: 800 }}>{label}</th>
+                {['Tháng', 'Lời / Lỗ Đầu kỳ', 'Tiền thực nhận theo HĐ (Tháng)', 'Chi phí (Tháng)', 'Lời / Lỗ Cuối kỳ (Tháng)', 'Ghi chú'].map((label, index) => (
+                  <th className="whitespace-nowrap" key={label} style={{ padding: '9px 10px', textAlign: index === 0 || index === 5 ? 'left' : 'right', fontSize: '12px', fontWeight: 800 }}>{label}</th>
                 ))}
               </tr>
             </thead>
             <tbody>
               <tr style={{ borderTop: '1px solid #e2e8f0' }}>
                 <td className="whitespace-nowrap" style={{ padding: '9px 10px', fontWeight: 700 }}>{monthlyPeriodLabel}</td>
+                <td className="whitespace-nowrap" style={{
+                  padding: '9px 10px',
+                  textAlign: 'right',
+                  color: monthlyFinancialSummary.openingBalance < 0 ? '#b91c1c' : '#0f766e',
+                  fontWeight: 800
+                }}>{formatCurrency(monthlyFinancialSummary.openingBalance)}</td>
                 <td className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right', color: '#166534', fontWeight: 800 }}>{formatCurrency(monthlyFinancialSummary.monthlyReceivedRevenue)}</td>
                 <td className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right', color: '#9a3412', fontWeight: 800 }}>{formatCurrency(monthlyFinancialSummary.monthlyTotalCost)}</td>
                 <td className="whitespace-nowrap" style={{
                   padding: '9px 10px',
                   textAlign: 'right',
-                  color: monthlyFinancialSummary.profitLoss < 0 ? '#b91c1c' : '#166534',
-                  backgroundColor: monthlyFinancialSummary.profitLoss < 0 ? '#fef2f2' : '#f0fdf4',
+                  color: monthlyFinancialSummary.endingBalance < 0 ? '#b91c1c' : '#166534',
+                  backgroundColor: monthlyFinancialSummary.endingBalance < 0 ? '#fef2f2' : '#f0fdf4',
                   fontWeight: 900
-                }}>{formatCurrency(monthlyFinancialSummary.profitLoss)}</td>
+                }}>{formatCurrency(monthlyFinancialSummary.endingBalance)}</td>
                 <td className="whitespace-nowrap" style={{
                   padding: '9px 10px',
-                  color: monthlyFinancialSummary.profitLoss < 0 ? '#b91c1c' : monthlyFinancialSummary.profitLoss > 0 ? '#166534' : '#475569',
+                  color: monthlyFinancialSummary.endingBalance < 0 ? '#b91c1c' : monthlyFinancialSummary.endingBalance > 0 ? '#166534' : '#475569',
                   fontWeight: 700
                 }}>{monthlyProfitLossNote}</td>
               </tr>
             </tbody>
           </ExcelExportTable>
         </div>
+        <small style={{ color: '#64748b' }}>
+          Lời / Lỗ cuối kỳ = đầu kỳ + tiền thực nhận − chi phí; cuối kỳ được kết chuyển thành đầu kỳ tháng kế tiếp.
+        </small>
       </section>
     </section>
   );
