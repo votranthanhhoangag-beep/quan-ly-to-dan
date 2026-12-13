@@ -1602,6 +1602,64 @@ export default function InventoryStockReport() {
       const outgoingDefectiveBreakdown = getWholeSetBreakdown(outgoingDefectiveSizes, entry.sizeCount);
       const endingQualifiedBreakdown = getWholeSetBreakdown(endingQualifiedSizes, entry.sizeCount);
       const endingDefectiveBreakdown = getWholeSetBreakdown(endingDefectiveSizes, entry.sizeCount);
+      const accumulateExportLooseBranch = (quality: 'qualified' | 'defective') => {
+        const sizeKeys = getSizeKeys(undefined, entry.sizeCount);
+        const accumulated = Object.fromEntries(sizeKeys.map(size => [size, 0]));
+        activeKnittingExportSlips
+          .filter(slip => {
+            if (slip.is_graded === false) return false;
+            if (normalizeFilterText(slip.productCode) !== normalizeFilterText(entry.productCode)) return false;
+            const date = normalizeFilterDate(slip.date);
+            if (!date) return false;
+            if (periodStart && date < periodStart) return false;
+            if (periodEnd && date > periodEnd) return false;
+            return true;
+          })
+          .forEach(slip => {
+            const sizeCount = getPiecesPerSet(slip.productCode);
+            const slipSizeKeys = sizeCount > 1
+              ? getSizeKeys(sourceContracts.get(String(slip.sourceContractId)), sizeCount)
+              : sizeKeys;
+            const savedSizes = quality === 'qualified'
+              ? normalizeSizeCounts(slip.goodSizeQuantities, slipSizeKeys)
+              : normalizeSizeCounts(slip.defectiveSizeQuantities, slipSizeKeys);
+            const pieces = quality === 'qualified'
+              ? Number(slip.goodPieces) || 0
+              : Number(slip.defectivePieces) || 0;
+            const bundles = quality === 'qualified'
+              ? Number(slip.goodBundles) || 0
+              : Number(slip.defectiveBundles) || 0;
+            const legacyQuantity = quality === 'qualified'
+              ? Number(slip.goodContractQuantity) || 0
+              : Number(slip.defectiveContractQuantity) || 0;
+            const completeBundleCount = bundles ||
+              (sizeCount > 1 && !Object.values(savedSizes).some(quantity => quantity > 0) ? legacyQuantity : 0);
+
+            if (sizeCount > 1) {
+              slipSizeKeys.forEach((size, index) => {
+                const targetSize = sizeKeys[index] || size;
+                accumulated[targetSize] = (accumulated[targetSize] || 0) +
+                  completeBundleCount +
+                  (savedSizes[size] || 0);
+              });
+              if (!Object.values(savedSizes).some(quantity => quantity > 0) && pieces > 0) {
+                slipSizeKeys.forEach((size, index) => {
+                  const targetSize = sizeKeys[index] || size;
+                  accumulated[targetSize] = (accumulated[targetSize] || 0) + pieces / sizeCount;
+                });
+              }
+            } else {
+              accumulated[sizeKeys[0] || 'Cái 1'] =
+                (accumulated[sizeKeys[0] || 'Cái 1'] || 0) +
+                Object.values(savedSizes).reduce((sum, quantity) => sum + quantity, 0) +
+                pieces +
+                legacyQuantity;
+            }
+          });
+        return getWholeSetBreakdown(accumulated, entry.sizeCount);
+      };
+      const periodQualifiedExportBreakdown = accumulateExportLooseBranch('qualified');
+      const periodDefectiveExportBreakdown = accumulateExportLooseBranch('defective');
       return {
         ...entry,
         openingQualified: total(openingQualifiedSizes),
@@ -1621,6 +1679,8 @@ export default function InventoryStockReport() {
         outgoingDefectiveBreakdown,
         endingQualifiedBreakdown,
         endingDefectiveBreakdown,
+        periodQualifiedExportBreakdown,
+        periodDefectiveExportBreakdown,
         exceedsFrameExport: contractsExceedingFrameExport.has(key)
       };
     }).sort((first, second) => first.productCode.localeCompare(second.productCode, 'vi', { numeric: true }));
@@ -2732,8 +2792,8 @@ export default function InventoryStockReport() {
                 const hasSet = row.sizeCount > 1;
                 const qualifiedCompleteSets = row.endingQualifiedBreakdown.completeSets;
                 const defectiveCompleteSets = row.endingDefectiveBreakdown.completeSets;
-                const qualifiedLoose = row.outgoingQualifiedBreakdown.looseSizes;
-                const defectiveLoose = row.outgoingDefectiveBreakdown.looseSizes;
+                const qualifiedLoose = row.periodQualifiedExportBreakdown.looseSizes;
+                const defectiveLoose = row.periodDefectiveExportBreakdown.looseSizes;
                 const getLooseDescription = (looseSizes: Record<string, number>) => Object.entries(looseSizes)
                   .filter(([, count]) => count > 0)
                   .map(([size, count]) => `${formatNumber(count)}c${size.replace('Cái ', '')}`)
