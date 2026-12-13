@@ -634,9 +634,7 @@ export default function FrameExportManager() {
 
       if (canShareImage) {
         await navigator.share({
-          files: [imageFile],
-          title: 'Phiếu đối soát nhận hàng đan',
-          text: getReceiptShareText(imageReceipt.contract, imageReceipt.log)
+          files: [imageFile]
         });
         return;
       }
