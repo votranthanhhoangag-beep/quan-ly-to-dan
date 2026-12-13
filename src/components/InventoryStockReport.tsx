@@ -1626,20 +1626,11 @@ export default function InventoryStockReport() {
             const pieces = quality === 'qualified'
               ? Number(slip.goodPieces) || 0
               : Number(slip.defectivePieces) || 0;
-            const bundles = quality === 'qualified'
-              ? Number(slip.goodBundles) || 0
-              : Number(slip.defectiveBundles) || 0;
-            const legacyQuantity = quality === 'qualified'
-              ? Number(slip.goodContractQuantity) || 0
-              : Number(slip.defectiveContractQuantity) || 0;
-            const completeBundleCount = bundles ||
-              (sizeCount > 1 && !Object.values(savedSizes).some(quantity => quantity > 0) ? legacyQuantity : 0);
 
             if (sizeCount > 1) {
               slipSizeKeys.forEach((size, index) => {
                 const targetSize = sizeKeys[index] || size;
                 accumulated[targetSize] = (accumulated[targetSize] || 0) +
-                  completeBundleCount +
                   (savedSizes[size] || 0);
               });
               if (!Object.values(savedSizes).some(quantity => quantity > 0) && pieces > 0) {
@@ -1652,8 +1643,7 @@ export default function InventoryStockReport() {
               accumulated[sizeKeys[0] || 'Cái 1'] =
                 (accumulated[sizeKeys[0] || 'Cái 1'] || 0) +
                 Object.values(savedSizes).reduce((sum, quantity) => sum + quantity, 0) +
-                pieces +
-                legacyQuantity;
+                pieces;
             }
           });
         return getWholeSetBreakdown(accumulated, entry.sizeCount);
