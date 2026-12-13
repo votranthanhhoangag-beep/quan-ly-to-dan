@@ -89,6 +89,24 @@ const getSetSizeKeys = (contract: ContractItem) => {
     .sort((first, second) => first.localeCompare(second, 'vi', { numeric: true }));
   return Array.from({ length: sizeCount }, (_, index) => configuredSizes[index] || `Cái ${index + 1}`);
 };
+const getLooseSizeQuantities = (contract: ContractItem, log: ReceivedGoodsLog) => {
+  const sizeQuantities = Object.fromEntries(
+    Object.entries(log.sizeQuantities || {})
+      .filter(([size]) => size !== 'Bộ')
+      .map(([size, quantity]) => [size, Math.max(0, Number(quantity) || 0)])
+  );
+  const sizeKeys = getSetSizeKeys(contract);
+  const completeSetCount = sizeKeys.length > 0
+    ? Math.min(...sizeKeys.map(size => sizeQuantities[size] || 0))
+    : 0;
+
+  return Object.entries(sizeQuantities)
+    .map(([size, quantity]) => [
+      size,
+      Math.max(0, quantity - (sizeKeys.includes(size) ? completeSetCount : 0))
+    ] as const)
+    .filter(([, quantity]) => quantity > 0);
+};
 const getEnteredSizeQuantities = (row: ReceiveFormRow) => {
   const sizes = Object.fromEntries(
     Object.entries(row.sizeQuantities)
@@ -495,7 +513,7 @@ export default function FrameExportManager() {
     const unit = getContractUnit(contract).toLowerCase();
     const receivedTotal = getReceivedQuantity(contract);
     const issued = getIssuedQuantity(contract);
-    const sizeBreakdown = Object.entries(log.sizeQuantities || {})
+    const sizeBreakdown = getLooseSizeQuantities(contract, log)
       .map(([size, quantity]) => `${size}: ${formatNumber(quantity)}`)
       .join(', ');
     const shareText = [
@@ -535,20 +553,46 @@ export default function FrameExportManager() {
     if (!printArea || !imageReceipt) throw new Error('Không tìm thấy nội dung phiếu để xuất ảnh.');
 
     const { default: html2canvas } = await import('html2canvas');
-    const canvas = await html2canvas(printArea, {
-      scale: Math.max(2, window.devicePixelRatio || 1),
-      width: printArea.clientWidth,
-      windowWidth: window.innerWidth,
-      backgroundColor: '#ffffff',
-      logging: false
-    });
-    const imageBlob = await new Promise<Blob>((resolve, reject) => {
-      canvas.toBlob(blob => blob
-        ? resolve(blob)
-        : reject(new Error('Trình duyệt không tạo được ảnh PNG từ phiếu.')), 'image/png');
-    });
-    const fileName = `${String(imageReceipt.log.id || 'phieu-nhan-hang-dan').replace(/[^\w-]+/g, '_')}.png`;
-    return new File([imageBlob], fileName, { type: 'image/png' });
+    const captureWidth = 680;
+    const captureHost = document.createElement('div');
+    captureHost.style.cssText = [
+      'position:fixed',
+      'left:0',
+      'top:0',
+      `width:${captureWidth}px`,
+      'box-sizing:border-box',
+      'background:#fff',
+      'pointer-events:none',
+      'z-index:-1'
+    ].join(';');
+    captureHost.setAttribute('aria-hidden', 'true');
+    const captureArea = printArea.cloneNode(true) as HTMLDivElement;
+    captureArea.removeAttribute('id');
+    captureArea.classList.add('knitting-receipt-image-capture');
+    captureHost.appendChild(captureArea);
+    document.body.appendChild(captureHost);
+
+    try {
+      const captureHeight = Math.ceil(captureArea.getBoundingClientRect().height);
+      const canvas = await html2canvas(captureArea, {
+        scale: Math.max(2, window.devicePixelRatio || 1),
+        width: captureWidth,
+        height: captureHeight,
+        windowWidth: captureWidth,
+        windowHeight: Math.max(window.innerHeight, captureHeight),
+        backgroundColor: '#ffffff',
+        logging: false
+      });
+      const imageBlob = await new Promise<Blob>((resolve, reject) => {
+        canvas.toBlob(blob => blob
+          ? resolve(blob)
+          : reject(new Error('Trình duyệt không tạo được ảnh PNG từ phiếu.')), 'image/png');
+      });
+      const fileName = `${String(imageReceipt.log.id || 'phieu-nhan-hang-dan').replace(/[^\w-]+/g, '_')}.png`;
+      return new File([imageBlob], fileName, { type: 'image/png' });
+    } finally {
+      captureHost.remove();
+    }
   };
 
   const downloadReceiptImage = (imageFile: File) => {
@@ -627,6 +671,9 @@ export default function FrameExportManager() {
   const receiptSummary = imageReceipt
     ? getContractFinancialSummary(imageReceipt.contract)
     : null;
+  const receiptLooseSizeQuantities = imageReceipt
+    ? getLooseSizeQuantities(imageReceipt.contract, imageReceipt.log)
+    : [];
 
   return (
     <section style={{ display: 'grid', gap: '18px' }}>
@@ -1302,7 +1349,9 @@ export default function FrameExportManager() {
                 @page { size: A4 portrait; margin: 0; }
               }
               #knitting-receipt-print-area,
-              #knitting-receipt-print-area * {
+              #knitting-receipt-print-area *,
+              .knitting-receipt-image-capture,
+              .knitting-receipt-image-capture * {
                 box-sizing: border-box;
                 min-width: 0;
                 max-width: 100%;
@@ -1317,6 +1366,12 @@ export default function FrameExportManager() {
               .knitting-receipt-paper {
                 width: min(680px, 100%) !important;
                 margin: 0 auto;
+              }
+              .knitting-receipt-image-capture .knitting-receipt-info {
+                grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+              }
+              .knitting-receipt-image-capture .knitting-receipt-financials {
+                font-size: 12px !important;
               }
               #knitting-receipt-print-area {
                 width: 100%;
@@ -1381,6 +1436,10 @@ export default function FrameExportManager() {
                   <div className="knitting-receipt-field"><strong>Đã phát khung:</strong> {formatNumber(getIssuedQuantity(imageReceipt.contract))} {getContractUnit(imageReceipt.contract).toLowerCase()}</div>
                 </section>
                 <table className="knitting-receipt-financials" style={{ width: '100%', maxWidth: '100%', tableLayout: 'fixed', borderCollapse: 'collapse', fontSize: '12px' }}>
+                  <colgroup>
+                    <col style={{ width: '58%' }} />
+                    <col style={{ width: '42%' }} />
+                  </colgroup>
                   <tbody>
                     {[
                       ['Tiền công đợt này', formatCurrency(imageReceipt.log.amount)],
@@ -1393,17 +1452,17 @@ export default function FrameExportManager() {
                       ...(receiptSummary.debtDueDate ? [['Hạn trả nợ', receiptSummary.debtDueDate]] : [])
                     ].map(([label, value]) => (
                       <tr key={label}>
-                        <th style={{ width: '58%', border: '1px solid #94a3b8', padding: '6px 8px', textAlign: 'left', fontWeight: 600 }}>{label}</th>
-                        <td style={{ border: '1px solid #94a3b8', padding: '6px 8px', textAlign: 'right', fontWeight: 700 }}>{value}</td>
+                        <th style={{ border: '1px solid #94a3b8', padding: '6px 8px', textAlign: 'left', verticalAlign: 'top', fontWeight: 600, overflowWrap: 'anywhere', wordBreak: 'break-word' }}>{label}</th>
+                        <td style={{ border: '1px solid #94a3b8', padding: '6px 8px', textAlign: 'right', verticalAlign: 'top', fontWeight: 700, overflowWrap: 'anywhere', wordBreak: 'break-word' }}>{value}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
-                {Object.keys(imageReceipt.log.sizeQuantities || {}).length > 0 && (
+                {receiptLooseSizeQuantities.length > 0 && (
                   <p className="knitting-receipt-note" style={{ margin: '10px 0 0', fontSize: '12px' }}>
                     <strong>Chi tiết theo size:</strong>{' '}
-                    {Object.entries(imageReceipt.log.sizeQuantities || {})
-                      .map(([size, quantity]) => `${size}: ${formatNumber(Number(quantity) || 0)}`)
+                    {receiptLooseSizeQuantities
+                      .map(([size, quantity]) => `${size}: ${formatNumber(quantity)}`)
                       .join(' · ')}
                   </p>
                 )}
