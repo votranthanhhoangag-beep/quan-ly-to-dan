@@ -2739,7 +2739,7 @@ export default function InventoryStockReport() {
           </div>
         </div>
         <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll">
-          <ExcelExportTable ref={stockTableRef} className="min-w-[800px] divide-y divide-gray-200 text-sm" style={{ borderCollapse: 'collapse' }} showExportButton={false}>
+          <ExcelExportTable ref={stockTableRef} className="nxt-stock-table min-w-[800px] divide-y divide-gray-200 text-sm" style={{ borderCollapse: 'collapse', border: '1px solid #94a3b8' }} showExportButton={false}>
             <colgroup>
               <col style={{ width: '10%' }} />
               <col style={{ width: '16%' }} />
