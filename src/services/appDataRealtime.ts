@@ -9,7 +9,7 @@ export interface AppDataStoreChange {
 export function subscribeToAppDataStores(
   userId: string,
   onChange: (change: AppDataStoreChange) => void,
-  onStatus: (status: string) => void
+  onStatus: (status: string, error?: unknown) => void
 ): (() => void) | null {
   const client = supabase;
   if (!client) return null;

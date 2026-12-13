@@ -386,6 +386,12 @@ function AppContent({ initialTab }: { initialTab: string }) {
     const handleSyncStatus = (event: Event) => {
       const detail = (event as CustomEvent<{ status: string; message: string }>).detail;
       if (!detail) return;
+      if (detail.status === 'synced' && detail.message?.includes('Kết nối Realtime Supabase')) {
+        setSyncNotice(current =>
+          current?.message.includes('Kết nối Realtime Supabase') ? null : current
+        );
+        return;
+      }
       if (detail.status !== 'error' && detail.status !== 'offline') return;
       setSyncNotice(detail);
     };

@@ -339,6 +339,25 @@ const normalizeRecordArray = <T,>(value: unknown): T[] => {
   );
 };
 
+// Store events contain full snapshots, so replacing by id also removes records absent from the snapshot.
+const reconcileStoreSnapshotById = (value: unknown[]): unknown[] => {
+  const recordsById = new Map<string, unknown>();
+  const recordsWithoutId: unknown[] = [];
+
+  value.forEach(record => {
+    if (record !== null && typeof record === 'object' && !Array.isArray(record)) {
+      const id = (record as Record<string, unknown>).id;
+      if ((typeof id === 'string' || typeof id === 'number') && String(id).length > 0) {
+        recordsById.set(String(id), record);
+        return;
+      }
+    }
+    recordsWithoutId.push(record);
+  });
+
+  return [...recordsById.values(), ...recordsWithoutId];
+};
+
 const INVESTMENT_ENTRIES_STORAGE_KEY = 'lucbinh_erp_von_dau_tu_v1';
 const INVESTMENT_ENTRIES_PENDING_KEY = `${INVESTMENT_ENTRIES_STORAGE_KEY}_pending`;
 
@@ -624,8 +643,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const voiceNotesSaveTimer = useRef<number | null>(null);
   const flushVoiceNotesSaveRef = useRef<(() => void) | null>(null);
 
-  const applySheetSnapshot = useCallback((sheetName: string, rawValue: unknown[]) => {
+  const applySheetSnapshot = useCallback((sheetName: string, inputValue: unknown[]) => {
     if (!user?.id) return;
+    const rawValue = reconcileStoreSnapshotById(inputValue);
     switch (sheetName) {
       case 'products': {
         const value = sortCategoryItemsAZ(normalizeRecordArray<CategoryItem>(rawValue));
@@ -743,11 +763,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     isBackground = false,
     versionsAtFetchStart?: Map<string, number>
   ) => {
-    snapshots.forEach((value, sheetName) => {
+    snapshots.forEach((snapshot, sheetName) => {
       if (versionsAtFetchStart &&
         realtimeVersions.current.get(sheetName) !== versionsAtFetchStart.get(sheetName)) {
         return;
       }
+      const value = reconcileStoreSnapshotById(snapshot);
       const serialized = JSON.stringify(value);
       if (isBackground && lastFetchedSnapshots.current.get(sheetName) === serialized) {
         return;
@@ -762,6 +783,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let fetchInFlight = false;
     let resyncAfterFetch = false;
     let unsubscribeRealtime: (() => void) | null = null;
+    let reconnectTimer: number | null = null;
+    let realtimeGeneration = 0;
+    let realtimeRetryAttempt = 0;
+    let realtimeConnected = false;
+    let realtimeWasInterrupted = false;
     const userId = user?.id;
 
     async function initData(isBackground = false, isManual = false) {
@@ -808,7 +834,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         failed = true;
         console.error('Lỗi khi tải dữ liệu ban đầu từ Supabase:', e);
         setDataLoadError(e instanceof Error ? e.message : 'Không thể tải dữ liệu từ hệ thống.');
-        if (wasLoaded) {
+        if (wasLoaded && isManual) {
           setIsSystemConfigurationLoaded(true);
           window.dispatchEvent(new CustomEvent('erp:sync-status', {
             detail: { status: 'error', message: 'Không thể làm mới dữ liệu từ Supabase.' }
@@ -834,9 +860,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }));
       }
     }
-    initDataRef.current = initData;
-    if (userId) {
-      unsubscribeRealtime = subscribeToAppDataStores(userId, change => {
+
+    function scheduleRealtimeReconnect(status: string, error?: unknown) {
+      if (!active || reconnectTimer !== null) return;
+
+      const delay = Math.min(1000 * (2 ** realtimeRetryAttempt), 30000);
+      realtimeRetryAttempt = Math.min(realtimeRetryAttempt + 1, 5);
+      realtimeConnected = false;
+      realtimeWasInterrupted = true;
+      realtimeGeneration += 1;
+      const removeChannel = unsubscribeRealtime;
+      unsubscribeRealtime = null;
+      reconnectTimer = window.setTimeout(() => {
+        reconnectTimer = null;
+        if (active && navigator.onLine) connectRealtime();
+      }, delay);
+      removeChannel?.();
+      console.warn(`Supabase Realtime ${status}; retrying in ${delay}ms.`, error);
+    }
+
+    function connectRealtime() {
+      if (!active || !userId || !navigator.onLine || unsubscribeRealtime) return;
+
+      const generation = ++realtimeGeneration;
+      const unsubscribe = subscribeToAppDataStores(userId, change => {
         if (!active) return;
         const sheetName = typeof change.key === 'string' ? change.key : '';
         if (!(APP_DATA_SHEETS as readonly string[]).includes(sheetName)) return;
@@ -856,9 +903,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           sheetName,
           (realtimeVersions.current.get(sheetName) || 0) + 1
         );
-        const serialized = JSON.stringify(value);
+        const reconciledValue = reconcileStoreSnapshotById(value);
+        const serialized = JSON.stringify(reconciledValue);
         lastFetchedSnapshots.current.set(sheetName, serialized);
-        applySheetSnapshot(sheetName, value);
+        applySheetSnapshot(sheetName, reconciledValue);
         setDataLoadError('');
         window.dispatchEvent(new CustomEvent('erp:sync-status', {
           detail: {
@@ -866,23 +914,48 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             message: `Đã đồng bộ ${sheetName} lúc ${new Date().toLocaleTimeString('vi-VN')}`
           }
         }));
-      }, status => {
-        if (!active) return;
+      }, (status, error) => {
+        if (!active || generation !== realtimeGeneration) return;
         if (status === 'SUBSCRIBED') {
+          const wasInterrupted = realtimeWasInterrupted;
+          const recovered = !realtimeConnected;
+          realtimeConnected = true;
+          realtimeRetryAttempt = 0;
+          if (recovered) {
+            window.dispatchEvent(new CustomEvent('erp:sync-status', {
+              detail: {
+                status: 'synced',
+                message: realtimeWasInterrupted
+                  ? 'Kết nối Realtime Supabase đã được khôi phục.'
+                  : 'Kết nối Realtime Supabase đang hoạt động.'
+              }
+            }));
+            realtimeWasInterrupted = false;
+          }
           if (fetchInFlight) {
-            resyncAfterFetch = true;
+            if (!isLoaded.current || wasInterrupted) resyncAfterFetch = true;
           } else {
             void initData(true);
           }
-        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-          const message = `Kết nối Realtime Supabase bị gián đoạn (${status}).`;
-          console.error(message);
-          window.dispatchEvent(new CustomEvent('erp:sync-status', {
-            detail: { status: 'error', message }
-          }));
+        } else if (status === 'CHANNEL_ERROR' || status === 'CLOSED' || status === 'TIMED_OUT') {
+          scheduleRealtimeReconnect(status, error);
         }
       });
+
+      if (generation === realtimeGeneration) unsubscribeRealtime = unsubscribe;
     }
+
+    function ensureRealtimeChannel() {
+      if (!active || !userId) return;
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+      if (!unsubscribeRealtime) connectRealtime();
+    }
+
+    initDataRef.current = initData;
+    connectRealtime();
     void initData();
 
     const intervalId = userId
@@ -890,25 +963,42 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (document.visibilityState === 'visible' && navigator.onLine) void initData(true);
       }, 300000)
       : null;
+    let lastLifecycleSyncAt = 0;
+    const syncAfterLifecycle = () => {
+      if (!navigator.onLine) return;
+      ensureRealtimeChannel();
+      const now = Date.now();
+      if (now - lastLifecycleSyncAt < 1000) return;
+      lastLifecycleSyncAt = now;
+      if (!realtimeConnected && unsubscribeRealtime) return;
+      if (fetchInFlight) {
+        resyncAfterFetch = true;
+      } else {
+        void initData(true);
+      }
+    };
     const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible' && navigator.onLine) void initData(true);
+      if (document.visibilityState === 'visible') syncAfterLifecycle();
     };
-    const handleOnline = () => {
-      if (document.visibilityState === 'visible') void initData(true);
-    };
+    const handleOnline = () => syncAfterLifecycle();
+    const handlePageShow = () => syncAfterLifecycle();
     if (userId) {
       document.addEventListener('visibilitychange', handleVisibilityChange);
       window.addEventListener('online', handleOnline);
+      window.addEventListener('pageshow', handlePageShow);
     }
 
     return () => {
       active = false;
       if (initDataRef.current === initData) initDataRef.current = null;
       if (intervalId !== null) window.clearInterval(intervalId);
+      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+      realtimeGeneration += 1;
       unsubscribeRealtime?.();
       if (userId) {
         document.removeEventListener('visibilitychange', handleVisibilityChange);
         window.removeEventListener('online', handleOnline);
+        window.removeEventListener('pageshow', handlePageShow);
       }
     };
   }, [applyAvailableSnapshots, applySheetSnapshot, user?.id]);
