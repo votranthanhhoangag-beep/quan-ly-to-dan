@@ -51,7 +51,7 @@ const destinations: Array<{ tabId: string; phrases: string[]; label: string }> =
   { tabId: 'inventoryStockReport', phrases: ['bao cao nxt hang dan', 'bao cao nxt'], label: 'Báo cáo NXT hàng đan' },
   { tabId: 'dashboard', phrases: ['trang chu', 'tong quan', 'dashboard'], label: 'Dashboard' },
   { tabId: 'categories', phrases: ['quan ly danh muc', 'danh muc'], label: 'Quản lý danh mục' },
-  { tabId: 'contracts', phrases: ['quan ly hop dong', 'quan ly hd dan', 'hop dong', 'hd dan'], label: 'Quản lý hợp đồng' },
+  { tabId: 'contracts', phrases: ['quan ly hop dong', 'quan ly hd dan', 'hop dong', 'hd dan', 'hd cty', 'hd cong ty', 'hop dong cty'], label: 'Quản Lý HĐ Đan' },
   { tabId: 'inventory', phrases: ['bao cao khung son', 'bao cao ton kho', 'ton kho', 'phieu nhap', 'nhap xuat khung son'], label: 'Báo cáo khung sơn' },
   { tabId: 'exportFrame', phrases: ['nhan hang dan', 'nhan hang tu to dan'], label: 'Nhận hàng đan' },
   { tabId: 'knittingExport', phrases: ['xuat hang dan'], label: 'Xuất hàng đan' },
@@ -87,6 +87,12 @@ const runAllVoiceTasks = (transcript: string): string | Promise<string> => {
       detail: { tabId: destination.tabId, accepted: false }
     });
     window.dispatchEvent(request);
+    if (destination.tabId === 'contracts' &&
+      /(?:tao hd cty|tao hd cong ty|tao hop dong cong ty|hop dong cty|hop dong cong ty|hd cty|hd cong ty)/u.test(normalized)) {
+      return request.detail.accepted
+        ? 'Đã mở Quản Lý HĐ Đan, phần 1. Tạo HĐ CTY.'
+        : 'Tài khoản hiện không có quyền mở Quản Lý HĐ Đan.';
+    }
     return request.detail.accepted
       ? `Đã chuyển đến ${destination.label}.`
       : `Tài khoản hiện không có quyền mở ${destination.label}.`;
@@ -551,7 +557,7 @@ export function GlobalVoiceButton() {
         <span aria-hidden="true">🎙️</span>
         <span>Trợ lý giọng nói · {labels[voice.mode]}</span>
       </button>
-      <details style={{ position: 'relative', fontSize: '11px' }}>
+      <details className="erp-voice-wake-settings" style={{ position: 'relative', fontSize: '11px' }}>
         <summary style={{ cursor: 'pointer', color: '#334155' }}>Từ đánh thức</summary>
         <label style={{ position: 'absolute', right: 0, top: '100%', zIndex: 30, display: 'grid', gap: '5px', width: '190px', padding: '9px', border: '1px solid #cbd5e1', borderRadius: '6px', background: '#fff', boxShadow: '0 4px 10px rgb(15 23 42 / 15%)' }}>
           Cụm từ gọi trợ lý

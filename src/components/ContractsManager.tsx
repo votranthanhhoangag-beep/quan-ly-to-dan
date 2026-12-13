@@ -2405,7 +2405,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
 
       {/* Menu Tabs */}
       {!isWarehouseUser && <div style={{ display: 'flex', gap: '10px', borderBottom: '2px solid #e2e8f0', marginBottom: '20px', paddingBottom: '10px', flexWrap: 'wrap' }}>
-        <button type="button" onClick={() => { resetForm(); setActiveTab('PARENT'); }} style={{ padding: '8px 16px', fontWeight: 'bold', fontSize: '13px', borderRadius: '6px', border: 'none', cursor: 'pointer', backgroundColor: activeTab === 'PARENT' ? '#2563eb' : '#f1f5f9', color: activeTab === 'PARENT' ? '#ffffff' : '#475569' }}>
+        <button type="button" data-voice-active={activeTab === 'PARENT'} onClick={() => { resetForm(); setActiveTab('PARENT'); }} style={{ padding: '8px 16px', fontWeight: 'bold', fontSize: '13px', borderRadius: '6px', border: 'none', cursor: 'pointer', backgroundColor: activeTab === 'PARENT' ? '#2563eb' : '#f1f5f9', color: activeTab === 'PARENT' ? '#ffffff' : '#475569' }}>
           🏢 1. Tạo HĐ CTY
         </button>
         <button type="button" onClick={() => { resetForm(); setActiveTab('SUB'); }} style={{ padding: '8px 16px', fontWeight: 'bold', fontSize: '13px', borderRadius: '6px', border: 'none', cursor: 'pointer', backgroundColor: activeTab === 'SUB' ? '#7c3aed' : '#f1f5f9', color: activeTab === 'SUB' ? '#ffffff' : '#475569' }}>

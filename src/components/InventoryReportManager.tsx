@@ -310,7 +310,6 @@ export default function InventoryManager({
   const receiptUnitLabel = maxAllowedSizes > 1
     ? 'bộ quy đổi'
     : String(selectedSubContract?.unit || 'Bộ').toLowerCase() === 'cái' ? 'cái' : 'bộ';
-  const companyProductCodes = Array.from(new Set(parentContracts.map((c: any) => c.productCode).filter(Boolean)));
 
   const isCompanyFrameReceipt = useCallback((item: StockTransaction) => {
     if (!item || typeof item !== 'object') return false;
@@ -345,6 +344,26 @@ export default function InventoryManager({
     if (hasCompanyReference) return true;
     return type === 'NK' || type === 'NHAP' || slip.startsWith('NK');
   }, [parentContracts, subContracts]);
+
+  const getContractFrameLogs = (contract: any) => {
+    const contractNoKey = String(contract.contractNo || '').trim().toLowerCase();
+    const codeKey = String(contract.productCode || '').trim().toLowerCase();
+    return masterLogs
+      .filter((log: any) => {
+        if (!isCompanyFrameReceipt(log)) return false;
+        const logContractNo = String(log.contractNo || '').trim().toLowerCase();
+        if (logContractNo) return logContractNo === contractNoKey;
+        const matchingContracts = parentContracts.filter(
+          (parent: any) => String(parent.productCode || '').trim().toLowerCase() === codeKey
+        );
+        return matchingContracts.length === 1 &&
+          String(log.productCode || '').trim().toLowerCase() === codeKey;
+      })
+      .sort((a: any, b: any) =>
+        String(a.date || '').localeCompare(String(b.date || '')) ||
+        String(a.slipNo || '').localeCompare(String(b.slipNo || ''))
+      );
+  };
 
   // TÌM HỢP ĐỒNG ĐỂ TÍNH SỐ LƯỢNG CÒN LẠI
   const matchedContract = transType === 'NK_KHUNG' && !isSupplementalFrameReceipt
@@ -552,7 +571,18 @@ export default function InventoryManager({
     setSelectedProductCode(code);
     if (!code.trim()) return;
 
-    const matched = parentContracts.find((c: any) => String(c.productCode || '').trim().toLowerCase() === code.trim().toLowerCase());
+    const matchingContracts = parentContracts.filter((contract: any) =>
+      String(contract.productCode || '').trim().toLowerCase() === code.trim().toLowerCase()
+    );
+    const contractNoKey = contractNo.trim().toLowerCase();
+    const matched = matchingContracts.find((contract: any) =>
+      contractNoKey && String(contract.contractNo || '').trim().toLowerCase() === contractNoKey
+    ) || matchingContracts.find((contract: any) => {
+      const received = getContractFrameLogs(contract)
+        .reduce((sum: number, log: StockTransaction) =>
+          sum + getReceiptContractQuantity(log, contract), 0);
+      return (Number(contract.quantity) || 0) - received > 1e-8;
+    }) || matchingContracts[0];
     
     if (matched) {
       setProductName(matched.productName || '');
@@ -854,26 +884,6 @@ const handleSaveTransaction = (e: React.FormEvent) => {
   const countKhungSon = managedReceiptLogs.filter(isKhungItem).length;
   const countNK = managedReceiptLogs.filter(isNKItem).length;
 
-  const getContractFrameLogs = (contract: any) => {
-    const contractNoKey = String(contract.contractNo || '').trim().toLowerCase();
-    const codeKey = String(contract.productCode || '').trim().toLowerCase();
-    return masterLogs
-      .filter((log: any) => {
-        if (!isCompanyFrameReceipt(log)) return false;
-        const logContractNo = String(log.contractNo || '').trim().toLowerCase();
-        if (logContractNo) return logContractNo === contractNoKey;
-        const matchingContracts = parentContracts.filter(
-          (parent: any) => String(parent.productCode || '').trim().toLowerCase() === codeKey
-        );
-        return matchingContracts.length === 1 &&
-          String(log.productCode || '').trim().toLowerCase() === codeKey;
-      })
-      .sort((a: any, b: any) =>
-        String(a.date || '').localeCompare(String(b.date || '')) ||
-        String(a.slipNo || '').localeCompare(String(b.slipNo || ''))
-      );
-  };
-
   const getSubContractForReceipt = (item: StockTransaction) => subContracts.find((contract: any) =>
     (item.sourceContractId && String(contract.id) === String(item.sourceContractId)) ||
     (
@@ -1026,6 +1036,14 @@ const handleSaveTransaction = (e: React.FormEvent) => {
     };
   });
   const incompleteFrameContracts = frameContractProgress.filter(progress => progress.remainingQty > 0);
+  const companyProductCodes = Array.from(new Set(
+    incompleteFrameContracts
+      .filter(progress => progress.remainingQty > 1e-8 &&
+        (!contractNo.trim() ||
+          String(progress.contract.contractNo || '').trim().toLowerCase() === contractNo.trim().toLowerCase()))
+      .map(progress => String(progress.contract.productCode || '').trim())
+      .filter(Boolean)
+  ));
   const selectedContractReceiptCount = matchedContract ? getContractFrameLogs(matchedContract).length : 0;
 
   const startSupplementalFrameReceipt = (contract: any) => {

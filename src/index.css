@@ -1185,7 +1185,35 @@ main textarea {
       flex: 1 1 auto;
       max-width: 100%;
       flex-wrap: wrap;
+      gap: 0.5rem;
+      min-width: 0;
       overflow-wrap: break-word;
+    }
+
+    .erp-voice-wake-settings {
+      display: flex;
+      flex: 1 1 100%;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      width: 100%;
+      min-width: 0;
+    }
+
+    .erp-voice-wake-settings > label {
+      position: static !important;
+      flex: 1 1 100%;
+      width: 100% !important;
+      max-width: 100%;
+      min-width: 0;
+      box-sizing: border-box;
+      overflow-wrap: anywhere;
+    }
+
+    .erp-voice-wake-settings input {
+      width: 100%;
+      max-width: 100%;
+      min-width: 0;
+      box-sizing: border-box;
     }
 
     .erp-voice-button span:last-child {

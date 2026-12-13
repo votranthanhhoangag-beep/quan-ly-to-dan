@@ -63,12 +63,17 @@ const getFieldLabels = (field: AutoVoiceField['element']): string[] => {
     field.getAttribute('name') || ''
   ];
 
-  const parent = field.parentElement;
-  if (parent) {
+  let parent = field.parentElement;
+  for (let depth = 0; parent && depth < 4; depth += 1, parent = parent.parentElement) {
     const controls = parent.querySelectorAll('input, select, textarea');
     if (controls.length === 1) {
-      labels.push(...Array.from(parent.querySelectorAll<HTMLElement>('label, span, small, legend, p'))
-        .map(element => element.textContent || ''));
+      const nearbyLabels = Array.from(parent.querySelectorAll<HTMLElement>('label, span, small, legend, p'))
+        .map(element => element.textContent || '')
+        .filter(Boolean);
+      if (nearbyLabels.length) {
+        labels.push(...nearbyLabels);
+        break;
+      }
     }
   }
 
@@ -84,6 +89,14 @@ const isVisibleInViewport = (element: HTMLElement) => {
     style.opacity !== '0' && !element.closest('[aria-hidden="true"], [inert]') &&
     bounds.width > 0 && bounds.height > 0 && bounds.bottom > 0 &&
     bounds.right > 0 && bounds.top < window.innerHeight && bounds.left < window.innerWidth;
+};
+
+const isRenderedField = (element: HTMLElement) => {
+  const style = window.getComputedStyle(element);
+  const bounds = element.getBoundingClientRect();
+  return style.display !== 'none' && style.visibility !== 'hidden' &&
+    style.opacity !== '0' && !element.closest('[aria-hidden="true"], [inert]') &&
+    bounds.width > 0 && bounds.height > 0 && element.getClientRects().length > 0;
 };
 
 const getAliases = (label: string) => {
@@ -102,12 +115,14 @@ export const scanVisibleVoiceFields = (): AutoVoiceField[] => {
   const dialogs = Array.from(document.querySelectorAll<HTMLElement>(
     'dialog[open], [role="dialog"], [aria-modal="true"]'
   )).filter(isVisibleInViewport);
-  const root: ParentNode = dialogs[dialogs.length - 1] || document;
-  return Array.from(root.querySelectorAll<AutoVoiceField['element']>('input, select, textarea'))
+  const root: ParentNode = dialogs[dialogs.length - 1] ||
+    document.querySelector('main.erp-main') ||
+    document;
+  const fields: AutoVoiceField[] = Array.from(root.querySelectorAll<AutoVoiceField['element']>('input, select, textarea'))
     .flatMap(element => {
       if (element.hasAttribute('data-voice-ignore') || element.disabled ||
         ('readOnly' in element && element.readOnly) ||
-        !isVisibleInViewport(element)) return [];
+        !isRenderedField(element)) return [];
       if (element instanceof HTMLInputElement &&
         ['hidden', 'button', 'submit', 'reset', 'image', 'file', 'checkbox', 'radio'].includes(element.type)) {
         return [];
@@ -138,6 +153,11 @@ export const scanVisibleVoiceFields = (): AutoVoiceField[] => {
 
       return [{ element, label, kind, aliases: Array.from(new Set(labels.flatMap(getAliases))) }];
     });
+  return fields.sort((first, second) => {
+    const firstBounds = first.element.getBoundingClientRect();
+    const secondBounds = second.element.getBoundingClientRect();
+    return firstBounds.top - secondBounds.top || firstBounds.left - secondBounds.left;
+  });
 };
 
 export const scanVisibleVoiceTabs = (): AutoVoiceTab[] => {
@@ -288,13 +308,14 @@ const findNamedField = (normalizedCommand: string, rawCommand: string, fields: A
 };
 
 const navigationCommand = (command: string) => {
-  if (/^(?:o )?(?:tiep theo|sau|ke tiep)$/u.test(command)) return 'next';
+  if (/^(?:(?:o )?(?:tiep theo|sau|ke tiep)|chuyen(?: sang| qua| toi| den)? o(?: tiep theo| ke tiep)?|sang o tiep theo)$/u.test(command)) return 'next';
   if (/^(?:o )?(?:truoc|phia truoc)$/u.test(command)) return 'previous';
+  if (/^(?:chuyen(?: sang| qua| toi| den)? o truoc|sang o truoc)$/u.test(command)) return 'previous';
   return null;
 };
 
 const tabNameAliases: Array<{ label: string; aliases: string[] }> = [
-  { label: 'tao hd cty', aliases: ['tao hd cong ty', 'tao hop dong cong ty', 'hop dong cong ty'] },
+  { label: 'tao hd cty', aliases: ['hd cty', 'hd cong ty', 'hop dong cty', 'tao hd cong ty', 'tao hop dong cong ty', 'hop dong cong ty'] },
   { label: 'tao hd to dan', aliases: ['tao hop dong to dan', 'hop dong to dan'] },
   { label: 'phu luc gia', aliases: ['phu luc gia sl', 'phu luc gia va so luong'] },
   { label: 'quan ly khung', aliases: ['quan ly khung to dan', 'khung to dan'] },
@@ -311,9 +332,10 @@ const tabAliases = (label: string) => {
 };
 
 const processTabVoiceCommand = (command: string): LocalVoiceResult | null => {
-  const commandPrefix = /^(?:(?:chuyen sang|chuyen qua|chuyen toi|qua|mo|chon|xem)\s+)/u;
+  const commandPrefix = /^(?:(?:chuyen sang|chuyen qua|chuyen toi|qua|mo|vao|chon|xem)\s+)/u;
   const hasActionPrefix = commandPrefix.test(command);
-  if (!hasActionPrefix && !/^tab\s/u.test(command)) return null;
+  const directCompanyTabCommand = /^(?:hd cty|hd cong ty|hop dong cty|hop dong cong ty|tao hd cty|tao hd cong ty|tao hop dong cong ty)$/u.test(command);
+  if (!hasActionPrefix && !/^tab\s/u.test(command) && !directCompanyTabCommand) return null;
   const prefixRemoved = command.replace(commandPrefix, '');
   const numericMatch = /^(?:tab\s+)?(?:so\s+)?(\d+)$/u.exec(prefixRemoved);
   const tabs = scanVisibleVoiceTabs();
@@ -328,7 +350,8 @@ const processTabVoiceCommand = (command: string): LocalVoiceResult | null => {
       group.some(tab => tab.index === index));
     const activeGroups = availableGroups.filter(group => group.some(tab =>
       tab.element.getAttribute('aria-selected') === 'true' ||
-      tab.element.getAttribute('aria-pressed') === 'true'));
+      tab.element.getAttribute('aria-pressed') === 'true' ||
+      tab.element.getAttribute('data-voice-active') === 'true'));
     const candidateGroups = activeGroups.length ? activeGroups : availableGroups;
     if (candidateGroups.length !== 1) {
       return {
@@ -360,6 +383,11 @@ const processTabVoiceCommand = (command: string): LocalVoiceResult | null => {
 
   const tab = matches[0];
   const commandKey = `${tab.group.textContent || ''}:${tab.index}:${tab.label}`;
+  if (tab.element.getAttribute('aria-pressed') === 'true' ||
+    tab.element.getAttribute('aria-selected') === 'true' ||
+    tab.element.getAttribute('data-voice-active') === 'true') {
+    return { handled: true, message: `Đang ở ${tab.label}.` };
+  }
   const now = Date.now();
   if (commandKey === lastTabCommandKey && now - lastTabCommandAt < 1200) {
     return { handled: true, message: `Đã chuyển sang ${tab.label}.` };
@@ -415,16 +443,78 @@ const clearFieldCommand = (command: string, rawCommand: string, fields: AutoVoic
   return { handled: true, message: `Đã xóa nội dung ${field.label} — chờ lệnh tiếp theo.` };
 };
 
+const focusFieldCommand = (command: string, fields: AutoVoiceField[]): LocalVoiceResult | null => {
+  const match = /^(?:(?:chon|focus)\s+(?:(?:o|truong)\s+)?|(?:di den|chuyen den|chuyen toi|toi|den|vao|nhay toi)\s+(?:o|truong)\s+|chuyen(?: sang)?\s+(?:o|truong)\s+)(?:(?:thu|so)\s+)?(.+)$/u.exec(command);
+  if (!match) return null;
+
+  const explicitFieldTarget = /^(?:(?:chon|focus)\s+(?:o|truong)\s+|(?:di den|chuyen den|chuyen toi|toi|den|vao|nhay toi)\s+(?:o|truong)\s+|chuyen(?: sang)?\s+(?:o|truong)\s+)/u.test(command);
+  const target = match[1].trim();
+  const ordinal = /^\d+$/u.test(target) ? Number(target) : parseVietnameseNumber(target);
+  if (ordinal !== undefined && Number.isInteger(ordinal) && ordinal > 0) {
+    const index = ordinal - 1;
+    const field = fields[index];
+    if (!field) {
+      return { handled: true, message: `Không tìm thấy ô số ${index + 1} đang hiển thị.` };
+    }
+    focusField(field);
+    return { handled: true, message: `Đã chọn ô ${index + 1}: ${field.label}.` };
+  }
+
+  const normalizedTarget = normalize(target);
+  const matches = fields.map(field => {
+    const score = Math.max(0, ...field.aliases.map(alias =>
+      alias === normalizedTarget ? 100 :
+        alias.startsWith(normalizedTarget) ? 80 :
+          normalizedTarget.startsWith(alias) ? 60 :
+            alias.includes(normalizedTarget) ? 40 : 0
+    ));
+    return { field, score };
+  }).filter(item => item.score > 0)
+    .sort((first, second) => second.score - first.score);
+  if (!matches.length) {
+    return explicitFieldTarget
+      ? { handled: true, message: `Không tìm thấy ô “${target}” đang hiển thị.` }
+      : null;
+  }
+  if (!explicitFieldTarget && matches[0].score < 100) {
+    return null;
+  }
+  const bestMatches = matches.filter(item => item.score === matches[0].score);
+  if (bestMatches.length !== 1) {
+    return explicitFieldTarget
+      ? { handled: true, message: `Có nhiều ô khớp với “${target}”. Hãy nói rõ tên ô hơn.` }
+      : null;
+  }
+
+  focusField(bestMatches[0].field);
+  return { handled: true, message: `Đã tới ô ${bestMatches[0].field.label}.` };
+};
+
+const isFillReadinessCommand = (command: string) =>
+  /^(?:(?:hay|em|toi|tro ly)\s+)?(?:(?:bat dau|san sang|chuan bi)\s+)?(?:dien|nhap)(?:\s+(?:du lieu|thong tin))?(?:\s+vao(?:\s+o(?:\s+(?:nay|dang chon))?)?)?$/u.test(command);
+
 export const processAutoFieldVoiceCommand = (
   transcript: string,
   fields: AutoVoiceField[]
 ): LocalVoiceResult => {
+  const normalizedTranscript = normalize(transcript);
+  if (isFillReadinessCommand(normalizedTranscript)) {
+    const field = fields.find(item => item.element === document.activeElement) || fields[0];
+    if (!field) {
+      return { handled: true, message: 'Chưa có ô nhập liệu khả dụng. Hãy mở biểu mẫu cần điền.' };
+    }
+    focusField(field);
+    return { handled: true, message: `Tôi sẵn sàng điền vào ô ${field.label}.` };
+  }
+
   const rawCommand = transcript.trim().replace(/^(?:nhập|điền|cập nhật|nhap|dien|cap nhat)\s+/iu, '');
   const command = normalize(rawCommand);
   const clearResult = clearFieldCommand(command, rawCommand, fields);
   if (clearResult) return clearResult;
   const tabResult = processTabVoiceCommand(command);
   if (tabResult) return tabResult;
+  const fieldFocusResult = focusFieldCommand(command, fields);
+  if (fieldFocusResult) return fieldFocusResult;
   const navigation = navigationCommand(command);
   if (navigation) {
     const now = Date.now();
@@ -455,14 +545,40 @@ export const processAutoFieldVoiceCommand = (
     return { handled: true, message: `Đã chọn dòng ${rowIndex + 1}.` };
   }
 
+  if (/^(?:mo|vao|chon|bam|di den|chuyen|quan ly|bao cao|trang chu|ngung|tam dung|xac nhan|xoa|sua|them|luu|dong|huy|tao)\b/u.test(command)) {
+    return { handled: false };
+  }
+
   const assignment = findNamedField(command, rawCommand, fields);
   if (!assignment) {
     const activeField = fields.find(field => field.element === document.activeElement);
-    if (!activeField || !['text', 'search-dropdown'].includes(activeField.kind) ||
-      /^(?:mo|chon|bam|di den|chuyen den|quan ly|bao cao|trang chu|ngung|tam dung|xac nhan|xoa|sua|them|luu|dong|huy)\b/u.test(command)) {
+    if (!activeField) return { handled: false };
+    const value = cleanSpokenText(rawCommand);
+    if (activeField.kind === 'number') {
+      const parsed = parseNumberValue(activeField, value);
+      return parsed === undefined
+        ? { handled: true, message: `Nghe chưa rõ — giá trị không hợp lệ cho ${activeField.label}, giữ nguyên và chờ lệnh tiếp theo.` }
+        : applyTextValue(activeField, String(parsed));
+    }
+    if (activeField.kind === 'search-dropdown' && activeField.element instanceof HTMLSelectElement) {
+      const matches = Array.from(activeField.element.options).filter(option =>
+        normalize(option.textContent || option.value).includes(normalize(value))
+      );
+      if (matches.length !== 1) {
+        return {
+          handled: true,
+          message: matches.length
+            ? `Có nhiều lựa chọn phù hợp với “${value}” trong “${activeField.label}”.`
+            : `Không tìm thấy lựa chọn “${value}” trong danh sách “${activeField.label}”.`
+        };
+      }
+      activeField.element.value = matches[0].value;
+      activeField.element.dispatchEvent(new Event('change', { bubbles: true }));
+      return { handled: true, message: `Đã chọn “${matches[0].textContent?.trim() || value}”.` };
+    }
+    if (!['text', 'search-dropdown'].includes(activeField.kind)) {
       return { handled: false };
     }
-    const value = cleanSpokenText(rawCommand);
     if (!value || !hasRecognizableText(value)) {
       return {
         handled: true,

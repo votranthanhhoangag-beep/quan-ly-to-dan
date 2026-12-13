@@ -1299,10 +1299,34 @@ export default function FrameExportManager() {
                 .knitting-receipt-actions { display: none !important; }
                 @page { size: A4 portrait; margin: 0; }
               }
+              #knitting-receipt-print-area,
+              #knitting-receipt-print-area * {
+                box-sizing: border-box;
+                min-width: 0;
+              }
+              .knitting-receipt-field,
+              .knitting-receipt-financials th,
+              .knitting-receipt-financials td,
+              .knitting-receipt-note {
+                overflow-wrap: anywhere;
+                word-break: break-word;
+              }
+              .knitting-receipt-financials {
+                width: 100%;
+                table-layout: fixed;
+              }
               @media screen and (max-width: 600px) {
                 .knitting-receipt-dialog { align-items: flex-start !important; overflow-y: auto !important; padding: 8px !important; }
-                .knitting-receipt-paper { max-height: calc(100vh - 16px) !important; max-height: calc(100dvh - 16px) !important; padding: 18px 14px !important; }
+                .knitting-receipt-paper { width: 100% !important; max-width: 100% !important; max-height: calc(100vh - 16px) !important; max-height: calc(100dvh - 16px) !important; padding: 10px !important; }
+                #knitting-receipt-print-area { padding: 10px 8px !important; }
                 .knitting-receipt-info { grid-template-columns: 1fr !important; }
+                .knitting-receipt-header { padding-bottom: 8px !important; margin-bottom: 10px !important; }
+                .knitting-receipt-title { font-size: 17px !important; letter-spacing: 0 !important; }
+                .knitting-receipt-info { gap: 5px 10px !important; margin-bottom: 10px !important; }
+                .knitting-receipt-financials { font-size: 12px !important; }
+                .knitting-receipt-financials th,
+                .knitting-receipt-financials td { padding: 5px 6px !important; }
+                .knitting-receipt-note { margin-top: 8px !important; }
                 .knitting-receipt-actions { justify-content: stretch !important; }
                 .knitting-receipt-actions button { flex: 1 1 100%; }
               }
@@ -1310,29 +1334,29 @@ export default function FrameExportManager() {
             <section
               className="knitting-receipt-paper"
               onClick={event => event.stopPropagation()}
-              style={{ width: 'min(820px, 96vw)', maxHeight: 'calc(100vh - 40px)', overflowY: 'auto', backgroundColor: '#fff', padding: '24px 28px', borderRadius: '8px', boxShadow: '0 20px 50px rgba(15, 23, 42, .3)', color: '#172033', boxSizing: 'border-box' }}
+              style={{ width: 'min(820px, 100%)', maxHeight: 'calc(100vh - 40px)', overflowY: 'auto', backgroundColor: '#fff', padding: '16px 20px', borderRadius: '8px', boxShadow: '0 20px 50px rgba(15, 23, 42, .3)', color: '#172033', boxSizing: 'border-box' }}
             >
               <div
                 ref={imageReceiptRef}
                 id="knitting-receipt-print-area"
-                style={{ width: '100%', padding: '24px 16px', color: '#0f172a', backgroundColor: '#fff', fontFamily: 'Arial, sans-serif', boxSizing: 'border-box' }}
+                style={{ width: '100%', padding: '12px', color: '#0f172a', backgroundColor: '#fff', fontFamily: 'Arial, sans-serif', boxSizing: 'border-box' }}
               >
-                <header style={{ textAlign: 'center', borderBottom: '2px solid #0f172a', paddingBottom: '14px', marginBottom: '18px' }}>
-                  <div style={{ fontSize: '16px', fontWeight: 800, letterSpacing: '1px' }}>LỤC BÌNH CRAFTS</div>
-                  <h2 style={{ margin: '8px 0 4px', fontSize: '20px' }}>PHIẾU ĐỐI SOÁT NHẬN HÀNG ĐAN</h2>
+                <header className="knitting-receipt-header" style={{ textAlign: 'center', borderBottom: '2px solid #0f172a', paddingBottom: '10px', marginBottom: '12px' }}>
+                  <div style={{ fontSize: '15px', fontWeight: 800, letterSpacing: '1px' }}>LỤC BÌNH CRAFTS</div>
+                  <h2 className="knitting-receipt-title" style={{ margin: '6px 0 4px', fontSize: '19px' }}>PHIẾU ĐỐI SOÁT NHẬN HÀNG ĐAN</h2>
                   <div style={{ fontSize: '13px' }}>Ngày nhận: {imageReceipt.log.receivedDate}</div>
                 </header>
-                <section className="knitting-receipt-info" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '9px 24px', fontSize: '13px', marginBottom: '18px' }}>
-                  <div><strong>Tổ đan:</strong> {imageReceipt.contract.craftGroupLeader || '—'}</div>
-                  <div><strong>Hợp đồng:</strong> {imageReceipt.contract.contractNo || '—'}</div>
-                  <div><strong>Mã hàng:</strong> {imageReceipt.contract.productCode || '—'}</div>
-                  <div><strong>Tên hàng:</strong> {getProductName(imageReceipt.contract) || '—'}</div>
-                  <div><strong>Số lượng nhận đợt này:</strong> {formatNumber(imageReceipt.log.quantity)} {getContractUnit(imageReceipt.contract).toLowerCase()}</div>
-                  <div><strong>Lũy kế nhận / tổng giao khoán:</strong> {formatNumber(getReceivedQuantity(imageReceipt.contract))} / {formatNumber(receiptSummary.totalQuantity)} = {receiptSummary.totalQuantity > 0 ? `${Math.min(100, Math.round(getReceivedQuantity(imageReceipt.contract) / receiptSummary.totalQuantity * 100))}%` : '—'} {getContractUnit(imageReceipt.contract).toLowerCase()}</div>
-                  <div><strong>Đơn giá:</strong> {formatCurrency(Number(imageReceipt.contract.unitPrice) || 0)} / {getContractUnit(imageReceipt.contract).toLowerCase()}</div>
-                  <div><strong>Đã phát khung:</strong> {formatNumber(getIssuedQuantity(imageReceipt.contract))} {getContractUnit(imageReceipt.contract).toLowerCase()}</div>
+                <section className="knitting-receipt-info" style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '6px 14px', fontSize: '12px', marginBottom: '12px' }}>
+                  <div className="knitting-receipt-field"><strong>Tổ đan:</strong> {imageReceipt.contract.craftGroupLeader || '—'}</div>
+                  <div className="knitting-receipt-field"><strong>Hợp đồng:</strong> {imageReceipt.contract.contractNo || '—'}</div>
+                  <div className="knitting-receipt-field"><strong>Mã hàng:</strong> {imageReceipt.contract.productCode || '—'}</div>
+                  <div className="knitting-receipt-field"><strong>Tên hàng:</strong> {getProductName(imageReceipt.contract) || '—'}</div>
+                  <div className="knitting-receipt-field"><strong>Số lượng nhận đợt này:</strong> {formatNumber(imageReceipt.log.quantity)} {getContractUnit(imageReceipt.contract).toLowerCase()}</div>
+                  <div className="knitting-receipt-field"><strong>Lũy kế nhận / tổng giao khoán:</strong> {formatNumber(getReceivedQuantity(imageReceipt.contract))} / {formatNumber(receiptSummary.totalQuantity)} = {receiptSummary.totalQuantity > 0 ? `${Math.min(100, Math.round(getReceivedQuantity(imageReceipt.contract) / receiptSummary.totalQuantity * 100))}%` : '—'} {getContractUnit(imageReceipt.contract).toLowerCase()}</div>
+                  <div className="knitting-receipt-field"><strong>Đơn giá:</strong> {formatCurrency(Number(imageReceipt.contract.unitPrice) || 0)} / {getContractUnit(imageReceipt.contract).toLowerCase()}</div>
+                  <div className="knitting-receipt-field"><strong>Đã phát khung:</strong> {formatNumber(getIssuedQuantity(imageReceipt.contract))} {getContractUnit(imageReceipt.contract).toLowerCase()}</div>
                 </section>
-                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
+                <table className="knitting-receipt-financials" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px' }}>
                   <tbody>
                     {[
                       ['Tiền công đợt này', formatCurrency(imageReceipt.log.amount)],
@@ -1345,21 +1369,21 @@ export default function FrameExportManager() {
                       ...(receiptSummary.debtDueDate ? [['Hạn trả nợ', receiptSummary.debtDueDate]] : [])
                     ].map(([label, value]) => (
                       <tr key={label}>
-                        <th style={{ width: '58%', border: '1px solid #94a3b8', padding: '8px 10px', textAlign: 'left', fontWeight: 600 }}>{label}</th>
-                        <td style={{ border: '1px solid #94a3b8', padding: '8px 10px', textAlign: 'right', fontWeight: 700 }}>{value}</td>
+                        <th style={{ width: '58%', border: '1px solid #94a3b8', padding: '6px 8px', textAlign: 'left', fontWeight: 600 }}>{label}</th>
+                        <td style={{ border: '1px solid #94a3b8', padding: '6px 8px', textAlign: 'right', fontWeight: 700 }}>{value}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
                 {Object.keys(imageReceipt.log.sizeQuantities || {}).length > 0 && (
-                  <p style={{ margin: '14px 0 0', fontSize: '13px' }}>
+                  <p className="knitting-receipt-note" style={{ margin: '10px 0 0', fontSize: '12px' }}>
                     <strong>Chi tiết theo size:</strong>{' '}
                     {Object.entries(imageReceipt.log.sizeQuantities || {})
                       .map(([size, quantity]) => `${size}: ${formatNumber(Number(quantity) || 0)}`)
                       .join(' · ')}
                   </p>
                 )}
-                {imageReceipt.log.note && <p style={{ margin: '12px 0 0', fontSize: '13px' }}><strong>Ghi chú:</strong> {imageReceipt.log.note}</p>}
+                {imageReceipt.log.note && <p className="knitting-receipt-note" style={{ margin: '8px 0 0', fontSize: '12px' }}><strong>Ghi chú:</strong> {imageReceipt.log.note}</p>}
               </div>
               <div className="knitting-receipt-actions" style={{ display: 'flex', justifyContent: 'flex-end', gap: '9px', flexWrap: 'wrap', marginTop: '18px', paddingTop: '14px', borderTop: '1px solid #e2e8f0' }}>
                 <button type="button" onClick={() => void handleShareReceiptImage()} disabled={isProcessingReceiptImage} style={{ padding: '9px 14px', backgroundColor: isProcessingReceiptImage ? '#94a3b8' : '#2563eb', color: '#fff', fontWeight: 700, border: 0, borderRadius: '6px', cursor: isProcessingReceiptImage ? 'wait' : 'pointer' }}>

@@ -1,8 +1,9 @@
-import React, { createContext, useCallback, useContext, useMemo, useState, useEffect, useRef } from 'react';
+import React, { createContext, useCallback, useContext, useMemo, useState, useEffect, useLayoutEffect, useRef } from 'react';
 import {
   fetchDataStores,
   saveDataStore
 } from '../services/supabaseDataService';
+import { subscribeToAppDataStores } from '../services/appDataRealtime';
 import { useAuth, type Permission } from './AuthContext';
 import { logAction } from '../services/auditLog';
 import { getKnittingDeadlineFromFirstFrameReceipt } from '../utils/knittingDeadline';
@@ -383,6 +384,7 @@ const APP_DATA_SHEETS = [
   'depositSlips',
   'contracts',
   'investmentEntries',
+  'voiceNotes',
   'knittingExportSlips',
   'defectiveGoodsImportSlips',
   'systemConfig',
@@ -616,7 +618,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const persistenceEffectsMounted = useRef(false);
   const suppressedSaveSnapshots = useRef(new Map<string, unknown>());
   const lastFetchedSnapshots = useRef(new Map<string, string>());
+  const realtimeVersions = useRef(new Map<string, number>());
   const initDataRef = useRef<((isBackground?: boolean, isManual?: boolean) => Promise<void>) | null>(null);
+  const pendingVoiceNotesSnapshot = useRef<VoiceNote[] | null>(null);
+  const voiceNotesSaveTimer = useRef<number | null>(null);
+  const flushVoiceNotesSaveRef = useRef<(() => void) | null>(null);
 
   const applySheetSnapshot = useCallback((sheetName: string, rawValue: unknown[]) => {
     if (!user?.id) return;
@@ -699,6 +705,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setInvestmentEntries(value);
         break;
       }
+      case 'voiceNotes': {
+        const value = normalizeRecordArray<VoiceNote>(rawValue);
+        suppressedSaveSnapshots.current.set(sheetName, value);
+        setVoiceNotes(value);
+        break;
+      }
       case 'knittingExportSlips': {
         const value = normalizeRecordArray<KnittingExportSlip>(rawValue);
         suppressedSaveSnapshots.current.set(sheetName, value);
@@ -726,8 +738,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [user?.id]);
 
-  const applyAvailableSnapshots = useCallback((snapshots: Map<string, unknown[]>, isBackground = false) => {
+  const applyAvailableSnapshots = useCallback((
+    snapshots: Map<string, unknown[]>,
+    isBackground = false,
+    versionsAtFetchStart?: Map<string, number>
+  ) => {
     snapshots.forEach((value, sheetName) => {
+      if (versionsAtFetchStart &&
+        realtimeVersions.current.get(sheetName) !== versionsAtFetchStart.get(sheetName)) {
+        return;
+      }
       const serialized = JSON.stringify(value);
       if (isBackground && lastFetchedSnapshots.current.get(sheetName) === serialized) {
         return;
@@ -740,11 +760,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     let active = true;
     let fetchInFlight = false;
+    let resyncAfterFetch = false;
+    let unsubscribeRealtime: (() => void) | null = null;
     const userId = user?.id;
 
     async function initData(isBackground = false, isManual = false) {
       if (fetchInFlight) return;
       fetchInFlight = true;
+      flushVoiceNotesSaveRef.current?.();
+      const versionsAtFetchStart = new Map(realtimeVersions.current);
       const wasLoaded = isLoaded.current && loadedUserId.current === userId;
       setIsRefreshing(true);
       if (!isBackground) {
@@ -777,7 +801,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       try {
         const snapshots = await fetchDataStores(APP_DATA_SHEETS);
         if (!active) return;
-        applyAvailableSnapshots(snapshots, isBackground);
+        applyAvailableSnapshots(snapshots, isBackground, versionsAtFetchStart);
         setDataLoadError('');
       } catch (e) {
         if (!active) return;
@@ -793,6 +817,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       } finally {
         fetchInFlight = false;
         if (active) setIsRefreshing(false);
+        if (active && resyncAfterFetch) {
+          resyncAfterFetch = false;
+          void initData(true);
+        }
       }
 
       if (!active || failed) return;
@@ -807,6 +835,54 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     }
     initDataRef.current = initData;
+    if (userId) {
+      unsubscribeRealtime = subscribeToAppDataStores(userId, change => {
+        if (!active) return;
+        const sheetName = typeof change.key === 'string' ? change.key : '';
+        if (!(APP_DATA_SHEETS as readonly string[]).includes(sheetName)) return;
+
+        const value = change.eventType === 'DELETE' ? [] : change.data;
+        if (!Array.isArray(value)) {
+          const message = `Dữ liệu Realtime Supabase (${sheetName}) không đúng định dạng mảng.`;
+          console.error(message, change);
+          setDataLoadError(message);
+          window.dispatchEvent(new CustomEvent('erp:sync-status', {
+            detail: { status: 'error', message }
+          }));
+          return;
+        }
+
+        realtimeVersions.current.set(
+          sheetName,
+          (realtimeVersions.current.get(sheetName) || 0) + 1
+        );
+        const serialized = JSON.stringify(value);
+        lastFetchedSnapshots.current.set(sheetName, serialized);
+        applySheetSnapshot(sheetName, value);
+        setDataLoadError('');
+        window.dispatchEvent(new CustomEvent('erp:sync-status', {
+          detail: {
+            status: 'synced',
+            message: `Đã đồng bộ ${sheetName} lúc ${new Date().toLocaleTimeString('vi-VN')}`
+          }
+        }));
+      }, status => {
+        if (!active) return;
+        if (status === 'SUBSCRIBED') {
+          if (fetchInFlight) {
+            resyncAfterFetch = true;
+          } else {
+            void initData(true);
+          }
+        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          const message = `Kết nối Realtime Supabase bị gián đoạn (${status}).`;
+          console.error(message);
+          window.dispatchEvent(new CustomEvent('erp:sync-status', {
+            detail: { status: 'error', message }
+          }));
+        }
+      });
+    }
     void initData();
 
     const intervalId = userId
@@ -817,15 +893,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible' && navigator.onLine) void initData(true);
     };
-    if (userId) document.addEventListener('visibilitychange', handleVisibilityChange);
+    const handleOnline = () => {
+      if (document.visibilityState === 'visible') void initData(true);
+    };
+    if (userId) {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+      window.addEventListener('online', handleOnline);
+    }
 
     return () => {
       active = false;
       if (initDataRef.current === initData) initDataRef.current = null;
       if (intervalId !== null) window.clearInterval(intervalId);
-      if (userId) document.removeEventListener('visibilitychange', handleVisibilityChange);
+      unsubscribeRealtime?.();
+      if (userId) {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+        window.removeEventListener('online', handleOnline);
+      }
     };
-  }, [applyAvailableSnapshots, user?.id]);
+  }, [applyAvailableSnapshots, applySheetSnapshot, user?.id]);
 
   const reloadData = useCallback(() => {
     void initDataRef.current?.(false, true);
@@ -837,14 +923,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const persistDirectly = useCallback(async (sheetName: string, value: unknown[]) => {
     if (!userId) return value;
+    const realtimeVersionAtSaveStart = realtimeVersions.current.get(sheetName);
     suppressedSaveSnapshots.current.set(sheetName, value);
     window.dispatchEvent(new CustomEvent('erp:sync-status', {
       detail: { status: 'syncing', message: `Đang lưu ${sheetName} lên Supabase...` }
     }));
     try {
       const remoteValue = await saveDataStore(sheetName, userId, value);
-      applySheetSnapshot(sheetName, remoteValue);
-      lastFetchedSnapshots.current.set(sheetName, JSON.stringify(remoteValue));
+      if (realtimeVersions.current.get(sheetName) === realtimeVersionAtSaveStart) {
+        applySheetSnapshot(sheetName, remoteValue);
+        lastFetchedSnapshots.current.set(sheetName, JSON.stringify(remoteValue));
+      }
       setDataLoadError('');
       window.dispatchEvent(new CustomEvent('erp:sync-status', {
         detail: { status: 'synced', message: `Đã lưu thành công lên Supabase lúc ${new Date().toLocaleTimeString('vi-VN')}` }
@@ -869,11 +958,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [user]);
   const persistDataStoreSnapshot = useCallback((sheetName: string, value: unknown[]) => {
     if (!user?.id) return;
+    const realtimeVersionAtSaveStart = realtimeVersions.current.get(sheetName);
     window.dispatchEvent(new CustomEvent('erp:sync-status', {
       detail: { status: 'syncing', message: `Đang lưu ${sheetName} lên Supabase...` }
     }));
     void saveDataStore(sheetName, user.id, value).then(remoteValue => {
-      applySheetSnapshot(sheetName, remoteValue);
+      if (realtimeVersions.current.get(sheetName) === realtimeVersionAtSaveStart) {
+        applySheetSnapshot(sheetName, remoteValue);
+        lastFetchedSnapshots.current.set(sheetName, JSON.stringify(remoteValue));
+      }
       setDataLoadError('');
       window.dispatchEvent(new CustomEvent('erp:sync-status', {
         detail: { status: 'synced', message: `Đã lưu thành công lên Supabase lúc ${new Date().toLocaleTimeString('vi-VN')}` }
@@ -887,6 +980,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }));
     });
   }, [applySheetSnapshot, user]);
+  const flushVoiceNotesSave = useCallback(() => {
+    if (voiceNotesSaveTimer.current !== null) {
+      window.clearTimeout(voiceNotesSaveTimer.current);
+      voiceNotesSaveTimer.current = null;
+    }
+    const snapshot = pendingVoiceNotesSnapshot.current;
+    pendingVoiceNotesSnapshot.current = null;
+    if (snapshot) persistDataStoreSnapshot('voiceNotes', snapshot);
+  }, [persistDataStoreSnapshot]);
+  useLayoutEffect(() => {
+    flushVoiceNotesSaveRef.current = flushVoiceNotesSave;
+    return () => {
+      if (flushVoiceNotesSaveRef.current === flushVoiceNotesSave) {
+        flushVoiceNotesSaveRef.current = null;
+      }
+    };
+  }, [flushVoiceNotesSave]);
+  const queueVoiceNotesSave = useCallback((snapshot: VoiceNote[]) => {
+    pendingVoiceNotesSnapshot.current = snapshot;
+    if (voiceNotesSaveTimer.current !== null) {
+      window.clearTimeout(voiceNotesSaveTimer.current);
+    }
+    voiceNotesSaveTimer.current = window.setTimeout(flushVoiceNotesSave, 400);
+  }, [flushVoiceNotesSave]);
 
   useEffect(() => { if (shouldPersistSnapshot('products', products)) persistDataStoreSnapshot('products', products); }, [products, shouldPersistSnapshot, persistDataStoreSnapshot]);
   useEffect(() => { if (shouldPersistSnapshot('materials', materials)) persistDataStoreSnapshot('materials', materials); }, [materials, shouldPersistSnapshot, persistDataStoreSnapshot]);
@@ -902,6 +1019,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => { if (shouldPersistSnapshot('mileageLogs', mileageLogs)) persistDataStoreSnapshot('mileageLogs', mileageLogs); }, [mileageLogs, shouldPersistSnapshot, persistDataStoreSnapshot]);
   useEffect(() => { if (shouldPersistSnapshot('depositSlips', depositSlips)) persistDataStoreSnapshot('depositSlips', depositSlips); }, [depositSlips, shouldPersistSnapshot, persistDataStoreSnapshot]);
   useEffect(() => { if (shouldPersistSnapshot('contracts', contracts)) persistDataStoreSnapshot('contracts', contracts); }, [contracts, shouldPersistSnapshot, persistDataStoreSnapshot]);
+  useEffect(() => { if (shouldPersistSnapshot('voiceNotes', voiceNotes)) queueVoiceNotesSave(voiceNotes); }, [voiceNotes, shouldPersistSnapshot, queueVoiceNotesSave]);
   useEffect(() => {
     if (!shouldPersistSnapshot('knittingExportSlips', knittingExportSlips)) return;
     persistDataStoreSnapshot('knittingExportSlips', knittingExportSlips);

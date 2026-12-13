@@ -606,7 +606,7 @@ export default function VoiceNotes() {
       <header style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', padding: '14px 16px', borderBottom: '1px solid #e2e8f0' }}>
         <div>
           <h2 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#1e293b' }}>Ghi chú</h2>
-          <small style={{ display: 'block', marginTop: '3px', color: '#64748b' }}>Lưu trong phiên hiện tại</small>
+          <small style={{ display: 'block', marginTop: '3px', color: '#64748b' }}>Đồng bộ qua Supabase</small>
         </div>
         <button type="button" onClick={closePanel} aria-label="Đóng bảng ghi chú" style={{ display: 'grid', width: '34px', height: '34px', placeItems: 'center', border: '1px solid #cbd5e1', borderRadius: '7px', background: '#fff', color: '#334155', cursor: 'pointer', fontSize: '18px' }}>
           ×
