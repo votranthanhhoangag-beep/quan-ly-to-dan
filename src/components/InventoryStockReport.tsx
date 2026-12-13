@@ -2732,8 +2732,8 @@ export default function InventoryStockReport() {
                 const hasSet = row.sizeCount > 1;
                 const qualifiedCompleteSets = row.endingQualifiedBreakdown.completeSets;
                 const defectiveCompleteSets = row.endingDefectiveBreakdown.completeSets;
-                const qualifiedLoose = row.endingQualifiedBreakdown.looseSizes;
-                const defectiveLoose = row.endingDefectiveBreakdown.looseSizes;
+                const qualifiedLoose = row.outgoingQualifiedBreakdown.looseSizes;
+                const defectiveLoose = row.outgoingDefectiveBreakdown.looseSizes;
                 const getLooseDescription = (looseSizes: Record<string, number>) => Object.entries(looseSizes)
                   .filter(([, count]) => count > 0)
                   .map(([size, count]) => `${formatNumber(count)}c${size.replace('Cái ', '')}`)
