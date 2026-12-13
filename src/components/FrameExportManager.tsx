@@ -537,6 +537,8 @@ export default function FrameExportManager() {
     const { default: html2canvas } = await import('html2canvas');
     const canvas = await html2canvas(printArea, {
       scale: Math.max(2, window.devicePixelRatio || 1),
+      width: printArea.clientWidth,
+      windowWidth: window.innerWidth,
       backgroundColor: '#ffffff',
       logging: false
     });
@@ -1303,6 +1305,23 @@ export default function FrameExportManager() {
               #knitting-receipt-print-area * {
                 box-sizing: border-box;
                 min-width: 0;
+                max-width: 100%;
+              }
+              .knitting-receipt-dialog,
+              .knitting-receipt-paper,
+              #knitting-receipt-print-area {
+                box-sizing: border-box;
+                min-width: 0;
+                max-width: 100%;
+              }
+              .knitting-receipt-paper {
+                width: min(680px, 100%) !important;
+                margin: 0 auto;
+              }
+              #knitting-receipt-print-area {
+                width: 100%;
+                margin: 0 auto;
+                padding: 12px 14px !important;
               }
               .knitting-receipt-field,
               .knitting-receipt-financials th,
@@ -1313,19 +1332,24 @@ export default function FrameExportManager() {
               }
               .knitting-receipt-financials {
                 width: 100%;
+                max-width: 100%;
                 table-layout: fixed;
+              }
+              @media print {
+                .knitting-receipt-paper { width: 100% !important; max-width: none !important; }
+                #knitting-receipt-print-area { max-width: none !important; }
               }
               @media screen and (max-width: 600px) {
                 .knitting-receipt-dialog { align-items: flex-start !important; overflow-y: auto !important; padding: 8px !important; }
-                .knitting-receipt-paper { width: 100% !important; max-width: 100% !important; max-height: calc(100vh - 16px) !important; max-height: calc(100dvh - 16px) !important; padding: 10px !important; }
-                #knitting-receipt-print-area { padding: 10px 8px !important; }
+                .knitting-receipt-paper { width: 100% !important; max-width: 100% !important; max-height: calc(100vh - 16px) !important; max-height: calc(100dvh - 16px) !important; padding: 8px !important; }
+                #knitting-receipt-print-area { padding: 10px 12px !important; }
                 .knitting-receipt-info { grid-template-columns: 1fr !important; }
                 .knitting-receipt-header { padding-bottom: 8px !important; margin-bottom: 10px !important; }
                 .knitting-receipt-title { font-size: 17px !important; letter-spacing: 0 !important; }
-                .knitting-receipt-info { gap: 5px 10px !important; margin-bottom: 10px !important; }
-                .knitting-receipt-financials { font-size: 12px !important; }
+                .knitting-receipt-info { gap: 4px 8px !important; margin-bottom: 9px !important; }
+                .knitting-receipt-financials { font-size: 11px !important; }
                 .knitting-receipt-financials th,
-                .knitting-receipt-financials td { padding: 5px 6px !important; }
+                .knitting-receipt-financials td { padding: 4px 5px !important; }
                 .knitting-receipt-note { margin-top: 8px !important; }
                 .knitting-receipt-actions { justify-content: stretch !important; }
                 .knitting-receipt-actions button { flex: 1 1 100%; }
@@ -1334,12 +1358,12 @@ export default function FrameExportManager() {
             <section
               className="knitting-receipt-paper"
               onClick={event => event.stopPropagation()}
-              style={{ width: 'min(820px, 100%)', maxHeight: 'calc(100vh - 40px)', overflowY: 'auto', backgroundColor: '#fff', padding: '16px 20px', borderRadius: '8px', boxShadow: '0 20px 50px rgba(15, 23, 42, .3)', color: '#172033', boxSizing: 'border-box' }}
+              style={{ width: 'min(680px, 100%)', maxWidth: '100%', minWidth: 0, maxHeight: 'calc(100vh - 40px)', overflowY: 'auto', backgroundColor: '#fff', padding: '12px 16px', borderRadius: '8px', boxShadow: '0 20px 50px rgba(15, 23, 42, .3)', color: '#172033', boxSizing: 'border-box' }}
             >
               <div
                 ref={imageReceiptRef}
                 id="knitting-receipt-print-area"
-                style={{ width: '100%', padding: '12px', color: '#0f172a', backgroundColor: '#fff', fontFamily: 'Arial, sans-serif', boxSizing: 'border-box' }}
+                style={{ width: '100%', maxWidth: '100%', minWidth: 0, margin: '0 auto', padding: '12px 14px', color: '#0f172a', backgroundColor: '#fff', fontFamily: 'Arial, sans-serif', boxSizing: 'border-box' }}
               >
                 <header className="knitting-receipt-header" style={{ textAlign: 'center', borderBottom: '2px solid #0f172a', paddingBottom: '10px', marginBottom: '12px' }}>
                   <div style={{ fontSize: '15px', fontWeight: 800, letterSpacing: '1px' }}>LỤC BÌNH CRAFTS</div>
@@ -1356,7 +1380,7 @@ export default function FrameExportManager() {
                   <div className="knitting-receipt-field"><strong>Đơn giá:</strong> {formatCurrency(Number(imageReceipt.contract.unitPrice) || 0)} / {getContractUnit(imageReceipt.contract).toLowerCase()}</div>
                   <div className="knitting-receipt-field"><strong>Đã phát khung:</strong> {formatNumber(getIssuedQuantity(imageReceipt.contract))} {getContractUnit(imageReceipt.contract).toLowerCase()}</div>
                 </section>
-                <table className="knitting-receipt-financials" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px' }}>
+                <table className="knitting-receipt-financials" style={{ width: '100%', maxWidth: '100%', tableLayout: 'fixed', borderCollapse: 'collapse', fontSize: '12px' }}>
                   <tbody>
                     {[
                       ['Tiền công đợt này', formatCurrency(imageReceipt.log.amount)],
