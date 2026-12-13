@@ -2805,9 +2805,9 @@ export default function InventoryStockReport() {
                 const defectiveEndingLooseCount = Object.values(defectiveLoose)
                   .reduce((sum, count) => sum + count, 0);
                 const looseDescription = [
-                  `Đạt: ${qualifiedLooseDescription || '—'}`,
-                  `Loại: ${defectiveLooseDescription || '—'}`
-                ].join(' · ');
+                  qualifiedLooseDescription ? `Đạt: ${qualifiedLooseDescription}` : '',
+                  defectiveLooseDescription ? `Loại: ${defectiveLooseDescription}` : ''
+                ].filter(Boolean).join(' · ') || '—';
                 const hasLooseItems = Boolean(qualifiedLooseDescription || defectiveLooseDescription);
                 const looseColumnDescription = hasSet
                   ? `Đạt ${formatNumber(qualifiedEndingLooseCount)} · Loại ${formatNumber(defectiveEndingLooseCount)}`
