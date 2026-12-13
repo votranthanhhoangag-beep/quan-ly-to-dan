@@ -2744,7 +2744,6 @@ export default function InventoryStockReport() {
               <col style={{ width: '10%' }} />
               <col style={{ width: '16%' }} />
               {Array.from({ length: 8 }).map((_, index) => <col key={`quantity-${index}`} style={{ width: '6.5%' }} />)}
-              <col style={{ width: '8%' }} />
               <col style={{ width: '14%' }} />
             </colgroup>
             <thead>
@@ -2755,7 +2754,6 @@ export default function InventoryStockReport() {
                 <th className="whitespace-nowrap" colSpan={2} scope="colgroup" style={{ ...tableHeaderStyle, textAlign: 'center' }}>Nhập</th>
                 <th className="whitespace-nowrap" colSpan={2} scope="colgroup" style={{ ...tableHeaderStyle, textAlign: 'center' }}>Xuất</th>
                 <th className="whitespace-nowrap" colSpan={2} scope="colgroup" style={{ ...tableHeaderStyle, textAlign: 'center' }}>Tồn Cuối (Bộ)</th>
-                <th className="whitespace-nowrap" rowSpan={2} scope="col" style={{ ...tableHeaderStyle, textAlign: 'right' }}>Lẻ (Cái)</th>
                 <th className="whitespace-nowrap" rowSpan={2} scope="col" style={tableHeaderStyle}>Ghi Chú</th>
               </tr>
               <tr>
@@ -2777,7 +2775,7 @@ export default function InventoryStockReport() {
             </thead>
             <tbody>
               {displayedReportRows.length === 0 ? (
-                <tr><td className="whitespace-nowrap" colSpan={12} style={{ padding: '18px', textAlign: 'center', color: '#64748b' }}>Chưa có dữ liệu nhập, xuất hoặc tồn.</td></tr>
+                <tr><td className="whitespace-nowrap" colSpan={11} style={{ padding: '18px', textAlign: 'center', color: '#64748b' }}>Chưa có dữ liệu nhập, xuất hoặc tồn.</td></tr>
               ) : displayedReportRows.map(row => {
                 const hasSet = row.sizeCount > 1;
                 const qualifiedCompleteSets = row.endingQualifiedBreakdown.completeSets;
@@ -2790,18 +2788,11 @@ export default function InventoryStockReport() {
                   .join(', ');
                 const qualifiedLooseDescription = getLooseDescription(qualifiedLoose);
                 const defectiveLooseDescription = getLooseDescription(defectiveLoose);
-                const qualifiedEndingLooseCount = Object.values(qualifiedLoose)
-                  .reduce((sum, count) => sum + count, 0);
-                const defectiveEndingLooseCount = Object.values(defectiveLoose)
-                  .reduce((sum, count) => sum + count, 0);
                 const looseDescription = [
                   qualifiedLooseDescription ? `Đạt: ${qualifiedLooseDescription}` : '',
                   defectiveLooseDescription ? `Loại: ${defectiveLooseDescription}` : ''
                 ].filter(Boolean).join(' · ') || '—';
                 const hasLooseItems = Boolean(qualifiedLooseDescription || defectiveLooseDescription);
-                const looseColumnDescription = hasSet
-                  ? `Đạt ${formatNumber(qualifiedEndingLooseCount)} · Loại ${formatNumber(defectiveEndingLooseCount)}`
-                  : '—';
                 const unit = hasSet ? 'Bộ' : 'Cái';
                 return (
                   <tr key={row.productCode} style={{ borderTop: '1px solid #e2e8f0' }}>
@@ -2815,7 +2806,6 @@ export default function InventoryStockReport() {
                     <td className="whitespace-nowrap" style={{ padding: '9px', textAlign: 'right', color: '#b91c1c', fontVariantNumeric: 'tabular-nums' }}>{formatNumber(row.outgoingDefectiveBreakdown.completeSets)} {unit}</td>
                     <td className="whitespace-nowrap" style={{ padding: '9px', textAlign: 'right', color: '#166534', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{formatNumber(qualifiedCompleteSets)} {unit}</td>
                     <td className="whitespace-nowrap" style={{ padding: '9px', textAlign: 'right', color: '#b91c1c', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{formatNumber(defectiveCompleteSets)} {unit}</td>
-                    <td className="whitespace-nowrap" style={{ padding: '9px', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{looseColumnDescription}</td>
                     <td className="whitespace-nowrap" style={{ padding: '9px', textAlign: 'left', overflowWrap: 'anywhere' }}>
                       {row.exceedsFrameExport && (
                         <strong style={{ display: 'block', marginBottom: hasLooseItems ? '4px' : 0, color: '#b91c1c' }}>
