@@ -906,10 +906,16 @@ export default function DashboardView({
     };
     const calculateProfitLossPeriod = (isInPeriod: (value: unknown) => boolean) => {
       const monthlySettlementRevenue = contracts.reduce((sum, contract) => {
-        if (contract.contractType === 'SUB' || contract.isLiquidated !== true) return sum;
+        if (contract.contractType === 'SUB') return sum;
         const settlement = contract.completionSettlement;
         if (!settlement || !isInPeriod(settlement.settledAt)) return sum;
-        return sum + (Number(settlement.settlementAmount) || 0);
+        const totalReceived = Number(settlement.totalReceived);
+        const settlementAmount = Number(settlement.settlementAmount) || 0;
+        const depositAmount = Number(settlement.depositAmount) || 0;
+        const receivedAmount = Number.isFinite(totalReceived) && totalReceived > 0
+          ? totalReceived
+          : settlementAmount + depositAmount;
+        return sum + receivedAmount;
       }, 0);
       const monthlyLegacyReceivedRevenue = currentGradedKnittingExportSlips.reduce((sum, slip) => {
         if (!isInPeriod(slip.date)) return sum;

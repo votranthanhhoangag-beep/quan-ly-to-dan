@@ -1262,8 +1262,6 @@ export default function InventoryStockReport() {
       bundles: number;
       ordinaryQuantity: number;
     }> = [];
-    const exportedQualifiedByProduct = new Map<string, RepairQuantityBreakdown>();
-    const exportedDefectiveByProduct = new Map<string, RepairQuantityBreakdown>();
     activeKnittingExportSlips.forEach(slip => {
       const date = normalizeFilterDate(slip.date);
       const beforePeriod = Boolean(periodStart && (!date || date < periodStart));
@@ -1301,15 +1299,6 @@ export default function InventoryStockReport() {
         ? Object.values(defectiveSizes).reduce((sum, count) => sum + count, 0) || defectivePieces || defectiveLegacyQuantity
         : 0;
       if (slip.is_graded !== false) {
-        const productKey = slip.productCode.trim().toLowerCase();
-        addBreakdown(exportedQualifiedByProduct, productKey, {
-          bundles: goodBundleQuantity,
-          sizes: goodSizes
-        });
-        addBreakdown(exportedDefectiveByProduct, productKey, {
-          bundles: defectiveBundleQuantity,
-          sizes: defectiveSizes
-        });
         addMovement(
           bucket,
           slip.productCode,
@@ -1613,18 +1602,6 @@ export default function InventoryStockReport() {
       const outgoingDefectiveBreakdown = getWholeSetBreakdown(outgoingDefectiveSizes, entry.sizeCount);
       const endingQualifiedBreakdown = getWholeSetBreakdown(endingQualifiedSizes, entry.sizeCount);
       const endingDefectiveBreakdown = getWholeSetBreakdown(endingDefectiveSizes, entry.sizeCount);
-      const getExportedBreakdown = (breakdown: RepairQuantityBreakdown | undefined) => {
-        const bundleQuantity = breakdown?.bundles || 0;
-        const sizesWithBundles = Object.fromEntries(
-          Object.entries(breakdown?.sizes || {}).map(([size, quantity]) => [
-            size,
-            quantity + bundleQuantity
-          ])
-        );
-        return getWholeSetBreakdown(sizesWithBundles, entry.sizeCount);
-      };
-      const exportedQualifiedBreakdown = getExportedBreakdown(exportedQualifiedByProduct.get(key));
-      const exportedDefectiveBreakdown = getExportedBreakdown(exportedDefectiveByProduct.get(key));
       return {
         ...entry,
         openingQualified: total(openingQualifiedSizes),
@@ -1644,8 +1621,6 @@ export default function InventoryStockReport() {
         outgoingDefectiveBreakdown,
         endingQualifiedBreakdown,
         endingDefectiveBreakdown,
-        exportedQualifiedBreakdown,
-        exportedDefectiveBreakdown,
         exceedsFrameExport: contractsExceedingFrameExport.has(key)
       };
     }).sort((first, second) => first.productCode.localeCompare(second.productCode, 'vi', { numeric: true }));
@@ -2757,24 +2732,26 @@ export default function InventoryStockReport() {
                 const hasSet = row.sizeCount > 1;
                 const qualifiedCompleteSets = row.endingQualifiedBreakdown.completeSets;
                 const defectiveCompleteSets = row.endingDefectiveBreakdown.completeSets;
-                const qualifiedLoose = row.exportedQualifiedBreakdown.looseSizes;
-                const defectiveLoose = row.exportedDefectiveBreakdown.looseSizes;
-                const endingLooseCount = [
-                  ...Object.values(row.endingQualifiedBreakdown.looseSizes),
-                  ...Object.values(row.endingDefectiveBreakdown.looseSizes)
-                ]
-                  .reduce((sum, count) => sum + count, 0);
+                const qualifiedLoose = row.endingQualifiedBreakdown.looseSizes;
+                const defectiveLoose = row.endingDefectiveBreakdown.looseSizes;
                 const getLooseDescription = (looseSizes: Record<string, number>) => Object.entries(looseSizes)
                   .filter(([, count]) => count > 0)
                   .map(([size, count]) => `${formatNumber(count)}c${size.replace('Cái ', '')}`)
                   .join(', ');
                 const qualifiedLooseDescription = getLooseDescription(qualifiedLoose);
                 const defectiveLooseDescription = getLooseDescription(defectiveLoose);
+                const qualifiedEndingLooseCount = Object.values(qualifiedLoose)
+                  .reduce((sum, count) => sum + count, 0);
+                const defectiveEndingLooseCount = Object.values(defectiveLoose)
+                  .reduce((sum, count) => sum + count, 0);
                 const looseDescription = [
                   `Đạt: ${qualifiedLooseDescription || '—'}`,
                   `Loại: ${defectiveLooseDescription || '—'}`
                 ].join(' · ');
                 const hasLooseItems = Boolean(qualifiedLooseDescription || defectiveLooseDescription);
+                const looseColumnDescription = hasSet
+                  ? `Đạt ${formatNumber(qualifiedEndingLooseCount)} · Loại ${formatNumber(defectiveEndingLooseCount)}`
+                  : '—';
                 const unit = hasSet ? 'Bộ' : 'Cái';
                 return (
                   <tr key={row.productCode} style={{ borderTop: '1px solid #e2e8f0' }}>
@@ -2788,7 +2765,7 @@ export default function InventoryStockReport() {
                     <td className="whitespace-nowrap" style={{ padding: '9px', textAlign: 'right', color: '#b91c1c', fontVariantNumeric: 'tabular-nums' }}>{formatNumber(row.outgoingDefectiveBreakdown.completeSets)} {unit}</td>
                     <td className="whitespace-nowrap" style={{ padding: '9px', textAlign: 'right', color: '#166534', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{formatNumber(qualifiedCompleteSets)} {unit}</td>
                     <td className="whitespace-nowrap" style={{ padding: '9px', textAlign: 'right', color: '#b91c1c', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{formatNumber(defectiveCompleteSets)} {unit}</td>
-                    <td className="whitespace-nowrap" style={{ padding: '9px', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{hasSet ? formatNumber(endingLooseCount) : '—'}</td>
+                    <td className="whitespace-nowrap" style={{ padding: '9px', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{looseColumnDescription}</td>
                     <td className="whitespace-nowrap" style={{ padding: '9px', textAlign: 'left', overflowWrap: 'anywhere' }}>
                       {row.exceedsFrameExport && (
                         <strong style={{ display: 'block', marginBottom: hasLooseItems ? '4px' : 0, color: '#b91c1c' }}>

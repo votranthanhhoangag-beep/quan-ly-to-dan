@@ -1273,10 +1273,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       throw new Error('Hợp đồng này đã được chốt đối soát.');
     }
 
-    const completedContract = { ...existing, completionSettlement: settlement };
+    const completedContract = {
+      ...existing,
+      isLiquidated: true,
+      completionSettlement: settlement
+    };
     const next = contracts.map(contract =>
       String(contract.id) === String(id) ? completedContract : contract
     );
+    setContracts(next);
     const saved = await persistDirectly('contracts', next);
     if (user) {
       logAction(

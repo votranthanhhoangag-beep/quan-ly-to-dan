@@ -308,17 +308,14 @@ export function AIAssistantPanel({
     result[reminder.group] += 1;
     return result;
   }, { urgent: 0, upcoming: 0, action: 0, monitoring: 0 });
-  const sections: AssistantReminderGroup[] = ['urgent', 'upcoming', 'action', 'monitoring'];
+  const orderedReminders = [...reminders].sort((first, second) =>
+    (second.overdueDays ?? -1) - (first.overdueDays ?? -1) ||
+    first.title.localeCompare(second.title, 'vi', { numeric: true })
+  );
   const readSummary = () => {
-    const spokenSections = sections.flatMap(group => {
-      const groupReminders = reminders.filter(reminder => reminder.group === group);
-      if (groupReminders.length === 0) return [];
-      const details = groupReminders
-        .map(reminder => `${reminder.spokenTitle || reminder.title}. ${reminder.detail}`)
-        .join('. ');
-      return [`${groupDetails[group].spokenTitle}. ${details}`];
-    });
-    const text = spokenSections.join('. ') || 'Hôm nay chưa có việc cần chú ý.';
+    const text = orderedReminders
+      .map(reminder => `${reminder.spokenTitle || reminder.title}. ${reminder.detail}`)
+      .join('. ') || 'Hôm nay chưa có việc cần chú ý.';
     speakText('daily-summary', text);
   };
   const submitChatMessage = async (message: string) => {
@@ -435,28 +432,18 @@ export function AIAssistantPanel({
               Dừng đọc
             </button>
           </section>
-          {sections.map(group => {
-            const groupReminders = reminders.filter(reminder => reminder.group === group);
-            if (groupReminders.length === 0) return null;
-            const details = groupDetails[group];
-            return (
-              <section key={group} aria-label={details.title}>
-                <h3 style={{ margin: '0 0 9px', padding: '8px 10px', borderRadius: '7px', backgroundColor: details.backgroundColor, color: details.color, fontSize: '14px' }}>
-                  {details.title} <span>({groupReminders.length})</span>
-                </h3>
-                <div style={{ display: 'grid', gap: '9px' }}>
-                  {groupReminders.map(reminder => (
-                    <ReminderCard
-                      key={reminder.id}
-                      reminder={reminder}
-                      onNavigate={onNavigate}
-                      canNavigate={canNavigate}
-                    />
-                  ))}
-                </div>
-              </section>
-            );
-          })}
+          {orderedReminders.length > 0 && (
+            <div style={{ display: 'grid', gap: '9px' }}>
+              {orderedReminders.map(reminder => (
+                <ReminderCard
+                  key={reminder.id}
+                  reminder={reminder}
+                  onNavigate={onNavigate}
+                  canNavigate={canNavigate}
+                />
+              ))}
+            </div>
+          )}
           {reminders.length === 0 && (
             <p role="status" style={{ margin: 0, padding: '18px', borderRadius: '9px', backgroundColor: '#fff', color: '#475569', textAlign: 'center' }}>
               Chưa có nhắc việc nào. Trợ lý sẽ cập nhật khi dữ liệu trong hệ thống thay đổi.

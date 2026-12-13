@@ -17,6 +17,7 @@ import {
 } from '../utils/voiceControlActions';
 import { useTroLyWake, type TroLyVoiceMode } from '../hooks/useTroLyWake';
 import { useAutoFieldScanner } from '../hooks/useAutoFieldScanner';
+import { getSpokenContractCode } from '../utils/speechText';
 import {
   getFocusedVoiceFieldLabel,
   processAutoFieldVoiceCommand
@@ -209,7 +210,7 @@ const getContractAnswer = (
 ) => {
   const target = normalize(contractNumber);
   const matches = contracts.filter(contract => normalize(contract.contractNo) === target);
-  if (matches.length === 0) return `Không tìm thấy hợp đồng ${contractNumber} trong dữ liệu phiên đã tải.`;
+  if (matches.length === 0) return `Không tìm thấy ${getSpokenContractCode(contractNumber)} trong dữ liệu phiên đã tải.`;
 
   return matches.map(contract => {
     const isSubcontract = contract.contractType === 'SUB';
@@ -230,13 +231,16 @@ const getContractAnswer = (
     const party = isSubcontract
       ? contract.craftGroupLeader || 'Tổ đan chưa ghi tên'
       : contract.companyName || contract.company || contract.partner || 'Công ty chưa ghi tên';
+    const spokenContract = getSpokenContractCode(contract.contractNo);
     return [
-      `${isSubcontract ? 'Hợp đồng tổ đan' : 'Hợp đồng công ty'} ${contract.contractNo}`,
-      `${party} · ${contract.productCode || 'Chưa có mã hàng'}${contract.productName ? ` (${contract.productName})` : ''}`,
-      `Số lượng ${quantity.toLocaleString('vi-VN')} ${contract.unit || ''}${progress === null ? '' : `; ${isSubcontract ? 'đã nhận' : 'đã giao đạt'} ${progress.toLocaleString('vi-VN')} ${contract.unit || ''}`}`,
-      ...(progress === null ? ['Tiến độ giao hàng cần quyền xem báo cáo xuất hàng đan.'] : [`Còn thiếu ${Math.max(0, quantity - progress).toLocaleString('vi-VN')} ${contract.unit || ''}`]),
-      `Hạn giao ${contract.dueDate || 'chưa ghi nhận'}; trạng thái ${contract.isLiquidated ? 'đã thanh lý' : 'đang theo dõi'}`,
-      !isSubcontract && deposits > 0 ? `Đã ghi nhận cọc ${(deposits).toLocaleString('vi-VN')} đồng` : ''
+      `${spokenContract}${isSubcontract ? ` của ${party}` : ''}`,
+      `Mã hàng ${contract.productCode || 'chưa có'}, ${contract.productName || ''}`.replace(/, $/u, ''),
+      `Cần ${quantity.toLocaleString('vi-VN')} ${contract.unit || ''}${progress === null ? '' : `, đã ${isSubcontract ? 'nhận' : 'giao đạt'} ${progress.toLocaleString('vi-VN')} ${contract.unit || ''}`}`,
+      progress === null
+        ? 'Chưa có quyền xem tiến độ hàng đan.'
+        : `Còn thiếu ${Math.max(0, quantity - progress).toLocaleString('vi-VN')} ${contract.unit || ''}`,
+      `Hạn ${contract.dueDate || 'chưa ghi nhận'}, ${contract.isLiquidated ? 'đã thanh lý' : 'đang theo dõi'}`,
+      !isSubcontract && deposits > 0 ? `Cọc đã ghi nhận ${(deposits).toLocaleString('vi-VN')} đồng` : ''
     ].filter(Boolean).join('. ');
   }).join('\n');
 };
@@ -404,21 +408,9 @@ export function GlobalVoiceProvider({ children }: { children: ReactNode }) {
         knittingExportSlips: assistantKnittingExports
       });
       if (reminders.length === 0) return 'Hôm nay chưa có việc cần chú ý theo dữ liệu phiên đã tải.';
-      const priorityLabels: Record<string, string> = {
-        urgent: 'Mức khẩn cấp',
-        upcoming: 'Mức cần nhắc, sắp tới hạn',
-        action: 'Mức cần xử lý',
-        monitoring: 'Mức sắp phát sinh'
-      };
-      return (['urgent', 'upcoming', 'action', 'monitoring'] as const)
-        .flatMap(group => {
-          const groupReminders = reminders.filter(reminder => reminder.group === group);
-          if (groupReminders.length === 0) return [];
-          return [`${priorityLabels[group]}. ${groupReminders
-            .map(reminder => `${reminder.spokenTitle || reminder.title}. ${reminder.detail}`)
-            .join('. ')}`];
-        })
-        .join('\n');
+      return reminders
+        .map(reminder => `${reminder.spokenTitle || reminder.title}. ${reminder.detail}`)
+        .join('. ');
     }
 
     const runAppCommand = async () => {

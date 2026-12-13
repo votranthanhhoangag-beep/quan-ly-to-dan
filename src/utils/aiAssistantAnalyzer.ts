@@ -5,6 +5,7 @@ import type {
   SlipItem
 } from '../context/AppContext';
 import { getContractReceivedDeposit } from './contractDebt';
+import { getSpokenContractCode } from './speechText';
 
 export type AssistantReminderGroup = 'urgent' | 'upcoming' | 'action' | 'monitoring';
 export type AssistantDestination = 'contracts' | 'inventory' | 'knittingExport';
@@ -203,15 +204,12 @@ const getTypedContractLabel = (contract: ContractItem) => {
 };
 
 const getSpokenSubcontractLabel = (contract: ContractItem) => {
-  const contractNo = contract.contractNo?.trim() || '';
-  const sequence = /^(?:HĐ[\s-]*)?H?(\d+)/iu.exec(contractNo)?.[1]
-    ?.replace(/^0+(?=\d)/u, '');
-  const suffixGroupName = /-([^-]+)$/u.exec(contractNo)?.[1]?.trim();
+  const suffixGroupName = /-([^-]+)$/u.exec(contract.contractNo || '')?.[1]?.trim();
   const rawGroupName = contract.craftGroupLeader?.trim() || suffixGroupName || 'tổ đan';
   const normalizedGroupName = rawGroupName.toLocaleLowerCase('vi');
   const groupName = normalizedGroupName.charAt(0).toLocaleUpperCase('vi') +
     normalizedGroupName.slice(1);
-  return `hợp đồng${sequence ? ` ${sequence}` : ''} của ${groupName}`;
+  return `${getSpokenContractCode(contract.contractNo)} của ${groupName}`;
 };
 
 export const analyzeAiAssistant = (
@@ -253,21 +251,22 @@ export const analyzeAiAssistant = (
       : deadlineText;
     const spokenContractLabel = contract.contractType === 'SUB'
       ? getSpokenSubcontractLabel(contract)
-      : getTypedContractLabel(contract);
+      : getSpokenContractCode(contract.contractNo);
+    const remainingQuantity = formatNumber(Math.max(0, targetQuantity - completedQuantity));
     const followUpAdvice = isOverdueSubcontract
-      ? ', tổ đan trễ sẽ kéo theo hợp đồng công ty cũng trễ; gọi hoặc nhắn nhắc tổ ngay, rà soát chia bớt sản lượng hoặc điều tổ khác nếu bị kẹt, đồng thời chủ động trao đổi tiến độ với phía công ty'
+      ? 'Gọi tổ ngay và điều phối bổ sung.'
       : isCompanyShortfall
-        ? ', có nguy cơ chặn tiến độ giao hàng'
-        : ', cần theo dõi và gọi nhắc tổ khi gần hạn';
+        ? 'Liên hệ công ty để giữ tiến độ.'
+        : 'Theo dõi và nhắc tổ trước hạn.';
 
     reminders.push({
       id: `deadline:${contract.id}`,
       group,
       title: isCriticalShortfall
-        ? `Thiếu hụt giao hàng · ${contractLabel} · ${deadlineText}`
-        : `${contractLabel} · ${deadlineText}`,
+        ? `${deadlineText} · ${contractLabel}`
+        : `${deadlineText} · ${contractLabel}`,
       spokenTitle: `${spokenContractLabel}, ${spokenDeadlineText}`,
-      detail: `${recipient} · Mã ${contract.productCode || '—'} · Còn thiếu ${formatNumber(Math.max(0, targetQuantity - completedQuantity))} trên ${formatNumber(targetQuantity)} cần giao/nhận${followUpAdvice}.`,
+      detail: `${recipient}. Mã ${contract.productCode || '—'}, còn thiếu ${remainingQuantity}/${formatNumber(targetQuantity)} ${contract.unit || ''}. ${followUpAdvice}`,
       destination: 'contracts',
       overdueDays: daysRemaining < 0 ? Math.abs(daysRemaining) : undefined,
       contractId: contract.id
@@ -379,8 +378,8 @@ export const analyzeAiAssistant = (
       action: 2,
       monitoring: 3
     };
-    return groupOrder[first.group] - groupOrder[second.group] ||
-      (second.overdueDays ?? -1) - (first.overdueDays ?? -1) ||
+    return (second.overdueDays ?? -1) - (first.overdueDays ?? -1) ||
+      groupOrder[first.group] - groupOrder[second.group] ||
       first.title.localeCompare(second.title, 'vi', { numeric: true });
   });
 };
