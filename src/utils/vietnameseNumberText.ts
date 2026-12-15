@@ -142,6 +142,14 @@ export const normalizeVietnameseNumberText = (text: string) => {
       index += 1;
       continue;
     }
+    const previousWordIndex = index >= 2 && /^[ \t]+$/u.test(tokens[index - 1])
+      ? index - 2
+      : -1;
+    if (words[index] === 'khong' && words[index + 1] !== 'tram' && words[previousWordIndex] !== 'so') {
+      result.push(tokens[index]);
+      index += 1;
+      continue;
+    }
 
     const runWords: string[] = [];
     const wordTokenIndices: number[] = [];

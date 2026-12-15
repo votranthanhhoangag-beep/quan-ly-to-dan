@@ -1,4 +1,5 @@
 import { parseVietnameseNumber } from './voiceFormParser';
+import { normalizeSpokenNoteText } from './vietnameseNumberText';
 
 export type AutoVoiceField = {
   element: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
@@ -16,6 +17,11 @@ export type AutoVoiceTab = {
 
 type LocalVoiceResult = { handled: boolean; message?: string };
 
+export interface AutoFieldVoiceCommandOptions {
+  allowActiveFieldInput?: boolean;
+  appendToTextarea?: boolean;
+}
+
 const normalize = (value: string) => value
   .toLocaleLowerCase('vi')
   .normalize('NFD')
@@ -24,6 +30,40 @@ const normalize = (value: string) => value
   .replace(/[^a-z0-9\s]/g, ' ')
   .replace(/\s+/g, ' ')
   .trim();
+
+const formatDateInputValue = (value: string) => {
+  const normalized = normalize(value).replace(/[.,;:!?]+$/u, '').trim();
+  const isoDate = /^(\d{4})-(\d{1,2})-(\d{1,2})$/u.exec(normalized);
+  const numericDate = /^(\d{1,2})[/. -](\d{1,2})[/. -](\d{2,4})$/u.exec(normalized);
+  const spokenDate = /^(?:ngay\s+)?(\d{1,2})\s+thang\s+(\d{1,2})(?:\s+nam\s+(\d{2,4}))?$/u.exec(normalized);
+  const yearFirst = isoDate
+    ? { year: Number(isoDate[1]), month: Number(isoDate[2]), day: Number(isoDate[3]) }
+    : null;
+  const parts = yearFirst || (numericDate || spokenDate
+    ? {
+      year: Number((numericDate || spokenDate)?.[3]) || new Date().getFullYear(),
+      month: Number((numericDate || spokenDate)?.[2]),
+      day: Number((numericDate || spokenDate)?.[1])
+    }
+    : null);
+  if (!parts) return undefined;
+  const year = parts.year < 100 ? parts.year + 2000 : parts.year;
+  const date = new Date(year, parts.month - 1, parts.day);
+  if (date.getFullYear() !== year || date.getMonth() !== parts.month - 1 || date.getDate() !== parts.day) {
+    return undefined;
+  }
+  return `${year}-${String(parts.month).padStart(2, '0')}-${String(parts.day).padStart(2, '0')}`;
+};
+
+export const normalizeVoiceFieldValue = (
+  field: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement,
+  value: string
+) => {
+  const normalized = normalizeSpokenNoteText(value);
+  return field instanceof HTMLInputElement && field.type === 'date'
+    ? formatDateInputValue(normalized)
+    : normalized;
+};
 
 const synonyms: Array<{ canonical: string; alternatives: string[] }> = [
   { canonical: 'so luong', alternatives: ['sl', 'so luong'] },
@@ -234,6 +274,7 @@ const setInputValue = (field: HTMLInputElement | HTMLTextAreaElement, value: str
   if (!setter) return false;
   setter.call(field, value);
   field.dispatchEvent(new Event('input', { bubbles: true }));
+  field.dispatchEvent(new Event('change', { bubbles: true }));
   return true;
 };
 
@@ -495,7 +536,8 @@ const isFillReadinessCommand = (command: string) =>
 
 export const processAutoFieldVoiceCommand = (
   transcript: string,
-  fields: AutoVoiceField[]
+  fields: AutoVoiceField[],
+  options: AutoFieldVoiceCommandOptions = {}
 ): LocalVoiceResult => {
   const normalizedTranscript = normalize(transcript);
   if (isFillReadinessCommand(normalizedTranscript)) {
@@ -507,6 +549,8 @@ export const processAutoFieldVoiceCommand = (
     return { handled: true, message: `Tôi sẵn sàng điền vào ô ${field.label}.` };
   }
 
+  const explicitFillCommand = /^(?:nhập|điền|cập nhật|nhap|dien|cap nhat)\s+/iu.test(transcript.trim());
+  const canFill = options.allowActiveFieldInput || explicitFillCommand;
   const rawCommand = transcript.trim().replace(/^(?:nhập|điền|cập nhật|nhap|dien|cap nhat)\s+/iu, '');
   const command = normalize(rawCommand);
   const clearResult = clearFieldCommand(command, rawCommand, fields);
@@ -550,10 +594,14 @@ export const processAutoFieldVoiceCommand = (
   }
 
   const assignment = findNamedField(command, rawCommand, fields);
+  if (assignment && !canFill) return { handled: false };
   if (!assignment) {
     const activeField = fields.find(field => field.element === document.activeElement);
-    if (!activeField) return { handled: false };
-    const value = cleanSpokenText(rawCommand);
+    if (!activeField || !canFill) return { handled: false };
+    const value = normalizeVoiceFieldValue(activeField.element, cleanSpokenText(rawCommand));
+    if (value === undefined) {
+      return { handled: true, message: `Ngày chưa hợp lệ cho ${activeField.label}, giữ nguyên giá trị.` };
+    }
     if (activeField.kind === 'number') {
       const parsed = parseNumberValue(activeField, value);
       return parsed === undefined
@@ -585,12 +633,20 @@ export const processAutoFieldVoiceCommand = (
         message: `Nghe chưa rõ — giữ nguyên ${activeField.label}, chờ lệnh tiếp theo.`
       };
     }
-    return applyTextValue(activeField, value);
+    return applyTextValue(activeField, value, undefined, options.appendToTextarea);
   }
   if (assignment.ambiguous) {
     return { handled: true, message: 'Nghe chưa rõ — tên ô khớp nhiều trường, giữ nguyên dữ liệu và chờ lệnh tiếp theo.' };
   }
   if (!assignment.value) {
+    const activeField = options.allowActiveFieldInput
+      ? fields.find(field => field.element === document.activeElement)
+      : undefined;
+    if (activeField && ['text', 'search-dropdown'].includes(activeField.kind) &&
+      !(activeField.element instanceof HTMLSelectElement)) {
+      const value = normalizeVoiceFieldValue(activeField.element, cleanSpokenText(transcript));
+      if (value) return applyTextValue(activeField, value, undefined, options.appendToTextarea);
+    }
     return { handled: true, message: `Nghe chưa rõ — giữ nguyên ${assignment.field.label}, chờ lệnh tiếp theo.` };
   }
 
@@ -601,7 +657,10 @@ export const processAutoFieldVoiceCommand = (
   }
 
   const field = assignment.field;
-  const value = assignment.value;
+  const value = normalizeVoiceFieldValue(field.element, assignment.value);
+  if (value === undefined) {
+    return { handled: true, message: `Ngày chưa hợp lệ cho ${field.label}, giữ nguyên giá trị.` };
+  }
   if (field.kind === 'number') {
     const parsed = parseNumberValue(field, value);
     if (parsed === undefined) {
@@ -629,13 +688,14 @@ export const processAutoFieldVoiceCommand = (
     return applyTextValue(field, value, `Đã lọc ${field.label} theo “${value}”.`);
   }
 
-  return applyTextValue(field, value);
+  return applyTextValue(field, value, undefined, options.appendToTextarea);
 };
 
 const applyTextValue = (
   field: AutoVoiceField,
   value: string,
-  successMessage = `Đã điền ${field.label} ${value}.`
+  successMessage = `Đã điền ${field.label} ${value}.`,
+  appendToTextarea = false
 ): LocalVoiceResult => {
   const assignmentKey = `${field.label}:${value}`;
   const now = Date.now();
@@ -643,8 +703,11 @@ const applyTextValue = (
     return { handled: true, message: successMessage };
   }
   focusField(field);
+  const nextValue = appendToTextarea && field.element instanceof HTMLTextAreaElement && field.element.value
+    ? `${field.element.value}${field.element.value.endsWith('\n') ? '' : ' '}${value}`
+    : value;
   if (!(field.element instanceof HTMLInputElement || field.element instanceof HTMLTextAreaElement) ||
-    !setInputValue(field.element, value)) {
+    !setInputValue(field.element, nextValue)) {
     return {
       handled: true,
       message: `Nghe chưa rõ — không thể cập nhật ${field.label}, giữ nguyên và chờ lệnh tiếp theo.`

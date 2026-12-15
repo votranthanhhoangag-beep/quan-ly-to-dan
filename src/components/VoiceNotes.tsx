@@ -341,6 +341,12 @@ export default function VoiceNotes() {
     if (!voiceControlRef.current.enabled) voiceControlRef.current.toggle();
   }, []);
 
+  useEffect(() => {
+    const openFromVoice = () => setIsOpen(true);
+    window.addEventListener('erp:voice-open-notes', openFromVoice);
+    return () => window.removeEventListener('erp:voice-open-notes', openFromVoice);
+  }, []);
+
   const stopRecognition = useCallback((recognition = recognitionRef.current) => {
     if (!recognition) return;
     try {

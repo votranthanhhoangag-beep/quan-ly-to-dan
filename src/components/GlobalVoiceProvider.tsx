@@ -65,10 +65,42 @@ const destinations: Array<{ tabId: string; phrases: string[]; label: string }> =
   { tabId: 'auditLogs', phrases: ['lich su thao tac'], label: 'Lịch sử thao tác' }
 ];
 
+const isVoiceNotesNavigation = (command: string) =>
+  /^(?:(?:mo bang|mo|vao|hien thi)\s+)?(?:ghi chu|so tay ghi chu|nhat ky ghi chu)$/u.test(command);
+
+const isMoveToFieldCommand = (command: string) =>
+  /^(?:(?:hay|tro ly)\s+)?(?:di chuyen|chuyen o|chuyen den o|chuyen sang o|toi o|den o|di den o|toi truong|den truong)$/u.test(command);
+
+const isStartVoiceFillCommand = (command: string) =>
+  /^(?:(?:hay|tro ly)\s+)?(?:dien|nhap)(?:\s+(?:du lieu|thong tin))?(?:\s+vao(?:\s+(?:o|truong)(?:\s+(?:nay|hien tai))?)?)?$/u.test(command);
+
+const isStopVoiceFillCommand = (command: string) =>
+  /^(?:xong|dung dien|ket thuc dien)$/u.test(command);
+
+const isContinueVoiceFillCommand = (command: string) =>
+  /^(?:tiep tuc|tiep tuc dien|dien tiep)$/u.test(command);
+
+const isPureDestinationNavigation = (command: string) =>
+  isVoiceNotesNavigation(command) ||
+  destinations.some(destination => destination.phrases.includes(command));
+
+const isExplicitDestinationNavigation = (command: string) => {
+  const explicitNavigation = /^(?:mo|vao|xem|chuyen sang|chuyen den)\b/u.test(command) &&
+    !/^(?:mo|vao|chuyen sang|chuyen den)\s+o\b/u.test(command);
+  return explicitNavigation && (
+    isVoiceNotesNavigation(command) ||
+    destinations.some(destination => destination.phrases.some(phrase => command.includes(phrase)))
+  );
+};
+
 const runAllVoiceTasks = (transcript: string): string | Promise<string> => {
   const normalized = normalize(transcript);
   const confirmationResult = confirmVoiceAction(transcript);
   if (confirmationResult) return confirmationResult;
+  if (isVoiceNotesNavigation(normalized)) {
+    window.dispatchEvent(new Event('erp:voice-open-notes'));
+    return 'Đã mở Ghi chú.';
+  }
   const directFillResult = fillOrSelectDirect(transcript);
   if (directFillResult) return directFillResult;
   const rowResult = executeTableRowCommand(transcript);
@@ -295,6 +327,8 @@ export function GlobalVoiceProvider({ children }: { children: ReactNode }) {
   const pendingReportTypeRef = useRef(false);
   const pendingReportContextRef = useRef('');
   const lastQueriedContractRef = useRef<string | null>(null);
+  const voiceFieldModeRef = useRef<'idle' | 'awaiting-field-name' | 'filling'>('idle');
+  const selectedVoiceFieldRef = useRef<HTMLElement | null>(null);
   const fields = useAutoFieldScanner();
   const assistantContracts = contracts.filter(contract =>
     contract.contractType === 'SUB'
@@ -485,8 +519,99 @@ export function GlobalVoiceProvider({ children }: { children: ReactNode }) {
   const handleTroLyCommand = useCallback(async (transcript: string) => {
     return submitCommand(transcript);
   }, [submitCommand]);
-  const handleLocalTranscript = useCallback((transcript: string) =>
-    processAutoFieldVoiceCommand(transcript, fields), [fields]);
+  const handleLocalTranscript = useCallback((transcript: string) => {
+    const normalizedTranscript = normalize(transcript);
+    if (isMoveToFieldCommand(normalizedTranscript)) {
+      voiceFieldModeRef.current = 'awaiting-field-name';
+      return { handled: true, message: 'Đã sẵn sàng. Hãy nói tên ô cần đến.' };
+    }
+
+    if (isStartVoiceFillCommand(normalizedTranscript)) {
+      const target = fields.find(field => field.element === document.activeElement) ||
+        fields.find(field => field.element === selectedVoiceFieldRef.current);
+      if (!target) {
+        voiceFieldModeRef.current = 'idle';
+        return { handled: true, message: 'Chưa có ô nhập liệu được chọn. Hãy di chuyển đến ô cần điền trước.' };
+      }
+      target.element.focus();
+      selectedVoiceFieldRef.current = target.element;
+      voiceFieldModeRef.current = 'filling';
+      return { handled: true, message: `Đã sẵn sàng điền vào ô ${target.label}.` };
+    }
+
+    if (isStopVoiceFillCommand(normalizedTranscript) &&
+      voiceFieldModeRef.current !== 'idle') {
+      voiceFieldModeRef.current = 'idle';
+      return { handled: true, message: 'Đã dừng điền. Ô hiện tại được giữ lại; nói “tiếp tục” để điền tiếp.' };
+    }
+
+    if (isContinueVoiceFillCommand(normalizedTranscript)) {
+      const target = fields.find(field => field.element === selectedVoiceFieldRef.current) ||
+        fields.find(field => field.element === document.activeElement);
+      if (!target) {
+        voiceFieldModeRef.current = 'idle';
+        selectedVoiceFieldRef.current = null;
+        return { handled: true, message: 'Không còn ô trước đó trên màn hình hiện tại. Hãy di chuyển đến ô cần điền.' };
+      }
+      target.element.focus();
+      selectedVoiceFieldRef.current = target.element;
+      voiceFieldModeRef.current = 'filling';
+      return { handled: true, message: `Đã tiếp tục điền vào ô ${target.label}.` };
+    }
+
+    if (voiceFieldModeRef.current === 'awaiting-field-name') {
+      if (isExplicitDestinationNavigation(normalizedTranscript)) {
+        voiceFieldModeRef.current = 'idle';
+        selectedVoiceFieldRef.current = null;
+        return { handled: false };
+      }
+      const result = processAutoFieldVoiceCommand(`đi đến ô ${transcript}`, fields);
+      if (result.message?.startsWith('Đã tới ô ') || result.message?.startsWith('Đã chọn ô ')) {
+        const selected = fields.find(field => field.element === document.activeElement);
+        if (selected) {
+          selectedVoiceFieldRef.current = selected.element;
+          voiceFieldModeRef.current = 'idle';
+          return {
+            handled: true,
+            message: `${result.message} Chưa điền dữ liệu; hãy nói “điền dữ liệu” để bắt đầu.`
+          };
+        }
+      }
+      return result;
+    }
+
+    const filling = voiceFieldModeRef.current === 'filling';
+    if (isExplicitDestinationNavigation(normalizedTranscript) ||
+      !filling && isPureDestinationNavigation(normalizedTranscript)) {
+      voiceFieldModeRef.current = 'idle';
+      selectedVoiceFieldRef.current = null;
+      return { handled: false };
+    }
+
+    if (filling) {
+      const target = fields.find(field => field.element === selectedVoiceFieldRef.current);
+      if (!target || !target.element.isConnected) {
+        voiceFieldModeRef.current = 'idle';
+        selectedVoiceFieldRef.current = null;
+        return { handled: true, message: 'Ô đang điền không còn trên màn hình. Hãy di chuyển đến ô cần điền.' };
+      }
+      target.element.focus();
+    }
+
+    const result = processAutoFieldVoiceCommand(transcript, fields, {
+      allowActiveFieldInput: filling,
+      appendToTextarea: filling
+    });
+    const focusedField = fields.find(field => field.element === document.activeElement);
+    if (focusedField && result.handled &&
+      (result.message?.startsWith('Đã tới ô ') ||
+        result.message?.startsWith('Đã chuyển tới ô ') ||
+        result.message?.startsWith('Đã điền ') ||
+        result.message?.startsWith('Đã lọc '))) {
+      selectedVoiceFieldRef.current = focusedField.element;
+    }
+    return result;
+  }, [fields]);
   const getUnrecognizedMessage = useCallback(() =>
     `Nghe chưa rõ — giữ nguyên ${getFocusedVoiceFieldLabel(fields)}, chờ lệnh tiếp theo.`, [fields]);
   const troLy = useTroLyWake({

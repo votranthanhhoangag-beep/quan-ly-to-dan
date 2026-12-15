@@ -1,5 +1,5 @@
 import { parseVietnameseNumber } from './voiceFormParser';
-import { isSystemCalculatedVoiceLabel } from './autoFieldScanner';
+import { isSystemCalculatedVoiceLabel, normalizeVoiceFieldValue } from './autoFieldScanner';
 
 export { parseVietnameseNumber };
 
@@ -180,18 +180,23 @@ const focusField = (field: VoiceFocusTarget, label: string) => {
 };
 
 const setFieldValue = (field: VoiceField, value: string, label: string) => {
+  const normalizedValue = normalizeVoiceFieldValue(field, value);
+  if (normalizedValue === undefined) {
+    return `Ngày chưa hợp lệ cho “${label}”; giá trị hiện tại được giữ nguyên.`;
+  }
+
   if (field instanceof HTMLSelectElement) {
-    const normalizedValue = normalizeVi(value);
+    const optionQuery = normalizeVi(normalizedValue);
     const options = Array.from(field.options);
-    const exact = options.filter(option => normalizeVi(option.textContent || option.value) === normalizedValue);
+    const exact = options.filter(option => normalizeVi(option.textContent || option.value) === optionQuery);
     const matches = exact.length ? exact : options.filter(option => {
       const optionLabel = normalizeVi(option.textContent || option.value);
-      return optionLabel.includes(normalizedValue) || normalizedValue.includes(optionLabel);
+      return optionLabel.includes(optionQuery) || optionQuery.includes(optionLabel);
     });
     if (matches.length !== 1) {
       return matches.length
-        ? `Có nhiều lựa chọn phù hợp với “${value}” trong “${label}”.`
-        : `Không tìm thấy “${value}” trong danh sách “${label}”.`;
+        ? `Có nhiều lựa chọn phù hợp với “${normalizedValue}” trong “${label}”.`
+        : `Không tìm thấy “${normalizedValue}” trong danh sách “${label}”.`;
     }
     field.value = matches[0].value;
     field.dispatchEvent(new Event('change', { bubbles: true }));
@@ -205,8 +210,8 @@ const setFieldValue = (field: VoiceField, value: string, label: string) => {
       ['decimal', 'numeric'].includes(field.inputMode));
   const numericLabel = /(so|tien|luong|vat|thue|don gia|gia|ty le|phan tram|quantity|amount|price|rate)/u.test(normalizedLabel);
   const numeric = !isPhoneNumber && (numericField || numericLabel);
-  const parsed = numeric ? parseVietnameseNumber(value) : undefined;
-  const nextValue = parsed !== undefined ? String(parsed) : value;
+  const parsed = numeric ? parseVietnameseNumber(normalizedValue) : undefined;
+  const nextValue = parsed !== undefined ? String(parsed) : normalizedValue;
   const prototype = field instanceof HTMLTextAreaElement
     ? HTMLTextAreaElement.prototype
     : HTMLInputElement.prototype;
