@@ -4,6 +4,7 @@ import { useApp, type VoiceNote } from '../context/AppContext';
 import { useGlobalVoiceControl } from './GlobalVoiceProvider';
 import { createUniqueId } from '../utils/uniqueId';
 import { normalizeXlsxModule } from '../utils/exportExcel';
+import { normalizeSpokenNoteText, normalizeVietnameseNumberText } from '../utils/vietnameseNumberText';
 
 interface RecognitionAlternativeLike {
   transcript?: string;
@@ -386,9 +387,11 @@ export default function VoiceNotes() {
       const finalText = finalParts.join(' ').trim();
       const interimText = interimParts.join(' ').trim();
       finalTranscriptRef.current = finalText;
-      setDraftText([draftBeforeRecordingRef.current, finalText, interimText].filter(Boolean).join(' '));
+      setDraftText(normalizeSpokenNoteText(
+        [draftBeforeRecordingRef.current, finalText, interimText].filter(Boolean).join(' ')
+      ));
       if (finalText) {
-        setDraftTime(parseExplicitTimestamp(finalText) || toLocalDateTime(new Date()));
+        setDraftTime(parseExplicitTimestamp(normalizeVietnameseNumberText(finalText)) || toLocalDateTime(new Date()));
       }
     };
 
@@ -399,8 +402,10 @@ export default function VoiceNotes() {
       setIsListening(false);
       const finalText = finalTranscriptRef.current.trim();
       if (finalText) {
-        setDraftText([draftBeforeRecordingRef.current, finalText].filter(Boolean).join(' '));
-        setDraftTime(parseExplicitTimestamp(finalText) || toLocalDateTime(new Date()));
+        setDraftText(normalizeSpokenNoteText(
+          [draftBeforeRecordingRef.current, finalText].filter(Boolean).join(' ')
+        ));
+        setDraftTime(parseExplicitTimestamp(normalizeVietnameseNumberText(finalText)) || toLocalDateTime(new Date()));
       }
       window.setTimeout(restoreAssistant, 150);
     };
@@ -504,7 +509,7 @@ export default function VoiceNotes() {
   };
 
   const handleSaveDraft = () => {
-    const text = draftText.trim();
+    const text = normalizeVietnameseNumberText(draftText).trim();
     if (!text) {
       setError('Nhập nội dung ghi chú trước khi lưu.');
       return;
@@ -631,6 +636,7 @@ export default function VoiceNotes() {
               rows={3}
               value={draftText}
               onChange={event => setDraftText(event.target.value)}
+              onBlur={() => setDraftText(current => normalizeVietnameseNumberText(current))}
               placeholder="Nói vào micro hoặc nhập ghi chú..."
               aria-label="Nội dung ghi chú mới"
               style={{ width: '100%', minHeight: '76px', padding: '9px', border: '1px solid #cbd5e1', borderRadius: '6px', background: '#fff', color: '#0f172a', font: 'inherit', fontSize: '13px', lineHeight: 1.45 }}
@@ -707,6 +713,7 @@ export default function VoiceNotes() {
                   rows={2}
                   value={note.text}
                   onChange={event => updateNote(note.id, { text: event.target.value })}
+                  onBlur={event => updateNote(note.id, { text: normalizeVietnameseNumberText(event.currentTarget.value) })}
                   aria-label="Chỉnh nội dung ghi chú"
                   style={{ width: '100%', minHeight: '52px', padding: '8px', border: '1px solid #e2e8f0', borderRadius: '5px', color: '#0f172a', font: 'inherit', fontSize: '13px', lineHeight: 1.4 }}
                 />
