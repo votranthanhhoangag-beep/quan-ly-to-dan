@@ -85,8 +85,10 @@ const parseExplicitTimestamp = (text: string, reference = new Date()): string | 
   let foundTimestamp = false;
   const isoDate = normalized.match(/\b(\d{4})-(\d{1,2})-(\d{1,2})\b/u);
   const numericDate = normalized.match(/\b(\d{1,2})[/. -](\d{1,2})[/. -](\d{2,4})\b/u) ||
-    normalized.match(/\bngay\s+(\d{1,2})[/. -](\d{1,2})\b/u);
-  const spokenDate = normalized.match(/\b(?:ngay\s*)?(\d{1,2})\s+thang\s+(\d{1,2})(?:\s+nam\s+(\d{4}))?\b/u);
+    normalized.match(/(?:^|[^a-z0-9])ngay\s+(\d{1,2})[/. -](\d{1,2})(?=$|[^a-z0-9])/u);
+  const spokenDate = normalized.match(
+    /(?:^|[^a-z0-9])(?:ngay\s*)?(\d{1,2})\s+thang\s+(\d{1,2})(?:\s+nam\s+(\d{4}))?(?=$|[^a-z0-9])/u
+  );
 
   if (isoDate) {
     const parsedDate = setDateParts(
@@ -110,10 +112,11 @@ const parseExplicitTimestamp = (text: string, reference = new Date()): string | 
         foundTimestamp = true;
       }
     }
-  } else if (/\bngay mai\b/u.test(normalized) || /\bhom qua\b/u.test(normalized)) {
+  } else if (/(?:^|[^a-z0-9])ngay mai(?=$|[^a-z0-9])/u.test(normalized) ||
+    /(?:^|[^a-z0-9])hom qua(?=$|[^a-z0-9])/u.test(normalized)) {
     date.setDate(date.getDate() + (normalized.includes('ngay mai') ? 1 : -1));
     foundTimestamp = true;
-  } else if (/\bhom nay\b/u.test(normalized)) {
+  } else if (/(?:^|[^a-z0-9])hom nay(?=$|[^a-z0-9])/u.test(normalized)) {
     foundTimestamp = true;
   }
 
@@ -332,8 +335,14 @@ export default function VoiceNotes() {
   const assistantWasEnabledRef = useRef(false);
   const pendingStartRef = useRef(false);
   const voiceControlRef = useRef(voiceControl);
-  draftTextRef.current = draftText;
-  voiceControlRef.current = voiceControl;
+
+  useEffect(() => {
+    draftTextRef.current = draftText;
+  }, [draftText]);
+
+  useEffect(() => {
+    voiceControlRef.current = voiceControl;
+  }, [voiceControl]);
 
   const restoreAssistant = useCallback(() => {
     if (!assistantWasEnabledRef.current) return;
