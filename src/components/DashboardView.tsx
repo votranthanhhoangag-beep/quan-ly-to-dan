@@ -2333,7 +2333,7 @@ export default function DashboardView({
           >
             <thead>
               <tr style={{ backgroundColor: '#f1f5f9', color: '#334155' }}>
-                {['Tháng', 'Doanh thu thực tế (Đạt)', 'Chi phí tổ đan', 'Chi phí nguyên phụ liệu', 'Chi phí vận hành', 'Tổng chi phí', 'Vốn đầu tư', 'Chênh lệch'].map((label, index) => (
+                {['Tháng', 'Doanh thu thực tế (Đạt)', 'Vốn đầu tư', 'Chi phí tổ đan', 'Chi phí nguyên phụ liệu', 'Chi phí vận hành', 'Tổng chi phí', 'Chênh lệch'].map((label, index) => (
                   <th className="whitespace-nowrap" key={label} style={{ padding: '9px 10px', textAlign: index === 0 ? 'left' : 'right', fontSize: '12px', fontWeight: 800 }}>{label}</th>
                 ))}
               </tr>
@@ -2342,11 +2342,11 @@ export default function DashboardView({
               <tr style={{ borderTop: '1px solid #e2e8f0' }}>
                 <td className="whitespace-nowrap" style={{ padding: '9px 10px', fontWeight: 700 }}>{monthlyPeriodLabel}</td>
                 <td className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right', color: '#166534', fontWeight: 800 }}>{formatCurrency(monthlyFinancialSummary.monthlyActualRevenue)}</td>
+                <td className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right', color: '#0f766e', fontWeight: 800 }}>{formatCurrency(monthlyFinancialSummary.monthlyInvestment)}</td>
                 <td className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right' }}>{formatCurrency(monthlyFinancialSummary.monthlyWeavingCost)}</td>
                 <td className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right' }}>{formatCurrency(monthlyFinancialSummary.monthlyMaterialCost)}</td>
                 <td className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right' }}>{formatCurrency(monthlyFinancialSummary.monthlyOperatingCost)}</td>
                 <td className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right', color: '#9a3412', fontWeight: 800 }}>{formatCurrency(monthlyFinancialSummary.monthlyTotalCost)}</td>
-                <td className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right', color: '#0f766e', fontWeight: 800 }}>{formatCurrency(monthlyFinancialSummary.monthlyInvestment)}</td>
                 <td className="whitespace-nowrap" style={{
                   padding: '9px 10px',
                   textAlign: 'right',
