@@ -231,45 +231,78 @@ export function AIAssistantPanel({
   const [isSending, setIsSending] = useState(false);
   const [autoReadResponses, setAutoReadResponses] = useState(false);
   const utteranceRef = useRef<{ id: string; utterance: SpeechSynthesisUtterance } | null>(null);
+  const speechTimerRef = useRef<number | null>(null);
   const autoReadRef = useRef(false);
   const messageFeedRef = useRef<HTMLDivElement | null>(null);
   const messageCounterRef = useRef(0);
   const stopReading = () => {
     const activeUtterance = utteranceRef.current;
     utteranceRef.current = null;
-    if (activeUtterance) window.speechSynthesis?.cancel();
+    if (speechTimerRef.current !== null) {
+      window.clearTimeout(speechTimerRef.current);
+      speechTimerRef.current = null;
+    }
+    if (activeUtterance) {
+      try {
+        window.speechSynthesis?.cancel();
+      } catch (error) {
+        setSpeechError(error instanceof Error
+          ? `Không thể dừng đọc: ${error.message}`
+          : 'Không thể dừng nội dung đọc. Vui lòng thử lại.');
+      }
+    }
     setActiveSpeechId(null);
   };
   const speakText = (id: string, text: string) => {
-    const synthesis = window.speechSynthesis;
-    if (!synthesis) {
-      setSpeechError('Trình duyệt chưa hỗ trợ đọc nội dung bằng giọng nói.');
-      return;
-    }
-
-    stopReading();
-    const utterance = new SpeechSynthesisUtterance(normalizeSpeechText(text));
-    utterance.lang = 'vi-VN';
-    const vietnameseVoice = getPreferredVietnameseVoice(synthesis.getVoices());
-    if (vietnameseVoice) utterance.voice = vietnameseVoice;
-    utterance.onstart = () => {
-      if (utteranceRef.current?.utterance === utterance) setActiveSpeechId(id);
-    };
-    utterance.onend = () => {
-      if (utteranceRef.current?.utterance !== utterance) return;
-      utteranceRef.current = null;
-      setActiveSpeechId(null);
-    };
-    utterance.onerror = () => {
-      if (utteranceRef.current?.utterance !== utterance) return;
-      utteranceRef.current = null;
-      setActiveSpeechId(null);
-      setSpeechError('Không thể phát nội dung đọc. Vui lòng thử nghe lại.');
-    };
-    utteranceRef.current = { id, utterance };
-    setSpeechError('');
-    setActiveSpeechId(id);
     try {
+      const synthesis = window.speechSynthesis;
+      if (!synthesis) {
+        setSpeechError('Trình duyệt chưa hỗ trợ đọc nội dung bằng giọng nói.');
+        return;
+      }
+
+      stopReading();
+      const spokenText = normalizeSpeechText(text);
+      const utterance = new SpeechSynthesisUtterance(spokenText);
+      utterance.lang = 'vi-VN';
+      const vietnameseVoice = getPreferredVietnameseVoice(synthesis.getVoices());
+      if (vietnameseVoice) utterance.voice = vietnameseVoice;
+      utterance.onstart = () => {
+        if (utteranceRef.current?.utterance === utterance) setActiveSpeechId(id);
+      };
+      utterance.onend = () => {
+        if (utteranceRef.current?.utterance !== utterance) return;
+        utteranceRef.current = null;
+        if (speechTimerRef.current !== null) window.clearTimeout(speechTimerRef.current);
+        speechTimerRef.current = null;
+        setActiveSpeechId(null);
+      };
+      utterance.onerror = () => {
+        if (utteranceRef.current?.utterance !== utterance) return;
+        utteranceRef.current = null;
+        if (speechTimerRef.current !== null) window.clearTimeout(speechTimerRef.current);
+        speechTimerRef.current = null;
+        setActiveSpeechId(null);
+        setSpeechError('Không thể phát nội dung đọc. Vui lòng thử nghe lại.');
+      };
+      utteranceRef.current = { id, utterance };
+      setSpeechError('');
+      setActiveSpeechId(id);
+      speechTimerRef.current = window.setTimeout(() => {
+        if (utteranceRef.current?.utterance !== utterance) return;
+        utteranceRef.current = null;
+        speechTimerRef.current = null;
+        let timeoutMessage = 'Đọc phản hồi quá thời gian. Vui lòng thử nghe lại.';
+        try {
+          synthesis.cancel();
+        } catch (error) {
+          timeoutMessage = error instanceof Error
+            ? `Đọc phản hồi quá thời gian và không thể dừng âm thanh: ${error.message}`
+            : 'Đọc phản hồi quá thời gian và không thể dừng âm thanh.';
+        }
+        setActiveSpeechId(null);
+        setSpeechError(timeoutMessage);
+      }, Math.max(12000, Math.min(90000, spokenText.length * 150)));
       synthesis.speak(utterance);
     } catch (error) {
       utteranceRef.current = null;
@@ -294,7 +327,14 @@ export function AIAssistantPanel({
   }, [open, closePanel]);
 
   useEffect(() => () => {
-    if (utteranceRef.current) window.speechSynthesis?.cancel();
+    if (speechTimerRef.current !== null) window.clearTimeout(speechTimerRef.current);
+    if (utteranceRef.current) {
+      try {
+        window.speechSynthesis?.cancel();
+      } catch (error) {
+        console.error('Không thể dừng nội dung đọc khi đóng trợ lý:', error);
+      }
+    }
   }, []);
   useEffect(() => {
     const feed = messageFeedRef.current;

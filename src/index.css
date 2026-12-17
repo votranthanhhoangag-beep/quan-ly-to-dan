@@ -762,6 +762,16 @@ main textarea {
     overflow-wrap: break-word;
   }
 
+.erp-voice-privacy {
+  flex: 1 1 100%;
+  min-width: 0;
+  max-width: min(360px, 100%);
+  color: #64748b;
+  font-size: 10px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
 .erp-voice-notes-trigger:focus-visible,
 .erp-voice-notes-panel button:focus-visible,
 .erp-voice-notes-panel input:focus-visible,

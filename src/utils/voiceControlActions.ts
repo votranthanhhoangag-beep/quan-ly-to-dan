@@ -1,5 +1,9 @@
 import { parseVietnameseNumber } from './voiceFormParser';
-import { isSystemCalculatedVoiceLabel, normalizeVoiceFieldValue } from './autoFieldScanner';
+import {
+  isProtectedVoiceField,
+  isSystemCalculatedVoiceLabel,
+  normalizeVoiceFieldValue
+} from './autoFieldScanner';
 
 export { parseVietnameseNumber };
 
@@ -25,15 +29,14 @@ const isVisible = (element: HTMLElement) => {
   const style = window.getComputedStyle(element);
   const bounds = element.getBoundingClientRect();
   return style.display !== 'none' && style.visibility !== 'hidden' &&
-    element.getAttribute('aria-hidden') !== 'true' && bounds.width > 0 && bounds.height > 0 &&
-    bounds.bottom > 0 && bounds.right > 0 && bounds.top < window.innerHeight &&
-    bounds.left < window.innerWidth;
+    style.opacity !== '0' && !element.closest('[aria-hidden="true"], [inert]') &&
+    bounds.width > 0 && bounds.height > 0 && element.getClientRects().length > 0;
 };
 
 const getVisibleFields = (): VoiceField[] => Array.from(
   document.querySelectorAll<VoiceField>('input, textarea, select')
 ).filter(field => {
-  if (field.disabled || field.hasAttribute('data-voice-ignore') || !isVisible(field)) return false;
+  if (isProtectedVoiceField(field) || !isVisible(field)) return false;
   if (field instanceof HTMLInputElement &&
     ['hidden', 'button', 'submit', 'reset', 'image', 'file', 'checkbox', 'radio'].includes(field.type)) return false;
   if ((field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) && field.readOnly) return false;
@@ -45,7 +48,7 @@ const getVisibleFocusTargets = (): VoiceFocusTarget[] => {
   const targets = Array.from(document.querySelectorAll<HTMLElement>(
     'input:not([type="hidden"]):not([disabled]), textarea:not([disabled]), select:not([disabled]), [role="combobox"]'
   )).filter(element => {
-    if (!isVisible(element) || element.hasAttribute('data-voice-ignore') ||
+      if (!isVisible(element) || isProtectedVoiceField(element) ||
       element.getAttribute('aria-disabled') === 'true') return false;
     if (element instanceof HTMLInputElement &&
       ['button', 'submit', 'reset', 'image', 'file', 'checkbox', 'radio'].includes(element.type)) return false;
@@ -180,6 +183,9 @@ const focusField = (field: VoiceFocusTarget, label: string) => {
 };
 
 const setFieldValue = (field: VoiceField, value: string, label: string) => {
+  if (isProtectedVoiceField(field)) {
+    return `Ô ${label} là ô tự động; dữ liệu được giữ nguyên.`;
+  }
   const normalizedValue = normalizeVoiceFieldValue(field, value);
   if (normalizedValue === undefined) {
     return `Ngày chưa hợp lệ cho “${label}”; giá trị hiện tại được giữ nguyên.`;

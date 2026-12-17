@@ -20,6 +20,8 @@ import { useAutoFieldScanner } from '../hooks/useAutoFieldScanner';
 import { getSpokenContractCode } from '../utils/speechText';
 import {
   getFocusedVoiceFieldLabel,
+  getNextAvailableVoiceField,
+  isProtectedVoiceField,
   processAutoFieldVoiceCommand,
   scanVisibleVoiceFields,
   type AutoVoiceField
@@ -533,6 +535,29 @@ export function GlobalVoiceProvider({ children }: { children: ReactNode }) {
         normalize(field.label) === normalize(previous.label));
       return matchingLabels.length === 1 ? matchingLabels[0] : undefined;
     };
+    const focusedElement = document.activeElement;
+    const focusedProtectedField = focusedElement instanceof HTMLElement &&
+      isProtectedVoiceField(focusedElement)
+      ? focusedElement
+      : null;
+    const protectedFieldLabel = (field: HTMLElement) =>
+      field.getAttribute('aria-label') ||
+      field.getAttribute('placeholder') ||
+      (field instanceof HTMLInputElement ||
+        field instanceof HTMLSelectElement ||
+        field instanceof HTMLTextAreaElement
+        ? Array.from(field.labels || []).map(label => label.textContent?.trim()).find(Boolean)
+        : '') ||
+      'ô tự động';
+    const movePastProtectedField = (field: HTMLElement) => {
+      const target = getNextAvailableVoiceField(field, currentFields);
+      if (!target) return undefined;
+      target.element.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      target.element.focus();
+      activeFieldRef.current = target;
+      lastTargetFieldRef.current = target;
+      return target;
+    };
 
     if (isMoveToFieldCommand(normalizedTranscript)) {
       voiceFieldModeRef.current = 'awaiting-field-name';
@@ -540,18 +565,30 @@ export function GlobalVoiceProvider({ children }: { children: ReactNode }) {
     }
 
     if (isStartVoiceFillCommand(normalizedTranscript)) {
-      const target = currentFields.find(field => field.element === document.activeElement) ||
+      const target = focusedProtectedField
+        ? movePastProtectedField(focusedProtectedField)
+        : currentFields.find(field => field.element === document.activeElement) ||
         resolveCurrentField(activeFieldRef.current) ||
         resolveCurrentField(lastTargetFieldRef.current);
       if (!target) {
         voiceFieldModeRef.current = 'idle';
-        return { handled: true, message: 'Chưa có ô nhập liệu được chọn. Hãy di chuyển đến ô cần điền trước.' };
+        return {
+          handled: true,
+          message: focusedProtectedField
+            ? `Ô ${protectedFieldLabel(focusedProtectedField)} là ô tự động; không có ô nhập liệu khả dụng tiếp theo trong biểu mẫu.`
+            : 'Chưa có ô nhập liệu được chọn. Hãy di chuyển đến ô cần điền trước.'
+        };
       }
-      target.element.focus();
+      if (!focusedProtectedField) target.element.focus();
       activeFieldRef.current = target;
       lastTargetFieldRef.current = target;
       voiceFieldModeRef.current = 'filling';
-      return { handled: true, message: `Đã sẵn sàng điền vào ô ${target.label}.` };
+      return {
+        handled: true,
+        message: focusedProtectedField
+          ? `Ô ${protectedFieldLabel(focusedProtectedField)} tự động; đã chuyển sang ${target.label}.`
+          : `Đã sẵn sàng điền vào ô ${target.label}.`
+      };
     }
 
     if (isStopVoiceFillCommand(normalizedTranscript) &&
@@ -561,21 +598,35 @@ export function GlobalVoiceProvider({ children }: { children: ReactNode }) {
     }
 
     if (isContinueVoiceFillCommand(normalizedTranscript)) {
-      const target = resolveCurrentField(lastTargetFieldRef.current) ||
-        currentFields.find(field => field.element === document.activeElement) ||
+      const target = focusedProtectedField
+        ? movePastProtectedField(focusedProtectedField)
+        : currentFields.find(field => field.element === document.activeElement) ||
+        resolveCurrentField(lastTargetFieldRef.current) ||
         resolveCurrentField(activeFieldRef.current);
       if (!target) {
         voiceFieldModeRef.current = 'idle';
         activeFieldRef.current = null;
         lastTargetFieldRef.current = null;
-        return { handled: true, message: 'Không còn ô trước đó trên màn hình hiện tại. Hãy di chuyển đến ô cần điền.' };
+        return {
+          handled: true,
+          message: focusedProtectedField
+            ? `Ô ${protectedFieldLabel(focusedProtectedField)} tự động; không có ô nhập liệu khả dụng tiếp theo trong biểu mẫu.`
+            : 'Không còn ô trước đó trên màn hình hiện tại. Hãy di chuyển đến ô cần điền.'
+        };
       }
-      target.element.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      target.element.focus();
+      if (!focusedProtectedField) {
+        target.element.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        target.element.focus();
+      }
       activeFieldRef.current = target;
       lastTargetFieldRef.current = target;
       voiceFieldModeRef.current = 'filling';
-      return { handled: true, message: `Đã tiếp tục điền vào ô ${target.label}.` };
+      return {
+        handled: true,
+        message: focusedProtectedField
+          ? `Ô ${protectedFieldLabel(focusedProtectedField)} tự động; đã chuyển sang ${target.label}.`
+          : `Đã tiếp tục điền vào ô ${target.label}.`
+      };
     }
 
     if (voiceFieldModeRef.current === 'awaiting-field-name') {
@@ -611,7 +662,24 @@ export function GlobalVoiceProvider({ children }: { children: ReactNode }) {
     }
 
     if (filling) {
-      const target = resolveCurrentField(lastTargetFieldRef.current);
+      if (focusedProtectedField) {
+        const target = movePastProtectedField(focusedProtectedField);
+        if (!target) {
+          voiceFieldModeRef.current = 'idle';
+          activeFieldRef.current = null;
+          lastTargetFieldRef.current = null;
+          return {
+            handled: true,
+            message: `Ô ${protectedFieldLabel(focusedProtectedField)} tự động; không có ô nhập liệu khả dụng tiếp theo trong biểu mẫu.`
+          };
+        }
+        return {
+          handled: true,
+          message: `Ô ${protectedFieldLabel(focusedProtectedField)} tự động; đã chuyển sang ${target.label}. Nói tiếp để điền.`
+        };
+      }
+      const target = currentFields.find(field => field.element === document.activeElement) ||
+        resolveCurrentField(lastTargetFieldRef.current);
       if (!target || !target.element.isConnected) {
         voiceFieldModeRef.current = 'idle';
         activeFieldRef.current = null;

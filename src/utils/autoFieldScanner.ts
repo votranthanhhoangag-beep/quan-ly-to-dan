@@ -82,7 +82,10 @@ const synonyms: Array<{ canonical: string; alternatives: string[] }> = [
 ];
 
 const excludedLabelPatterns = [
-  /\bten hang tu nhay\b/u,
+  /^(?:ten hang|ten san pham|ten mat hang)$/u,
+  /\bten (?:hang|san pham|mat hang).*(?:tu nhay|tu dong|tu dien|tu cap nhat)\b/u,
+  /\btu dong theo (?:ma hang|hop dong|cong thuc)\b/u,
+  /\btu (?:nhay|sinh|dong|dien|cap nhat)\b/u,
   /\bso h d tu sinh\b/u,
   /\bso hop dong tu sinh\b/u,
   /\bthanh tien\b/u,
@@ -125,6 +128,15 @@ const getFieldLabels = (field: AutoVoiceField['element']): string[] => {
     .filter(label => label.length > 0 && label.length <= 100)));
 };
 
+const getVoiceFieldRoot = (): ParentNode => {
+  const dialogs = Array.from(document.querySelectorAll<HTMLElement>(
+    'dialog[open], [role="dialog"], [aria-modal="true"]'
+  )).filter(isVisibleInViewport);
+  return dialogs[dialogs.length - 1] ||
+    document.querySelector('main.erp-main') ||
+    document;
+};
+
 const isVisibleInViewport = (element: HTMLElement) => {
   const style = window.getComputedStyle(element);
   const bounds = element.getBoundingClientRect();
@@ -142,6 +154,49 @@ const isRenderedField = (element: HTMLElement) => {
     bounds.width > 0 && bounds.height > 0 && element.getClientRects().length > 0;
 };
 
+export const isProtectedVoiceField = (element: HTMLElement) => {
+  if (!(element instanceof HTMLInputElement ||
+    element instanceof HTMLSelectElement ||
+    element instanceof HTMLTextAreaElement)) return false;
+  return element.disabled ||
+    'readOnly' in element && element.readOnly ||
+    element.getAttribute('aria-disabled') === 'true' ||
+    element.getAttribute('aria-readonly') === 'true' ||
+    element.hasAttribute('data-voice-ignore') ||
+    ['data-auto-generated', 'data-autofill', 'data-calculated', 'data-generated', 'data-derived'].some(attribute =>
+      element.hasAttribute(attribute)) ||
+    getFieldLabels(element).some(isSystemCalculatedVoiceLabel);
+};
+
+const getProtectedVoiceFields = () => Array.from(
+  getVoiceFieldRoot().querySelectorAll<AutoVoiceField['element']>('input, select, textarea')
+).filter(element => isRenderedField(element) && isProtectedVoiceField(element));
+
+export const getNextAvailableVoiceField = (
+  element: HTMLElement,
+  fields: AutoVoiceField[]
+) => {
+  if (!(element instanceof HTMLInputElement ||
+    element instanceof HTMLSelectElement ||
+    element instanceof HTMLTextAreaElement)) return undefined;
+  const form = element.form;
+  const scopedFields = form
+    ? fields.filter(field => field.element.form === form)
+    : fields;
+  if (!scopedFields.length) return undefined;
+  const orderedFields = [...scopedFields].sort((first, second) =>
+    first.element === second.element
+      ? 0
+      : first.element.compareDocumentPosition(second.element) & Node.DOCUMENT_POSITION_FOLLOWING
+        ? -1
+        : 1
+  );
+  const nextField = orderedFields.find(field =>
+    Boolean(element.compareDocumentPosition(field.element) & Node.DOCUMENT_POSITION_FOLLOWING)
+  );
+  return nextField || orderedFields[0];
+};
+
 const getAliases = (label: string) => {
   const normalizedLabel = normalize(label);
   const result = [normalizedLabel];
@@ -155,15 +210,15 @@ const getAliases = (label: string) => {
 
 export const scanVisibleVoiceFields = (): AutoVoiceField[] => {
   if (typeof document === 'undefined') return [];
-  const dialogs = Array.from(document.querySelectorAll<HTMLElement>(
-    'dialog[open], [role="dialog"], [aria-modal="true"]'
-  )).filter(isVisibleInViewport);
-  const root: ParentNode = dialogs[dialogs.length - 1] ||
-    document.querySelector('main.erp-main') ||
-    document;
-  const fields: AutoVoiceField[] = Array.from(root.querySelectorAll<AutoVoiceField['element']>('input, select, textarea'))
+  const fields: AutoVoiceField[] = Array.from(
+    getVoiceFieldRoot().querySelectorAll<AutoVoiceField['element']>('input, select, textarea')
+  )
     .flatMap(element => {
       if (element.hasAttribute('data-voice-ignore') || element.disabled ||
+        element.getAttribute('aria-disabled') === 'true' ||
+        element.getAttribute('aria-readonly') === 'true' ||
+        ['data-auto-generated', 'data-autofill', 'data-calculated', 'data-generated', 'data-derived'].some(attribute =>
+          element.hasAttribute(attribute)) ||
         ('readOnly' in element && element.readOnly) ||
         !isRenderedField(element)) return [];
       if (element instanceof HTMLInputElement &&
@@ -270,6 +325,7 @@ export const scanVisibleVoiceTabs = (): AutoVoiceTab[] => {
 };
 
 const setInputValue = (field: HTMLInputElement | HTMLTextAreaElement, value: string) => {
+  if (isProtectedVoiceField(field)) return false;
   const prototype = field instanceof HTMLTextAreaElement
     ? HTMLTextAreaElement.prototype
     : HTMLInputElement.prototype;
@@ -282,6 +338,7 @@ const setInputValue = (field: HTMLInputElement | HTMLTextAreaElement, value: str
 };
 
 const setSelectValue = (field: HTMLSelectElement, value: string) => {
+  if (isProtectedVoiceField(field)) return false;
   const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
   if (!setter) return false;
   setter.call(field, value);
@@ -514,14 +571,33 @@ const focusFieldCommand = (command: string, fields: AutoVoiceField[]): LocalVoic
   }
 
   const normalizedTarget = normalize(target);
-  const matches = fields.map(field => {
-    const score = Math.max(0, ...field.aliases.map(alias =>
+  const protectedFields = getProtectedVoiceFields().map(element => {
+    const labels = getFieldLabels(element);
+    return {
+      element,
+      label: labels[0] || 'ô tự động',
+      aliases: Array.from(new Set(labels.flatMap(getAliases))),
+      protected: true as const
+    };
+  });
+  const candidates = [
+    ...fields.map(field => ({
+      element: field.element,
+      label: field.label,
+      aliases: field.aliases,
+      field,
+      protected: false as const
+    })),
+    ...protectedFields
+  ];
+  const matches = candidates.map(candidate => {
+    const score = Math.max(0, ...candidate.aliases.map(alias =>
       alias === normalizedTarget ? 100 :
         alias.startsWith(normalizedTarget) ? 80 :
           normalizedTarget.startsWith(alias) ? 60 :
             alias.includes(normalizedTarget) ? 40 : 0
     ));
-    return { field, score };
+    return { candidate, score };
   }).filter(item => item.score > 0)
     .sort((first, second) => second.score - first.score);
   if (!matches.length) {
@@ -539,8 +615,23 @@ const focusFieldCommand = (command: string, fields: AutoVoiceField[]): LocalVoic
       : null;
   }
 
-  focusField(bestMatches[0].field);
-  return { handled: true, message: `Đã tới ô ${bestMatches[0].field.label}.` };
+  const selectedCandidate = bestMatches[0].candidate;
+  if (selectedCandidate.protected) {
+    const nextField = getNextAvailableVoiceField(selectedCandidate.element, fields);
+    if (!nextField) {
+      return {
+        handled: true,
+        message: `Ô ${selectedCandidate.label} là ô tự động; không có ô nhập liệu khả dụng tiếp theo trong biểu mẫu.`
+      };
+    }
+    focusField(nextField);
+    return {
+      handled: true,
+      message: `Đã tới ô ${nextField.label}; đã bỏ qua ô tự động ${selectedCandidate.label}.`
+    };
+  }
+  focusField(selectedCandidate.field);
+  return { handled: true, message: `Đã tới ô ${selectedCandidate.field.label}.` };
 };
 
 const isFillReadinessCommand = (command: string) =>
@@ -711,6 +802,12 @@ const applyTextValue = (
   successMessage = `Đã điền ${field.label} ${value}.`,
   appendToTextarea = false
 ): LocalVoiceResult => {
+  if (isProtectedVoiceField(field.element)) {
+    return {
+      handled: true,
+      message: `Ô ${field.label} là ô tự động; dữ liệu được giữ nguyên. Hãy chuyển sang ô nhập liệu kế tiếp.`
+    };
+  }
   const assignmentKey = `${field.label}:${value}`;
   const now = Date.now();
   if (assignmentKey === lastAssignmentKey && now - lastAssignmentAt < 500) {

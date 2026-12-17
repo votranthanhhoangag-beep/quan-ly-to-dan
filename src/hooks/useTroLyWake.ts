@@ -109,10 +109,12 @@ export function useTroLyWake({ onCommand, onLocalTranscript, getUnrecognizedMess
   const microphoneReadyRef = useRef(false);
   const recognitionRef = useRef<RecognitionLike | null>(null);
   const restartTimerRef = useRef<number | null>(null);
+  const speechTimerRef = useRef<number | null>(null);
   const networkRetryIndexRef = useRef(0);
   const permissionRequestIdRef = useRef(0);
   const lastFinalTranscriptRef = useRef<{ transcript: string; at: number } | null>(null);
   const speechRequestIdRef = useRef(0);
+  const finishedSpeechRequestRef = useRef(0);
   const wakeLockRef = useRef<ScreenWakeLockLike | null>(null);
   const wakeLockRequestPendingRef = useRef(false);
   const requestScreenWakeLockRef = useRef<() => void>(() => undefined);
@@ -159,6 +161,15 @@ export function useTroLyWake({ onCommand, onLocalTranscript, getUnrecognizedMess
     if (restartTimerRef.current !== null) {
       window.clearTimeout(restartTimerRef.current);
       restartTimerRef.current = null;
+    }
+  }, []);
+
+  const cancelSpeech = useCallback(() => {
+    try {
+      window.speechSynthesis?.cancel();
+    } catch (speechError) {
+      const message = speechError instanceof Error ? speechError.message : 'Trình duyệt từ chối dừng âm thanh.';
+      setError(`Không thể dừng âm thanh: ${message}`);
     }
   }, []);
 
@@ -340,7 +351,7 @@ export function useTroLyWake({ onCommand, onLocalTranscript, getUnrecognizedMess
         microphoneReadyRef.current = false;
         clearRestartTimer();
         releaseScreenWakeLock();
-        window.speechSynthesis?.cancel();
+        cancelSpeech();
         updateMode('off');
       } else if (event.error === 'service-not-allowed') {
         setError('Dịch vụ nhận diện tiếng nói bị trình duyệt chặn. Hãy thử cập nhật trình duyệt hoặc kiểm tra mạng.');
@@ -348,6 +359,7 @@ export function useTroLyWake({ onCommand, onLocalTranscript, getUnrecognizedMess
         microphoneReadyRef.current = false;
         clearRestartTimer();
         releaseScreenWakeLock();
+        cancelSpeech();
         updateMode('off');
       } else if (event.error !== 'no-speech' && event.error !== 'aborted') {
         setError(`Không thể nhận diện giọng nói (${event.error}).`);
@@ -384,7 +396,7 @@ export function useTroLyWake({ onCommand, onLocalTranscript, getUnrecognizedMess
         updateMode('off');
       }
     }
-  }, [clearRestartTimer, releaseScreenWakeLock, scheduleRecognitionRestart, stopRecognition, updateMode]);
+  }, [cancelSpeech, clearRestartTimer, releaseScreenWakeLock, scheduleRecognitionRestart, stopRecognition, updateMode]);
 
   useEffect(() => {
     startRecognitionRef.current = startRecognition;
@@ -433,21 +445,26 @@ export function useTroLyWake({ onCommand, onLocalTranscript, getUnrecognizedMess
       stopRecognition();
       releaseScreenWakeLock();
       speechRequestIdRef.current += 1;
-      window.speechSynthesis?.cancel();
+      cancelSpeech();
       setError(message);
       updateMode('off');
     }
-  }, [clearRestartTimer, releaseScreenWakeLock, stopRecognition, updateMode]);
+  }, [cancelSpeech, clearRestartTimer, releaseScreenWakeLock, stopRecognition, updateMode]);
 
   useEffect(() => {
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible' && activeRef.current) {
         void requestScreenWakeLock();
+        if (microphoneReadyRef.current && modeRef.current !== 'speaking') {
+          stopRecognition();
+          recognitionRef.current = null;
+          scheduleRecognitionRestart(150);
+        }
       }
     };
     document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
-  }, [requestScreenWakeLock]);
+  }, [requestScreenWakeLock, scheduleRecognitionRestart, stopRecognition]);
 
   const playWakeTone = useCallback(() => {
     const AudioContextConstructor = window.AudioContext ||
@@ -475,7 +492,13 @@ export function useTroLyWake({ onCommand, onLocalTranscript, getUnrecognizedMess
   }, []);
 
   const finishSpeech = useCallback((nextMode: TroLyVoiceMode, requestId: number) => {
-    if (requestId !== speechRequestIdRef.current) return;
+    if (requestId !== speechRequestIdRef.current ||
+      finishedSpeechRequestRef.current === requestId) return;
+    finishedSpeechRequestRef.current = requestId;
+    if (speechTimerRef.current !== null) {
+      window.clearTimeout(speechTimerRef.current);
+      speechTimerRef.current = null;
+    }
     if (!activeRef.current && nextMode !== 'off') return;
     updateMode(activeRef.current && !microphoneReadyRef.current ? 'requesting_permission' : nextMode);
     if (activeRef.current && microphoneReadyRef.current && nextMode !== 'off') {
@@ -487,23 +510,30 @@ export function useTroLyWake({ onCommand, onLocalTranscript, getUnrecognizedMess
     stopRecognition();
     recognitionRef.current = null;
     const requestId = ++speechRequestIdRef.current;
+    if (speechTimerRef.current !== null) window.clearTimeout(speechTimerRef.current);
+    speechTimerRef.current = null;
     updateMode('speaking');
     setResult(text);
 
-    const synthesis = window.speechSynthesis;
-    if (!synthesis) {
-      setError('Trình duyệt chưa hỗ trợ đọc phản hồi bằng giọng nói.');
-      finishSpeech(nextMode, requestId);
-      return;
-    }
-    synthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(normalizeSpeechText(text));
-    utterance.lang = 'vi-VN';
-    const vietnameseVoice = getPreferredVietnameseVoice(synthesis.getVoices());
-    if (vietnameseVoice) utterance.voice = vietnameseVoice;
-    utterance.onend = () => finishSpeech(nextMode, requestId);
-    utterance.onerror = () => finishSpeech(nextMode, requestId);
     try {
+      const synthesis = window.speechSynthesis;
+      if (!synthesis) {
+        setError('Trình duyệt chưa hỗ trợ đọc phản hồi bằng giọng nói.');
+        finishSpeech(nextMode, requestId);
+        return;
+      }
+      synthesis.cancel();
+      const spokenText = normalizeSpeechText(text);
+      const utterance = new SpeechSynthesisUtterance(spokenText);
+      utterance.lang = 'vi-VN';
+      const vietnameseVoice = getPreferredVietnameseVoice(synthesis.getVoices());
+      if (vietnameseVoice) utterance.voice = vietnameseVoice;
+      utterance.onend = () => finishSpeech(nextMode, requestId);
+      utterance.onerror = () => finishSpeech(nextMode, requestId);
+      speechTimerRef.current = window.setTimeout(
+        () => finishSpeech(nextMode, requestId),
+        Math.max(12000, Math.min(90000, spokenText.length * 150))
+      );
       synthesis.speak(utterance);
     } catch (speechError) {
       const message = speechError instanceof Error ? speechError.message : 'Trình duyệt từ chối phát âm thanh.';
@@ -534,9 +564,10 @@ export function useTroLyWake({ onCommand, onLocalTranscript, getUnrecognizedMess
     void Promise.resolve(onCommandRef.current(commandText))
       .then(response => {
         if (response.startsWith('Chưa nhận ra')) {
-          setResult(getUnrecognizedMessageRef.current?.() ||
-            'Nghe chưa rõ — giữ nguyên ô hiện tại, chờ lệnh tiếp theo.');
-          scheduleRecognitionRestart();
+          const feedback = getUnrecognizedMessageRef.current?.() ||
+            'Nghe chưa rõ — giữ nguyên ô hiện tại, chờ lệnh tiếp theo.';
+          setResult(feedback);
+          speakRef.current(feedback, 'listening_command');
           return;
         }
         setResult(response);
@@ -551,7 +582,7 @@ export function useTroLyWake({ onCommand, onLocalTranscript, getUnrecognizedMess
       .finally(() => {
         processingRef.current = false;
       });
-  }, [scheduleRecognitionRestart]);
+  }, []);
 
   useEffect(() => {
     speakRef.current = speak;
@@ -569,8 +600,8 @@ export function useTroLyWake({ onCommand, onLocalTranscript, getUnrecognizedMess
       clearRestartTimer();
       releaseScreenWakeLock();
       speechRequestIdRef.current += 1;
-      window.speechSynthesis?.cancel();
       setError('');
+      cancelSpeech();
       updateMode('off');
       return;
     }
@@ -592,6 +623,7 @@ export function useTroLyWake({ onCommand, onLocalTranscript, getUnrecognizedMess
   }, [
     clearRestartTimer,
     releaseScreenWakeLock,
+    cancelSpeech,
     requestMicrophonePermission,
     requestScreenWakeLock,
     stopRecognition,
@@ -607,7 +639,12 @@ export function useTroLyWake({ onCommand, onLocalTranscript, getUnrecognizedMess
     clearRestartTimer();
     releaseScreenWakeLock();
     speechRequestIdRef.current += 1;
-    window.speechSynthesis?.cancel();
+    if (speechTimerRef.current !== null) window.clearTimeout(speechTimerRef.current);
+    try {
+      window.speechSynthesis?.cancel();
+    } catch (speechError) {
+      console.error('Không thể dừng âm thanh khi đóng trợ lý giọng nói:', speechError);
+    }
     void audioContextRef.current?.close();
   }, [clearRestartTimer, releaseScreenWakeLock, stopRecognition]);
 

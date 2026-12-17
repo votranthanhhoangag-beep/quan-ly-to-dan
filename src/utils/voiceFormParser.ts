@@ -51,14 +51,8 @@ export const parseVietnameseNumber = (input: string): number | undefined => {
       continue;
     }
 
-    if (token === 'mươi') {
+    if (word === 'muoi') {
       section += (pending ?? 1) * 10;
-      pending = undefined;
-      found = true;
-      continue;
-    }
-    if (token === 'mười') {
-      section += 10;
       pending = undefined;
       found = true;
       continue;
