@@ -32,18 +32,22 @@ const normalize = (value: string) => value
   .trim();
 
 const formatDateInputValue = (value: string) => {
-  const normalized = normalize(value).replace(/[.,;:!?]+$/u, '').trim();
-  const isoDate = /^(\d{4})-(\d{1,2})-(\d{1,2})$/u.exec(normalized);
-  const numericDate = /^(\d{1,2})[/. -](\d{1,2})[/. -](\d{2,4})$/u.exec(normalized);
-  const spokenDate = /^(?:ngay\s+)?(\d{1,2})\s+thang\s+(\d{1,2})(?:\s+nam\s+(\d{2,4}))?$/u.exec(normalized);
+  const rawValue = value.trim();
+  const normalized = normalize(rawValue).replace(/[.,;:!?]+$/u, '').trim();
+  const isoDate = /^(\d{4})-(\d{1,2})-(\d{1,2})$/u.exec(rawValue);
+  const numericDate = /^(\d{1,2})[/. -](\d{1,2})[/. -](\d{2,4})$/u.exec(rawValue);
+  const spokenDate = /^(?:ngay\s+)?(.+?)\s+thang\s+(.+?)(?:\s+nam\s+(.+))?$/u.exec(normalized);
+  const spokenDay = spokenDate ? parseVietnameseNumber(spokenDate[1]) : undefined;
+  const spokenMonth = spokenDate ? parseVietnameseNumber(spokenDate[2]) : undefined;
+  const spokenYear = spokenDate?.[3] ? parseVietnameseNumber(spokenDate[3]) : undefined;
   const yearFirst = isoDate
     ? { year: Number(isoDate[1]), month: Number(isoDate[2]), day: Number(isoDate[3]) }
     : null;
   const parts = yearFirst || (numericDate || spokenDate
     ? {
-      year: Number((numericDate || spokenDate)?.[3]) || new Date().getFullYear(),
-      month: Number((numericDate || spokenDate)?.[2]),
-      day: Number((numericDate || spokenDate)?.[1])
+      year: Number(numericDate?.[3]) || spokenYear || new Date().getFullYear(),
+      month: Number(numericDate?.[2]) || spokenMonth || 0,
+      day: Number(numericDate?.[1]) || spokenDay || 0
     }
     : null);
   if (!parts) return undefined;
@@ -59,10 +63,9 @@ export const normalizeVoiceFieldValue = (
   field: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement,
   value: string
 ) => {
-  const normalized = normalizeSpokenNoteText(value);
   return field instanceof HTMLInputElement && field.type === 'date'
-    ? formatDateInputValue(normalized)
-    : normalized;
+    ? formatDateInputValue(value)
+    : normalizeSpokenNoteText(value);
 };
 
 const synonyms: Array<{ canonical: string; alternatives: string[] }> = [
@@ -271,6 +274,15 @@ const setInputValue = (field: HTMLInputElement | HTMLTextAreaElement, value: str
     ? HTMLTextAreaElement.prototype
     : HTMLInputElement.prototype;
   const setter = Object.getOwnPropertyDescriptor(prototype, 'value')?.set;
+  if (!setter) return false;
+  setter.call(field, value);
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  field.dispatchEvent(new Event('change', { bubbles: true }));
+  return true;
+};
+
+const setSelectValue = (field: HTMLSelectElement, value: string) => {
+  const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
   if (!setter) return false;
   setter.call(field, value);
   field.dispatchEvent(new Event('input', { bubbles: true }));
@@ -620,8 +632,9 @@ export const processAutoFieldVoiceCommand = (
             : `Không tìm thấy lựa chọn “${value}” trong danh sách “${activeField.label}”.`
         };
       }
-      activeField.element.value = matches[0].value;
-      activeField.element.dispatchEvent(new Event('change', { bubbles: true }));
+      if (!setSelectValue(activeField.element, matches[0].value)) {
+        return { handled: true, message: `Không thể cập nhật ${activeField.label}, giữ nguyên giá trị.` };
+      }
       return { handled: true, message: `Đã chọn “${matches[0].textContent?.trim() || value}”.` };
     }
     if (!['text', 'search-dropdown'].includes(activeField.kind)) {
@@ -679,8 +692,9 @@ export const processAutoFieldVoiceCommand = (
           : `Không tìm thấy lựa chọn “${value}” trong “${field.label}”.`;
         return { handled: true, message: `Nghe chưa rõ — ${message} Giữ nguyên ô và chờ lệnh tiếp theo.` };
       }
-      field.element.value = options[0].value;
-      field.element.dispatchEvent(new Event('change', { bubbles: true }));
+      if (!setSelectValue(field.element, options[0].value)) {
+        return { handled: true, message: `Không thể cập nhật ${field.label}, giữ nguyên giá trị.` };
+      }
       lastAssignmentKey = assignmentKey;
       lastAssignmentAt = now;
       return { handled: true, message: `Đã chọn “${options[0].textContent?.trim() || value}”.` };

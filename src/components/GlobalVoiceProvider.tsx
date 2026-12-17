@@ -20,7 +20,9 @@ import { useAutoFieldScanner } from '../hooks/useAutoFieldScanner';
 import { getSpokenContractCode } from '../utils/speechText';
 import {
   getFocusedVoiceFieldLabel,
-  processAutoFieldVoiceCommand
+  processAutoFieldVoiceCommand,
+  scanVisibleVoiceFields,
+  type AutoVoiceField
 } from '../utils/autoFieldScanner';
 
 type VoiceMode = TroLyVoiceMode;
@@ -69,7 +71,7 @@ const isVoiceNotesNavigation = (command: string) =>
   /^(?:(?:mo bang|mo|vao|hien thi)\s+)?(?:ghi chu|so tay ghi chu|nhat ky ghi chu)$/u.test(command);
 
 const isMoveToFieldCommand = (command: string) =>
-  /^(?:(?:hay|tro ly)\s+)?(?:di chuyen|chuyen o|chuyen den o|chuyen sang o|toi o|den o|di den o|toi truong|den truong)$/u.test(command);
+  /^(?:(?:hay|tro ly)\s+)?(?:di chuyen(?: toi| den| sang)? o|di chuyen|chuyen o|chuyen den o|chuyen sang o|toi o|den o|di den o|toi truong|den truong)$/u.test(command);
 
 const isStartVoiceFillCommand = (command: string) =>
   /^(?:(?:hay|tro ly)\s+)?(?:dien|nhap)(?:\s+(?:du lieu|thong tin))?(?:\s+vao(?:\s+(?:o|truong)(?:\s+(?:nay|hien tai))?)?)?$/u.test(command);
@@ -328,7 +330,8 @@ export function GlobalVoiceProvider({ children }: { children: ReactNode }) {
   const pendingReportContextRef = useRef('');
   const lastQueriedContractRef = useRef<string | null>(null);
   const voiceFieldModeRef = useRef<'idle' | 'awaiting-field-name' | 'filling'>('idle');
-  const selectedVoiceFieldRef = useRef<HTMLElement | null>(null);
+  const activeFieldRef = useRef<AutoVoiceField | null>(null);
+  const lastTargetFieldRef = useRef<AutoVoiceField | null>(null);
   const fields = useAutoFieldScanner();
   const assistantContracts = contracts.filter(contract =>
     contract.contractType === 'SUB'
@@ -521,20 +524,32 @@ export function GlobalVoiceProvider({ children }: { children: ReactNode }) {
   }, [submitCommand]);
   const handleLocalTranscript = useCallback((transcript: string) => {
     const normalizedTranscript = normalize(transcript);
+    const currentFields = scanVisibleVoiceFields();
+    const resolveCurrentField = (previous: AutoVoiceField | null) => {
+      if (!previous) return undefined;
+      const current = currentFields.find(field => field.element === previous.element);
+      if (current) return current;
+      const matchingLabels = currentFields.filter(field =>
+        normalize(field.label) === normalize(previous.label));
+      return matchingLabels.length === 1 ? matchingLabels[0] : undefined;
+    };
+
     if (isMoveToFieldCommand(normalizedTranscript)) {
       voiceFieldModeRef.current = 'awaiting-field-name';
       return { handled: true, message: 'Đã sẵn sàng. Hãy nói tên ô cần đến.' };
     }
 
     if (isStartVoiceFillCommand(normalizedTranscript)) {
-      const target = fields.find(field => field.element === document.activeElement) ||
-        fields.find(field => field.element === selectedVoiceFieldRef.current);
+      const target = currentFields.find(field => field.element === document.activeElement) ||
+        resolveCurrentField(activeFieldRef.current) ||
+        resolveCurrentField(lastTargetFieldRef.current);
       if (!target) {
         voiceFieldModeRef.current = 'idle';
         return { handled: true, message: 'Chưa có ô nhập liệu được chọn. Hãy di chuyển đến ô cần điền trước.' };
       }
       target.element.focus();
-      selectedVoiceFieldRef.current = target.element;
+      activeFieldRef.current = target;
+      lastTargetFieldRef.current = target;
       voiceFieldModeRef.current = 'filling';
       return { handled: true, message: `Đã sẵn sàng điền vào ô ${target.label}.` };
     }
@@ -546,15 +561,19 @@ export function GlobalVoiceProvider({ children }: { children: ReactNode }) {
     }
 
     if (isContinueVoiceFillCommand(normalizedTranscript)) {
-      const target = fields.find(field => field.element === selectedVoiceFieldRef.current) ||
-        fields.find(field => field.element === document.activeElement);
+      const target = resolveCurrentField(lastTargetFieldRef.current) ||
+        currentFields.find(field => field.element === document.activeElement) ||
+        resolveCurrentField(activeFieldRef.current);
       if (!target) {
         voiceFieldModeRef.current = 'idle';
-        selectedVoiceFieldRef.current = null;
+        activeFieldRef.current = null;
+        lastTargetFieldRef.current = null;
         return { handled: true, message: 'Không còn ô trước đó trên màn hình hiện tại. Hãy di chuyển đến ô cần điền.' };
       }
+      target.element.scrollIntoView({ behavior: 'smooth', block: 'center' });
       target.element.focus();
-      selectedVoiceFieldRef.current = target.element;
+      activeFieldRef.current = target;
+      lastTargetFieldRef.current = target;
       voiceFieldModeRef.current = 'filling';
       return { handled: true, message: `Đã tiếp tục điền vào ô ${target.label}.` };
     }
@@ -562,14 +581,16 @@ export function GlobalVoiceProvider({ children }: { children: ReactNode }) {
     if (voiceFieldModeRef.current === 'awaiting-field-name') {
       if (isExplicitDestinationNavigation(normalizedTranscript)) {
         voiceFieldModeRef.current = 'idle';
-        selectedVoiceFieldRef.current = null;
+        activeFieldRef.current = null;
+        lastTargetFieldRef.current = null;
         return { handled: false };
       }
-      const result = processAutoFieldVoiceCommand(`đi đến ô ${transcript}`, fields);
+      const result = processAutoFieldVoiceCommand(`đi đến ô ${transcript}`, currentFields);
       if (result.message?.startsWith('Đã tới ô ') || result.message?.startsWith('Đã chọn ô ')) {
-        const selected = fields.find(field => field.element === document.activeElement);
+        const selected = currentFields.find(field => field.element === document.activeElement);
         if (selected) {
-          selectedVoiceFieldRef.current = selected.element;
+          activeFieldRef.current = selected;
+          lastTargetFieldRef.current = selected;
           voiceFieldModeRef.current = 'idle';
           return {
             handled: true,
@@ -584,34 +605,39 @@ export function GlobalVoiceProvider({ children }: { children: ReactNode }) {
     if (isExplicitDestinationNavigation(normalizedTranscript) ||
       !filling && isPureDestinationNavigation(normalizedTranscript)) {
       voiceFieldModeRef.current = 'idle';
-      selectedVoiceFieldRef.current = null;
+      activeFieldRef.current = null;
+      lastTargetFieldRef.current = null;
       return { handled: false };
     }
 
     if (filling) {
-      const target = fields.find(field => field.element === selectedVoiceFieldRef.current);
+      const target = resolveCurrentField(lastTargetFieldRef.current);
       if (!target || !target.element.isConnected) {
         voiceFieldModeRef.current = 'idle';
-        selectedVoiceFieldRef.current = null;
+        activeFieldRef.current = null;
+        lastTargetFieldRef.current = null;
         return { handled: true, message: 'Ô đang điền không còn trên màn hình. Hãy di chuyển đến ô cần điền.' };
       }
       target.element.focus();
+      activeFieldRef.current = target;
+      lastTargetFieldRef.current = target;
     }
 
-    const result = processAutoFieldVoiceCommand(transcript, fields, {
+    const result = processAutoFieldVoiceCommand(transcript, currentFields, {
       allowActiveFieldInput: filling,
       appendToTextarea: filling
     });
-    const focusedField = fields.find(field => field.element === document.activeElement);
+    const focusedField = currentFields.find(field => field.element === document.activeElement);
     if (focusedField && result.handled &&
       (result.message?.startsWith('Đã tới ô ') ||
         result.message?.startsWith('Đã chuyển tới ô ') ||
         result.message?.startsWith('Đã điền ') ||
         result.message?.startsWith('Đã lọc '))) {
-      selectedVoiceFieldRef.current = focusedField.element;
+      activeFieldRef.current = focusedField;
+      lastTargetFieldRef.current = focusedField;
     }
     return result;
-  }, [fields]);
+  }, []);
   const getUnrecognizedMessage = useCallback(() =>
     `Nghe chưa rõ — giữ nguyên ${getFocusedVoiceFieldLabel(fields)}, chờ lệnh tiếp theo.`, [fields]);
   const troLy = useTroLyWake({
