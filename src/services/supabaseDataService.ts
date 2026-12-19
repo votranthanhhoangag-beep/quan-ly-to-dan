@@ -20,6 +20,23 @@ const formatSupabaseError = (err: unknown): string => {
   return err instanceof Error ? err.message : String(err);
 };
 
+const isTimeoutError = (error: unknown) => {
+  if (error instanceof Error) return error.name === 'TimeoutError' || /timed?\s*out|timeout/i.test(error.message);
+  if (typeof error === 'object' && error !== null) {
+    const errorObj = error as Record<string, unknown>;
+    return errorObj.name === 'TimeoutError' || /timed?\s*out|timeout/i.test(String(errorObj.message || ''));
+  }
+  return false;
+};
+
+const getErrorMessage = (error: unknown) => {
+  if (error instanceof Error) return error.message;
+  if (typeof error === 'object' && error !== null && 'message' in error) {
+    return String(error.message || '');
+  }
+  return '';
+};
+
 const pendingSaves = new Map<string, Promise<unknown[]>>();
 
 export async function fetchDataStores(keys: readonly string[]): Promise<Map<string, unknown[]>> {
@@ -66,27 +83,46 @@ export async function saveDataStore(key: string, userId: string | undefined, ite
       payload.updated_by = userId;
     }
 
-    const { error: upsertError } = await client
-      .from('app_data_stores')
-      .upsert(payload, { onConflict: 'key' });
+    const upsertWithTimeoutRetry = async (
+      data: Record<string, unknown>,
+      options?: { onConflict: string }
+    ) => {
+      let lastError: unknown;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        try {
+          const { error } = await client
+            .from('app_data_stores')
+            .upsert(data, options)
+            .abortSignal(AbortSignal.timeout(20000));
+          if (!error) return null;
+          lastError = error;
+        } catch (error) {
+          lastError = error;
+        }
+
+        if (!isTimeoutError(lastError) || attempt === 2) return lastError;
+        await new Promise(resolve => window.setTimeout(resolve, 300 * (attempt + 1)));
+      }
+      return lastError;
+    };
+
+    const upsertError = await upsertWithTimeoutRetry(payload, { onConflict: 'key' });
 
     if (!upsertError) {
       return items;
     }
 
     // Nếu xảy ra lỗi do schema cũ còn đòi hỏi cột user_id, fallback tương thích ngược
-    if (userId && upsertError.message?.includes('user_id')) {
-      const { error: legacyError } = await client
-        .from('app_data_stores')
-        .upsert({
-          user_id: userId,
-          key,
-          data: items,
-          updated_at: new Date().toISOString()
-        });
+    if (userId && getErrorMessage(upsertError).includes('user_id')) {
+      const legacyError = await upsertWithTimeoutRetry({
+        user_id: userId,
+        key,
+        data: items,
+        updated_at: new Date().toISOString()
+      });
 
       if (!legacyError) {
-          return items;
+        return items;
       }
       throw new Error(formatSupabaseError(legacyError));
     }

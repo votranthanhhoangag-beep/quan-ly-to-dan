@@ -11,6 +11,7 @@ import { useAuth } from '../context/AuthContext';
 import { logDailyAction } from '../utils/logger';
 import { matchesDateRange, normalizeFilterText } from '../utils/listFilters';
 import { exportTableToExcel } from '../utils/exportExcel';
+import ExcelImportPanel from './ExcelImportPanel';
 
 interface ReceiptSource {
   contract: ContractItem;
@@ -1322,6 +1323,62 @@ export default function KnittingExportManager() {
             </button>
           </div>
         </div>
+        <ExcelImportPanel
+          fields={[
+            { key: 'sourceContractNo', label: 'Số HĐ Tổ Đan', aliases: ['HĐ Tổ Đan', 'Hợp đồng tổ đan', 'Số hợp đồng'], required: true },
+            { key: 'productCode', label: 'Mã hàng', aliases: ['Mã sản phẩm', 'Product code'], required: true },
+            { key: 'date', label: 'Ngày xuất', aliases: ['Ngày', 'Ngày giao'], type: 'date', required: true },
+            { key: 'quantity', label: 'Số lượng giao thực tế', aliases: ['SL', 'Số lượng', 'Số cái', 'Số bộ'], type: 'number', required: true, min: 0.000001 },
+            { key: 'companyBContractNo', label: 'Số HĐ Công ty B', aliases: ['HĐ Công ty B', 'Số HĐ B'] },
+            { key: 'receivingDriver', label: 'Tài xế nhận hàng', aliases: ['Tài xế', 'Người nhận', 'Biển số xe'] },
+            { key: 'note', label: 'Ghi chú', aliases: ['Diễn giải'] }
+          ]}
+          onApply={values => {
+            const source = receiptSources.find(item =>
+              item.contract.contractNo.trim().toLowerCase() === values.sourceContractNo.trim().toLowerCase() &&
+              item.contract.productCode.trim().toLowerCase() === values.productCode.trim().toLowerCase() &&
+              (item.selectable || selectedSourceKeys.includes(item.key))
+            );
+            if (!source) {
+              window.alert('Không tìm thấy phiếu nhận hàng nguồn còn khả dụng khớp với HĐ Tổ Đan và Mã hàng.');
+              return;
+            }
+            const hasIncompatibleSelection = selectedSources.some(item =>
+              item.contract.productCode.trim().toLowerCase() !== source.contract.productCode.trim().toLowerCase() ||
+              String(item.contract.parentContractNo || '').trim().toLowerCase() !== String(source.contract.parentContractNo || '').trim().toLowerCase()
+            );
+            if (hasIncompatibleSelection) {
+              window.alert('Các phiếu nguồn đang chọn khác Mã hàng hoặc HĐ Công ty A. Hãy làm mới biểu mẫu trước khi nạp dòng này.');
+              return;
+            }
+
+            const companyContracts = getCompanyContractGroups(source.contract.productCode);
+            const selectedCompanyContract = values.companyBContractNo
+              ? companyContracts.find(item =>
+                item.contract.contractNo.trim().toLowerCase() === values.companyBContractNo.trim().toLowerCase()
+              )?.contract
+              : companyContracts.find(item => String(item.contract.id) === String(source.companyBContractId))?.contract ||
+                companyContracts[0]?.contract;
+            if (values.companyBContractNo && !selectedCompanyContract) {
+              window.alert('Không tìm thấy HĐ Công ty B trong danh sách hợp đồng cùng Mã hàng của phiếu nguồn.');
+              return;
+            }
+
+            setSelectedSourceKeys(Array.from(new Set([...selectedSourceKeys, source.key])));
+            setCompanyBContractId(selectedCompanyContract ? String(selectedCompanyContract.id) : '');
+            setCompanyBContractNo(selectedCompanyContract?.contractNo || source.contract.parentContractNo || '');
+            setDate(values.date);
+            setReceivingDriver(values.receivingDriver);
+            setTotalExportedPieces(values.quantity);
+            setNote(values.note);
+            setIsGraded(false);
+            setShowQuantities(false);
+            setGoodBundles('');
+            setGoodSizeQuantities({});
+            setDefectiveBundles('');
+            setDefectiveSizeQuantities({});
+          }}
+        />
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))', gap: '12px' }}>
           <label style={{ display: 'grid', gap: '5px', fontSize: '12px', fontWeight: 700 }}>
             Nguồn hàng · có thể chọn nhiều phiếu nhận hàng đan hoặc nhận sửa khoán

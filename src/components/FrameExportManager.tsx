@@ -11,6 +11,7 @@ import {
   getTodayDateString,
   isValidDebtDueDate
 } from '../utils/contractDebt';
+import ExcelImportPanel from './ExcelImportPanel';
 
 interface ReceiveFormRow {
   id: string;
@@ -683,6 +684,65 @@ export default function FrameExportManager() {
       </header>
 
       <form {...formDraftProps} onSubmit={handleSubmit} style={{ display: 'grid', gap: '15px' }}>
+        <ExcelImportPanel
+          fields={[
+            { key: 'craftGroupLeader', label: 'Tên Tổ Đan', aliases: ['Tổ đan', 'Hộ đan'] },
+            { key: 'contractNo', label: 'Số HĐ Tổ Đan', aliases: ['Hợp đồng', 'Số hợp đồng', 'Mã HĐ'] },
+            { key: 'productCode', label: 'Mã hàng', aliases: ['Mã sản phẩm', 'Product code'], required: true },
+            { key: 'receivedDate', label: 'Ngày nhận', aliases: ['Ngày', 'Ngày nhập'], type: 'date', required: true },
+            { key: 'quantity', label: 'Số lượng nhận', aliases: ['SL', 'Số lượng', 'SL nhận'], type: 'number', required: true, min: 0.000001 },
+            { key: 'paidAmount', label: 'Đã trả đợt này', aliases: ['Tiền công', 'Số tiền trả', 'Thanh toán'], type: 'number', min: 0 },
+            { key: 'debtDueDate', label: 'Hạn trả nợ', aliases: ['Ngày hạn trả', 'Hạn thanh toán'], type: 'date' }
+          ]}
+          onApply={values => {
+            const normalizedCode = values.productCode.trim().toLowerCase();
+            const matches = subContracts.filter(item =>
+              String(item.productCode || '').trim().toLowerCase() === normalizedCode &&
+              (!values.contractNo || String(item.contractNo || '').trim().toLowerCase() === values.contractNo.trim().toLowerCase()) &&
+              (!values.craftGroupLeader || normalizeArtisanName(item.craftGroupLeader) === normalizeArtisanName(values.craftGroupLeader))
+            );
+            if (matches.length !== 1) {
+              window.alert(matches.length
+                ? 'Có nhiều HĐ Tổ Đan khớp Mã hàng. Hãy bổ sung Số HĐ hoặc Tổ Đan trong bảng xem trước.'
+                : 'Không tìm thấy HĐ Tổ Đan khớp với Mã hàng / Số HĐ / Tổ Đan trong file.');
+              return;
+            }
+            const contract = matches[0];
+
+            const artisanName = String(contract.craftGroupLeader || '').trim();
+            const hasDifferentArtisan = rows.some(row => {
+              if (!row.contractId) return false;
+              const selectedContract = subContracts.find(item => String(item.id) === row.contractId);
+              return selectedContract &&
+                normalizeArtisanName(selectedContract.craftGroupLeader) !== normalizeArtisanName(artisanName);
+            });
+            if (hasDifferentArtisan) {
+              window.alert('Phiếu hiện tại đã có dòng của Tổ Đan khác. Hãy lưu hoặc làm mới phiếu trước khi nạp dòng này.');
+              return;
+            }
+
+            setSelectedArtisanName(artisanName);
+            setArtisanSearchTerm(artisanName);
+            setRows(current => {
+              const existingRow = current.find(row => row.contractId === String(contract.id)) ||
+                current.find(row => !row.contractId);
+              const baseRow = existingRow || createRow();
+              const nextRow: ReceiveFormRow = {
+                ...baseRow,
+                contractId: String(contract.id),
+                itemTypeOption: contract.itemTypeOption || 'BO',
+                quantity: values.quantity,
+                paidAmount: values.paidAmount,
+                receivedDate: values.receivedDate,
+                debtDueDate: values.debtDueDate || baseRow.debtDueDate,
+                sizeQuantities: baseRow.sizeQuantities || Object.fromEntries(getSetSizeKeys(contract).map(key => [key, '']))
+              };
+              return existingRow
+                ? current.map(row => row.id === existingRow.id ? nextRow : row)
+                : [...current, nextRow];
+            });
+          }}
+        />
         <section style={{ ...cardStyle, backgroundColor: '#f8fafc' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '12px' }}>
             <h3 style={{ margin: 0, color: '#1e293b', fontSize: '15px' }}>

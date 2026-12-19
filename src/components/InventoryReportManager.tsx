@@ -8,6 +8,7 @@ import { usePersistentFormDraft } from '../hooks/usePersistentFormDraft';
 import { useAuth } from '../context/AuthContext';
 import { logDailyAction } from '../utils/logger';
 import { matchesMonthFilter, normalizeFilterText } from '../utils/listFilters';
+import ExcelImportPanel from './ExcelImportPanel';
 
 type MaterialUnit = string;
 
@@ -1124,6 +1125,49 @@ const handleSaveTransaction = (e: React.FormEvent) => {
               </button>
             )}
           </div>
+
+          <ExcelImportPanel
+            fields={[
+              { key: 'date', label: 'Ngày nhập', aliases: ['Ngày', 'Ngày chứng từ', 'Ngày nhập khung'], type: 'date', required: true },
+              { key: 'craftGroupLeader', label: 'Tên Tổ Đan', aliases: ['Tổ đan', 'Hộ đan'] },
+              { key: 'contractNo', label: 'Số HĐ Tổ Đan', aliases: ['Hợp đồng', 'Số hợp đồng', 'Mã HĐ'] },
+              { key: 'productCode', label: 'Mã hàng', aliases: ['Mã sản phẩm', 'Product code'], required: true },
+              { key: 'quantity', label: 'Số lượng nhập', aliases: ['SL', 'Số lượng', 'SL nhập'], type: 'number', required: true, min: 0.000001 },
+              { key: 'note', label: 'Ghi chú', aliases: ['Diễn giải', 'Ghi chú nhập'] }
+            ]}
+            onApply={values => {
+              const normalizedCode = values.productCode.trim().toLowerCase();
+              const matchingSubContracts = subContracts.filter((contract: any) =>
+                String(contract.productCode || '').trim().toLowerCase() === normalizedCode &&
+                (!values.contractNo || String(contract.contractNo || '').trim().toLowerCase() === values.contractNo.trim().toLowerCase()) &&
+                (!values.craftGroupLeader || String(contract.craftGroupLeader || '').trim().toLowerCase() === values.craftGroupLeader.trim().toLowerCase())
+              );
+              const selected = matchingSubContracts.length === 1 ? matchingSubContracts[0] : null;
+              if (!selected) {
+                window.alert('Không tìm thấy duy nhất HĐ Tổ Đan khớp với Mã hàng / Số HĐ / Tổ Đan. Vui lòng kiểm tra các trường này trong file.');
+                return;
+              }
+
+              setTransType('NK_KHUNG');
+              setIsSupplementalFrameReceipt(false);
+              setSelectedReturnAllocationKey('');
+              setTransDate(values.date);
+              setSelectedWeavingGroup(String(selected.craftGroupLeader || ''));
+              setWeavingGroupQuery(String(selected.craftGroupLeader || ''));
+              setSelectedSubContractId(String(selected.id));
+              setSelectedProductCode(String(selected.productCode || ''));
+              setProductName(String(selected.productName || ''));
+              setContractNo(String(selected.contractNo || ''));
+              setPartnerName(String(selected.craftGroupLeader || ''));
+              const option = selected.itemTypeOption || 'BO';
+              setUnitOption(option === 'CAI' || option === 'CA_HAI' ? option : 'BO');
+              setSizeQuantities(Object.fromEntries(
+                Object.keys(selected.sizeQuantities || {}).map(sizeName => [sizeName, ''])
+              ));
+              setQuantity(values.quantity);
+              setNote(values.note);
+            }}
+          />
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '14px', marginBottom: '14px' }}>
             <div>

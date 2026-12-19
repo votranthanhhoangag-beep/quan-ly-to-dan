@@ -15,6 +15,7 @@ import { generateCompanyContractNumber } from '../utils/companyContractNumber';
 import { matchesDateRange, normalizeFilterText } from '../utils/listFilters';
 import { areProductNamesEqual, findClosestProductName } from '../utils/productNameSearch';
 import { getKnittingDeadlineFromFirstFrameReceipt } from '../utils/knittingDeadline';
+import ExcelImportPanel from './ExcelImportPanel';
 
 type MaterialUnit = string;
 
@@ -2587,6 +2588,23 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
             </div>
           </div>
 
+          <ExcelImportPanel
+            fields={[
+              { key: 'companyName', label: 'Tên Công ty', aliases: ['Đối tác', 'Công ty', 'Khách hàng'], required: true },
+              { key: 'productCode', label: 'Mã hàng', aliases: ['Mã sản phẩm', 'Product code'], required: true },
+              { key: 'quantity', label: 'Số lượng', aliases: ['SL', 'Số lượng hợp đồng', 'Số lượng bộ'], type: 'number', required: true, min: 0.000001 },
+              { key: 'unitPrice', label: 'Đơn giá', aliases: ['Giá', 'Đơn giá sản phẩm'], type: 'number', required: true, min: 0 },
+              { key: 'dueDate', label: 'Hạn giao', aliases: ['Hạn giao hàng', 'Ngày giao', 'Ngày hạn'], type: 'date', required: true }
+            ]}
+            onApply={values => {
+              setCompanyName(values.companyName);
+              handleProductCodeSelect(values.productCode);
+              setQuantity(values.quantity);
+              setUnitPrice(values.unitPrice);
+              setDueDate(values.dueDate);
+            }}
+          />
+
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px' }}>
             <div>
               <label style={{ display: 'block', fontSize: '13px', fontWeight: '600', marginBottom: '6px' }}>Tên Công Ty Đối Tác:</label>
@@ -3376,6 +3394,24 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
             </div>
           </div>
 
+          <ExcelImportPanel
+            fields={[
+              { key: 'craftGroupLeader', label: 'Tên Tổ Đan', aliases: ['Tổ đan', 'Hộ đan', 'Người nhận khoán'], required: true },
+              { key: 'productCode', label: 'Mã hàng', aliases: ['Mã sản phẩm', 'Product code'], required: true },
+              { key: 'quantity', label: 'Số lượng hợp đồng', aliases: ['SL', 'Số lượng', 'Số bộ'], type: 'number', required: true, min: 0.000001 },
+              { key: 'unitPrice', label: 'Đơn giá', aliases: ['Giá khoán'], type: 'number', required: true, min: 0 },
+              { key: 'dueDate', label: 'Hạn đan', aliases: ['Ngày giao', 'Hạn giao hàng', 'Ngày hạn'], type: 'date', required: true }
+            ]}
+            onApply={values => {
+              setCraftGroupLeader(values.craftGroupLeader);
+              handleSubProductCodeSelect(values.productCode);
+              setContractQty(values.quantity);
+              setIsContractQtyManuallyEdited(true);
+              setUnitPrice(values.unitPrice);
+              setDueDate(values.dueDate);
+            }}
+          />
+
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px' }}>
             <div>
               <label style={{ display: 'block', fontSize: '13px', fontWeight: 'bold', marginBottom: '6px', color: '#7c3aed' }}>1. Mã Hàng (Có sổ xuống):</label>
@@ -4142,6 +4178,34 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
       {/* TAB 4: QUẢN LÝ XUẤT KHUNG TỔ ĐAN */}
       {activeTab === 'FRAME_MGMT' && (
         <div style={{ backgroundColor: '#f0f9ff', padding: '20px', borderRadius: '8px', border: '1px solid #bae6fd', marginBottom: '24px' }}>
+          <ExcelImportPanel
+            fields={[
+              { key: 'contractNo', label: 'Số HĐ Tổ Đan', aliases: ['Hợp đồng', 'HĐ', 'Số hợp đồng'] },
+              { key: 'productCode', label: 'Mã hàng', aliases: ['Mã sản phẩm', 'Product code'], required: true },
+              { key: 'craftGroupLeader', label: 'Tên Tổ Đan', aliases: ['Tổ đan', 'Hộ đan'] },
+              { key: 'date', label: 'Ngày xuất', aliases: ['Ngày giao', 'Ngày'], type: 'date', required: true },
+              { key: 'quantity', label: 'Số lượng khung', aliases: ['SL', 'Số lượng', 'SL xuất'], type: 'number', required: true, min: 0.000001 }
+            ]}
+            onApply={values => {
+              const normalizedCode = values.productCode.trim().toLowerCase();
+              const matches = contractItems.filter((contract: any) =>
+                contract?.contractType === 'SUB' &&
+                String(contract.productCode || '').trim().toLowerCase() === normalizedCode &&
+                (!values.contractNo || String(contract.contractNo || '').trim().toLowerCase() === values.contractNo.trim().toLowerCase()) &&
+                (!values.craftGroupLeader || String(contract.craftGroupLeader || '').trim().toLowerCase() === values.craftGroupLeader.trim().toLowerCase())
+              );
+              if (matches.length !== 1) {
+                window.alert(matches.length
+                  ? 'Có nhiều HĐ Tổ Đan khớp Mã hàng. Hãy bổ sung Số HĐ hoặc Tổ Đan trong bảng xem trước.'
+                  : 'Không tìm thấy HĐ Tổ Đan khớp với Mã hàng / Số HĐ / Tổ Đan trong file.');
+                return;
+              }
+              const item = matches[0];
+              openFrameExportModal(item);
+              setFrameExportDate(values.date);
+              setFrameExportQty(values.quantity);
+            }}
+          />
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '16px' }}>
             <h3 style={{ fontSize: '16px', fontWeight: 'bold', color: '#0369a1', margin: 0 }}>
               📦 Danh Sách Hợp Đồng Tổ Đan Đã Xuất Khung

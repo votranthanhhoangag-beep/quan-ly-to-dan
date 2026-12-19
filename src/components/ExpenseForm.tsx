@@ -9,6 +9,10 @@ import { getTodayDateString, isValidDebtDueDate } from '../utils/contractDebt';
 import { logDailyAction } from '../utils/logger';
 import { exportTableToExcel } from '../utils/exportExcel';
 import { matchesDateRange } from '../utils/listFilters';
+import ExcelImportPanel, {
+  type ExcelImportField,
+  type ExcelImportRowValidation
+} from './ExcelImportPanel';
 
 interface ExpenseFormRow {
   id: string;
@@ -85,6 +89,110 @@ const formatAmountInput = (value: string) => {
     .replace(/\B(?=(\d{3})+(?!\d))/g, ',');
   if (decimalIndex < 0) return integerPart;
   return `${integerPart}.${cleaned.slice(decimalIndex + 1).replace(/\./g, '')}`;
+};
+
+const normalizeExpensePaymentStatus = (value: string): 'paid' | 'unpaid' | 'partial' | null => {
+  const normalized = value.trim().toLocaleLowerCase('vi')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd');
+  if (/chua thanh toan|chua tra|con no|unpaid/.test(normalized)) return 'unpaid';
+  if (/mot phan|partial|thanh toan 1 phan/.test(normalized)) return 'partial';
+  if (/da thanh toan|thanh toan du|da tra|paid/.test(normalized)) return 'paid';
+  return null;
+};
+
+const expenseImportFields: ExcelImportField[] = [
+  { key: 'supplierName', label: 'Tên Cơ Sở / Đối Tác', aliases: ['Tên cơ sở', 'Đối tác', 'Nhà cung cấp'] },
+  { key: 'supplierTaxCode', label: 'Mã Số Thuế (MST)', aliases: ['MST', 'Mã số thuế', 'Thuế'] },
+  {
+    key: 'supplierZalo',
+    label: 'Số Zalo',
+    aliases: ['Số điện thoại', 'Điện thoại', 'SĐT', 'Zalo'],
+    normalize: value => {
+      let digits = filterPhoneDigits(String(value ?? ''));
+      if (digits.startsWith('84') && digits.length === 11) digits = `0${digits.slice(2)}`;
+      if (digits.length === 9) digits = `0${digits}`;
+      return digits;
+    },
+    validate: value => value && !isValidVietnamMobileNumber(value)
+      ? 'phải là số di động Việt Nam hợp lệ gồm 10 chữ số'
+      : undefined
+  },
+  { key: 'supplierAddress', label: 'Địa Chỉ', aliases: ['Địa chỉ cơ sở', 'Địa chỉ đối tác'] },
+  { key: 'date', label: 'Ngày Chi', aliases: ['Ngày chi', 'Ngày', 'Ngày chứng từ'], type: 'date', required: true },
+  {
+    key: 'expenseCategory',
+    label: 'Loại chi / Hạng mục',
+    aliases: ['Loại chi', 'Hạng mục', 'Khoản chi', 'Tên nguyên liệu', 'Tên khoản chi'],
+    required: true
+  },
+  { key: 'note', label: 'Nội Dung Chi', aliases: ['Nội dung', 'Diễn giải', 'Ghi chú'] },
+  { key: 'quantity', label: 'Số Lượng', aliases: ['SL', 'Số lượng chi'], type: 'number', required: true, min: 0.000001 },
+  { key: 'unit', label: 'Đơn Vị Tính', aliases: ['ĐVT', 'Đơn vị'] },
+  { key: 'unitPrice', label: 'Đơn Giá', aliases: ['Đơn giá chi'], type: 'number', required: true, min: 0 },
+  {
+    key: 'reportedTotal',
+    label: 'Thành Tiền',
+    aliases: ['Thành tiền', 'Tổng tiền dòng', 'Số tiền'],
+    type: 'number',
+    min: 0,
+    editable: false
+  },
+  {
+    key: 'paymentStatus',
+    label: 'Trạng Thái Thanh Toán',
+    aliases: ['Trạng thái', 'Tình trạng thanh toán'],
+    validate: value => value && !normalizeExpensePaymentStatus(value)
+      ? 'dùng Đã thanh toán, Chưa thanh toán hoặc Thanh toán một phần'
+      : undefined
+  },
+  { key: 'paidAmount', label: 'Số Tiền Đã Thanh Toán', aliases: ['Đã thanh toán', 'Đã trả', 'Số tiền đã trả'], type: 'number', min: 0 },
+  { key: 'nextPaymentDate', label: 'Hạn Thanh Toán Tiếp Theo', aliases: ['Hạn trả', 'Ngày thanh toán tiếp theo'], type: 'date' }
+];
+
+const validateExpenseImportRow = (values: Record<string, string>): ExcelImportRowValidation | null => {
+  const quantity = Number(values.quantity);
+  const unitPrice = Number(values.unitPrice);
+  const lineTotal = quantity * unitPrice;
+  const reportedTotal = values.reportedTotal.trim() ? Number(values.reportedTotal) : null;
+  if (reportedTotal !== null && Math.abs(reportedTotal - lineTotal) > 1) {
+    return { status: 'invalid', message: 'Thành tiền trong file không khớp Số lượng × Đơn giá; hệ thống sẽ tự tính lại.' };
+  }
+
+  const status = values.paymentStatus.trim()
+    ? normalizeExpensePaymentStatus(values.paymentStatus)
+    : null;
+  const paidAmount = values.paidAmount.trim() ? Number(values.paidAmount) : null;
+  if (paidAmount !== null && paidAmount > lineTotal + 1) {
+    return { status: 'invalid', message: 'Số tiền đã thanh toán vượt Thành tiền tự tính.' };
+  }
+  if (status === 'paid' && paidAmount !== null && Math.abs(paidAmount - lineTotal) > 1) {
+    return { status: 'invalid', message: 'Trạng thái Đã thanh toán không khớp số tiền đã trả với Thành tiền.' };
+  }
+  if (status === 'unpaid' && paidAmount !== null && paidAmount > 0) {
+    return { status: 'invalid', message: 'Trạng thái Chưa thanh toán không khớp số tiền đã trả.' };
+  }
+  if (status === 'partial' && paidAmount === null) {
+    return { status: 'incomplete', message: 'Thiếu Số Tiền Đã Thanh Toán cho trạng thái Thanh toán một phần.' };
+  }
+  if (status === 'partial' && paidAmount !== null && (paidAmount <= 0 || paidAmount >= lineTotal)) {
+    return { status: 'invalid', message: 'Thanh toán một phần cần có số tiền lớn hơn 0 và nhỏ hơn Thành tiền.' };
+  }
+
+  const isOutstanding = status === 'unpaid' || status === 'partial' ||
+    (paidAmount !== null && paidAmount < lineTotal);
+  if (isOutstanding && !values.nextPaymentDate.trim()) {
+    return { status: 'incomplete', message: 'Thiếu Hạn Thanh Toán Tiếp Theo cho khoản còn nợ.' };
+  }
+  if (
+    isOutstanding &&
+    values.nextPaymentDate &&
+    !isValidDebtDueDate(values.nextPaymentDate, getTodayDateString())
+  ) {
+    return { status: 'invalid', message: 'Hạn Thanh Toán Tiếp Theo phải lớn hơn ngày hiện tại ít nhất 1 ngày.' };
+  }
+  return null;
 };
 
 const compressReceiptImage = (file: File): Promise<string> => new Promise((resolve, reject) => {
@@ -475,6 +583,104 @@ export const ExpenseForm = () => {
     if (editingExpenseId !== null && String(editingExpenseId) === String(expense.id)) resetForm();
   };
 
+  const applyImportedExpenseRow = (values: Record<string, string>) => {
+    const quantity = Number(values.quantity);
+    const unitPrice = Number(values.unitPrice);
+    const lineTotal = quantity * unitPrice;
+    const importedStatus = values.paymentStatus.trim()
+      ? normalizeExpensePaymentStatus(values.paymentStatus)
+      : null;
+    const importedPaidAmount = values.paidAmount.trim() ? Number(values.paidAmount) : null;
+    const resolvedStatus = importedStatus || (
+      importedPaidAmount === null || importedPaidAmount >= lineTotal
+        ? 'paid'
+        : importedPaidAmount <= 0 ? 'unpaid' : 'partial'
+    );
+    const nextPaidAmountOverride = resolvedStatus === 'paid'
+      ? null
+      : resolvedStatus === 'unpaid'
+        ? '0'
+        : formatAmountInput(String(importedPaidAmount ?? 0));
+    const normalizeForMatch = (value: string) => value.trim()
+      .toLocaleLowerCase('vi')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/đ/g, 'd');
+    const categoryName = values.expenseCategory.trim();
+    const catalogMatch = catalogOptions.find(option =>
+      normalizeForMatch(option.name) === normalizeForMatch(categoryName)
+    );
+    const importedItem: ExpenseFormRow = {
+      ...createExpenseRow(),
+      name: categoryName,
+      quantity: formatAmountInput(values.quantity),
+      unit: values.unit.trim() || catalogMatch?.unit || '',
+      unitPrice: formatAmountInput(values.unitPrice),
+      sourceCode: catalogMatch?.code,
+      sourceType: catalogMatch?.type,
+      sourceNote: catalogMatch?.note
+    };
+
+    const paymentMatches = resolvedStatus === 'paid'
+      ? paidAmountOverride === null
+      : paidAmountOverride !== null &&
+        Math.abs(parseAmount(paidAmountOverride) - Number(nextPaidAmountOverride)) <= 1;
+    const matchesCurrentDraft =
+      supplierName.trim() === values.supplierName.trim() &&
+      supplierTaxCode.trim() === values.supplierTaxCode.trim() &&
+      supplierZalo === values.supplierZalo &&
+      supplierAddress.trim() === values.supplierAddress.trim() &&
+      expenseDate === values.date &&
+      note.trim() === values.note.trim() &&
+      nextPaymentDate === values.nextPaymentDate &&
+      !vatRatePercent.trim() &&
+      paymentMatches;
+    const hasCurrentDraft = editingExpenseId !== null ||
+      enteredItems.length > 0 ||
+      Boolean(
+        supplierName.trim() ||
+        supplierTaxCode.trim() ||
+        supplierZalo ||
+        supplierAddress.trim() ||
+        note.trim() ||
+        vatRatePercent.trim() ||
+        paidAmountOverride !== null ||
+        nextPaymentDate ||
+        receiptImage
+      );
+    const appendToCurrentDraft = enteredItems.length > 0 &&
+      editingExpenseId === null &&
+      matchesCurrentDraft;
+
+    if (hasCurrentDraft && !appendToCurrentDraft && !window.confirm(
+      'Dòng Excel này khác phiếu chi đang nhập. Thay thế dữ liệu hiện tại bằng dòng Excel?'
+    )) return;
+
+    if (appendToCurrentDraft) {
+      setItems(current => [
+        ...current.filter(item => item.name.trim() || item.quantity.trim() || item.unitPrice.trim()),
+        importedItem
+      ]);
+    } else {
+      setItems([importedItem]);
+      setEditingExpenseId(null);
+      setVatRatePercent('');
+      setPaymentMethod('Chuyển khoản');
+      setReceiptImage('');
+      setReceiptPreview('');
+    }
+
+    setSupplierName(values.supplierName.trim());
+    setSupplierTaxCode(values.supplierTaxCode.trim());
+    setSupplierZalo(values.supplierZalo);
+    setSupplierAddress(values.supplierAddress.trim());
+    setExpenseDate(values.date);
+    setNote(values.note.trim());
+    setPaidAmountOverride(nextPaidAmountOverride);
+    setNextPaymentDate(values.nextPaymentDate);
+    setError('');
+  };
+
   return (
     <section style={{ display: 'grid', gap: '18px' }}>
       <header>
@@ -485,6 +691,16 @@ export const ExpenseForm = () => {
       </header>
 
       <form {...formDraftProps} onSubmit={handleSubmit} style={{ display: 'grid', gap: '16px' }}>
+        <ExcelImportPanel
+          fields={expenseImportFields}
+          onApply={applyImportedExpenseRow}
+          validateRow={validateExpenseImportRow}
+          templateFileName="Mau_Nhap_Phieu_Chi"
+          templateSheetName="Phieu_Chi"
+        />
+        <p style={{ margin: '-8px 0 0', color: '#64748b', fontSize: '12px' }}>
+          Thành tiền trong Excel chỉ để đối chiếu; hệ thống tự tính theo số lượng và đơn giá. Tải mẫu để dùng đúng tên cột.
+        </p>
         <section style={{ ...cardStyle, backgroundColor: '#f8fafc' }}>
           <h3 style={{ margin: '0 0 14px', color: '#1e293b', fontSize: '15px' }}>1. Thông Tin Cơ Sở / Đối Tác</h3>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '12px' }}>
