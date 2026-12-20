@@ -42,6 +42,46 @@ const requestAudioApi = async (accessToken: string, payload: Record<string, unkn
   return result;
 };
 
+const uploadGeminiAudioFile = (
+  uploadUrl: string,
+  mimeType: string,
+  file: File,
+  onProgress: (percent: number) => void
+) =>
+  new Promise<{ file?: { name?: string; uri?: string } }>((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    request.timeout = 20 * 60 * 1000;
+    request.open('POST', uploadUrl);
+    request.setRequestHeader('Content-Type', mimeType);
+    request.setRequestHeader('X-Goog-Upload-Command', 'upload, finalize');
+    request.setRequestHeader('X-Goog-Upload-Offset', '0');
+    request.upload.onprogress = event => {
+      if (event.lengthComputable) {
+        onProgress(Math.max(0, Math.min(100, Math.round((event.loaded / event.total) * 100))));
+      }
+    };
+    request.onerror = () => reject(new Error('Không thể kết nối tới Gemini để tải ghi âm lên.'));
+    request.onabort = () => reject(new Error('Đã hủy tải ghi âm lên.'));
+    request.ontimeout = () => reject(new Error('Tải ghi âm lên mất quá thời gian. Hãy kiểm tra mạng và thử lại.'));
+    request.onload = () => {
+      if (request.status < 200 || request.status >= 300) {
+        reject(new Error(`Gemini không nhận được tệp ghi âm. ${request.responseText.slice(0, 240)}`));
+        return;
+      }
+      try {
+        resolve(JSON.parse(request.responseText) as { file?: { name?: string; uri?: string } });
+      } catch {
+        reject(new Error('Gemini trả về thông tin tệp ghi âm không hợp lệ.'));
+      }
+    };
+    request.send(file);
+  });
+
+const formatFileSize = (bytes: number) => {
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+};
+
 const copyTextToClipboard = async (text: string) => {
   if (navigator.clipboard?.writeText) {
     try {
@@ -650,8 +690,8 @@ export default function VoiceNotes() {
       setError('Chỉ hỗ trợ ghi âm .m4a, .mp3, .wav, .ogg, .aac và .webm.');
       return;
     }
-    if (file.size === 0 || file.size > 100 * 1024 * 1024) {
-      setError('Tệp ghi âm phải có dung lượng lớn hơn 0 và không vượt quá 100 MB.');
+    if (file.size === 0 || file.size > 200 * 1024 * 1024) {
+      setError('Tệp ghi âm phải có dung lượng lớn hơn 0 và không vượt quá 200 MB.');
       return;
     }
     if (!supabase) {
@@ -677,26 +717,16 @@ export default function VoiceNotes() {
       });
       if (!uploadSession.uploadUrl) throw new Error('Gemini không tạo được phiên tải ghi âm lên.');
 
-      const uploadResponse = await fetch(uploadSession.uploadUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': mimeType,
-          'X-Goog-Upload-Command': 'upload, finalize',
-          'X-Goog-Upload-Offset': '0'
-        },
-        body: file
-      });
-      if (!uploadResponse.ok) {
-        const uploadError = await uploadResponse.text();
-        throw new Error(`Gemini không nhận được tệp ghi âm. ${uploadError.slice(0, 240)}`);
-      }
-
-      const uploaded = await uploadResponse.json() as {
-        file?: { name?: string; uri?: string };
-      };
+      const uploaded = await uploadGeminiAudioFile(
+        uploadSession.uploadUrl,
+        mimeType,
+        file,
+        percent => setImportStatus(`Đang tải ghi âm lên Gemini: ${percent}% (${formatFileSize(file.size)})`)
+      );
       const fileUri = uploaded.file?.uri || '';
       const uploadedFileName = uploaded.file?.name || '';
       if (!fileUri || !uploadedFileName) throw new Error('Gemini tải tệp lên nhưng không trả thông tin tệp hợp lệ.');
+      setImportStatus('Tệp đã tải xong. Gemini đang bóc băng ghi âm dài...');
 
       let transcription: AudioApiResponse;
       try {

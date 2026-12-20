@@ -16,7 +16,7 @@ const audioMimeByExtension: Record<string, string> = {
   webm: 'audio/webm'
 };
 
-const maxAudioBytes = 100 * 1024 * 1024;
+const maxAudioBytes = 200 * 1024 * 1024;
 const geminiFilesUrl = 'https://generativelanguage.googleapis.com/v1beta/files';
 const geminiUploadUrl = 'https://generativelanguage.googleapis.com/upload/v1beta/files';
 
@@ -130,7 +130,7 @@ const startGeminiUpload = async (
 };
 
 const waitForGeminiFile = async (fileName: string, apiKey: string) => {
-  for (let attempt = 0; attempt < 20; attempt += 1) {
+  for (let attempt = 0; attempt < 120; attempt += 1) {
     const response = await fetch(`${geminiFilesUrl}/${fileName}`, {
       headers: { 'x-goog-api-key': apiKey },
       signal: AbortSignal.timeout(10000)
@@ -140,7 +140,7 @@ const waitForGeminiFile = async (fileName: string, apiKey: string) => {
     const file = await response.json() as { state?: string };
     if (file.state === 'ACTIVE') return;
     if (file.state === 'FAILED') throw new ApiError('Gemini không thể xử lý định dạng hoặc nội dung tệp ghi âm.', 422);
-    await new Promise(resolve => setTimeout(resolve, 1000));
+    await new Promise(resolve => setTimeout(resolve, 2000));
   }
   throw new ApiError('Gemini đang xử lý tệp quá lâu. Hãy thử lại sau.', 504);
 };
@@ -178,7 +178,7 @@ const transcribeGeminiFile = async (
         }],
         generationConfig: { temperature: 0.1 }
       }),
-      signal: AbortSignal.timeout(45000)
+      signal: AbortSignal.timeout(600000)
     }
   );
   if (!response.ok) throw new ApiError(await getGeminiError(response), 502);
@@ -223,7 +223,7 @@ export default {
           throw new ApiError('Định dạng ghi âm không được hỗ trợ.', 400);
         }
         if (!Number.isSafeInteger(fileSize) || fileSize <= 0 || fileSize > maxAudioBytes) {
-          throw new ApiError('Tệp ghi âm phải có dung lượng lớn hơn 0 và không vượt quá 100 MB.', 400);
+          throw new ApiError('Tệp ghi âm phải có dung lượng lớn hơn 0 và không vượt quá 200 MB.', 400);
         }
         const uploadUrl = await startGeminiUpload(fileName, fileSize, mimeType, apiKey);
         return jsonResponse({ uploadUrl });
