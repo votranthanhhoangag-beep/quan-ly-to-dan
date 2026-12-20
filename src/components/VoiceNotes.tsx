@@ -4,7 +4,65 @@ import { useApp, type VoiceNote } from '../context/AppContext';
 import { useGlobalVoiceControl } from './GlobalVoiceProvider';
 import { createUniqueId } from '../utils/uniqueId';
 import { normalizeXlsxModule } from '../utils/exportExcel';
-import { normalizeSpokenNoteText, normalizeVietnameseNumberText } from '../utils/vietnameseNumberText';
+import { normalizeVoiceInputText } from '../utils/voiceInputNormalizer';
+import { supabase } from '../services/supabaseClient';
+
+const audioMimeTypes: Record<string, string> = {
+  aac: 'audio/aac',
+  m4a: 'audio/mp4',
+  mp3: 'audio/mpeg',
+  ogg: 'audio/ogg',
+  wav: 'audio/wav',
+  webm: 'audio/webm'
+};
+
+interface AudioApiResponse {
+  cleanupWarning?: string;
+  error?: string;
+  uploadUrl?: string;
+  text?: string;
+}
+
+const requestAudioApi = async (accessToken: string, payload: Record<string, unknown>) => {
+  const response = await fetch('/api/transcribe-audio', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify(payload)
+  });
+  if (!response.headers.get('content-type')?.includes('application/json')) {
+    throw new Error('Dịch vụ chuyển ghi âm chưa sẵn sàng. Hãy kiểm tra API trên môi trường triển khai.');
+  }
+  const result = await response.json() as AudioApiResponse;
+  if (!response.ok) {
+    throw new Error(result.error || `Không thể xử lý tệp ghi âm (HTTP ${response.status}).`);
+  }
+  return result;
+};
+
+const copyTextToClipboard = async (text: string) => {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return;
+    } catch {
+      // Fall back for browsers that expose the Clipboard API but deny this write.
+    }
+  }
+
+  const temporaryInput = document.createElement('textarea');
+  temporaryInput.value = text;
+  temporaryInput.setAttribute('readonly', '');
+  temporaryInput.style.position = 'fixed';
+  temporaryInput.style.opacity = '0';
+  document.body.appendChild(temporaryInput);
+  temporaryInput.select();
+  const copied = document.execCommand('copy');
+  temporaryInput.remove();
+  if (!copied) throw new Error('Trình duyệt không cho phép sao chép nội dung.');
+};
 
 interface RecognitionAlternativeLike {
   transcript?: string;
@@ -323,11 +381,14 @@ export default function VoiceNotes() {
   const [draftTime, setDraftTime] = useState('');
   const [isListening, setIsListening] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
+  const [isTranscribing, setIsTranscribing] = useState(false);
   const [error, setError] = useState('');
   const [importStatus, setImportStatus] = useState('');
+  const [copiedNoteId, setCopiedNoteId] = useState<string | null>(null);
   const [panelPosition, setPanelPosition] = useState<PanelPosition>({ top: 72, right: 16, maxHeight: 600 });
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const audioInputRef = useRef<HTMLInputElement | null>(null);
   const recognitionRef = useRef<RecognitionLike | null>(null);
   const draftBeforeRecordingRef = useRef('');
   const draftTextRef = useRef(draftText);
@@ -402,11 +463,11 @@ export default function VoiceNotes() {
       const finalText = finalParts.join(' ').trim();
       const interimText = interimParts.join(' ').trim();
       finalTranscriptRef.current = finalText;
-      setDraftText(normalizeSpokenNoteText(
+      setDraftText(normalizeVoiceInputText(
         [draftBeforeRecordingRef.current, finalText, interimText].filter(Boolean).join(' ')
       ));
       if (finalText) {
-        setDraftTime(parseExplicitTimestamp(normalizeVietnameseNumberText(finalText)) || toLocalDateTime(new Date()));
+        setDraftTime(parseExplicitTimestamp(normalizeVoiceInputText(finalText)) || toLocalDateTime(new Date()));
       }
     };
 
@@ -417,10 +478,10 @@ export default function VoiceNotes() {
       setIsListening(false);
       const finalText = finalTranscriptRef.current.trim();
       if (finalText) {
-        setDraftText(normalizeSpokenNoteText(
+        setDraftText(normalizeVoiceInputText(
           [draftBeforeRecordingRef.current, finalText].filter(Boolean).join(' ')
         ));
-        setDraftTime(parseExplicitTimestamp(normalizeVietnameseNumberText(finalText)) || toLocalDateTime(new Date()));
+        setDraftTime(parseExplicitTimestamp(normalizeVoiceInputText(finalText)) || toLocalDateTime(new Date()));
       }
       window.setTimeout(restoreAssistant, 150);
     };
@@ -524,7 +585,7 @@ export default function VoiceNotes() {
   };
 
   const handleSaveDraft = () => {
-    const text = normalizeVietnameseNumberText(draftText).trim();
+    const text = normalizeVoiceInputText(draftText).trim();
     if (!text) {
       setError('Nhập nội dung ghi chú trước khi lưu.');
       return;
@@ -576,6 +637,106 @@ export default function VoiceNotes() {
     }
     if (errors.length > 0) setError(errors.join(' '));
     setIsImporting(false);
+  };
+
+  const handleTranscribeAudio = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+
+    const extension = file.name.split('.').pop()?.toLocaleLowerCase('vi') || '';
+    const mimeType = audioMimeTypes[extension];
+    if (!mimeType) {
+      setError('Chỉ hỗ trợ ghi âm .m4a, .mp3, .wav, .ogg, .aac và .webm.');
+      return;
+    }
+    if (file.size === 0 || file.size > 100 * 1024 * 1024) {
+      setError('Tệp ghi âm phải có dung lượng lớn hơn 0 và không vượt quá 100 MB.');
+      return;
+    }
+    if (!supabase) {
+      setError('Chưa kết nối Supabase. Hãy đăng nhập lại rồi thử tải ghi âm.');
+      return;
+    }
+
+    setIsTranscribing(true);
+    setError('');
+    setImportStatus('Đang tải ghi âm lên Gemini và chuyển thành văn bản...');
+
+    try {
+      const { data, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError) throw new Error(`Không thể xác thực phiên đăng nhập: ${sessionError.message}`);
+      const accessToken = data.session?.access_token || '';
+      if (!accessToken) throw new Error('Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại rồi thử tải ghi âm.');
+
+      const uploadSession = await requestAudioApi(accessToken, {
+        action: 'start',
+        fileName: file.name,
+        fileSize: file.size,
+        mimeType
+      });
+      if (!uploadSession.uploadUrl) throw new Error('Gemini không tạo được phiên tải ghi âm lên.');
+
+      const uploadResponse = await fetch(uploadSession.uploadUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': mimeType,
+          'X-Goog-Upload-Command': 'upload, finalize',
+          'X-Goog-Upload-Offset': '0'
+        },
+        body: file
+      });
+      if (!uploadResponse.ok) {
+        const uploadError = await uploadResponse.text();
+        throw new Error(`Gemini không nhận được tệp ghi âm. ${uploadError.slice(0, 240)}`);
+      }
+
+      const uploaded = await uploadResponse.json() as {
+        file?: { name?: string; uri?: string };
+      };
+      const fileUri = uploaded.file?.uri || '';
+      const uploadedFileName = uploaded.file?.name || '';
+      if (!fileUri || !uploadedFileName) throw new Error('Gemini tải tệp lên nhưng không trả thông tin tệp hợp lệ.');
+
+      let transcription: AudioApiResponse;
+      try {
+        transcription = await requestAudioApi(accessToken, {
+          action: 'transcribe',
+          fileName: uploadedFileName,
+          fileUri,
+          mimeType
+        });
+      } catch (transcriptionError) {
+        try {
+          await requestAudioApi(accessToken, { action: 'cleanup', fileName: uploadedFileName });
+        } catch (cleanupError) {
+          console.error('Không thể dọn tệp ghi âm tạm trên Gemini.', cleanupError);
+        }
+        throw transcriptionError;
+      }
+
+      const text = normalizeVoiceInputText(transcription.text || '');
+      if (!text) throw new Error('Không nghe rõ lời nói trong tệp. Hãy chọn bản ghi âm khác.');
+      setDraftText(text);
+      const mentionedTime = parseExplicitTimestamp(text);
+      if (mentionedTime) setDraftTime(mentionedTime);
+      setImportStatus(`Đã chuyển ${file.name} thành văn bản. Bạn có thể chỉnh sửa rồi lưu ghi chú.${transcription.cleanupWarning || ''}`);
+    } catch (transcriptionError) {
+      setError(transcriptionError instanceof Error ? transcriptionError.message : 'Không thể chuyển ghi âm thành văn bản.');
+      setImportStatus('');
+    } finally {
+      setIsTranscribing(false);
+    }
+  };
+
+  const handleCopyNote = async (note: VoiceNote) => {
+    try {
+      await copyTextToClipboard(note.text);
+      setCopiedNoteId(note.id);
+      setError('');
+    } catch (copyError) {
+      setError(copyError instanceof Error ? copyError.message : 'Không thể sao chép nội dung ghi chú.');
+    }
   };
 
   const updateNote = (id: string, update: Partial<Pick<VoiceNote, 'occurredAt' | 'text'>>) => {
@@ -651,14 +812,14 @@ export default function VoiceNotes() {
               rows={3}
               value={draftText}
               onChange={event => setDraftText(event.target.value)}
-              onBlur={() => setDraftText(current => normalizeVietnameseNumberText(current))}
+              onBlur={() => setDraftText(current => normalizeVoiceInputText(current))}
               placeholder="Nói vào micro hoặc nhập ghi chú..."
               aria-label="Nội dung ghi chú mới"
               style={{ width: '100%', minHeight: '76px', padding: '9px', border: '1px solid #cbd5e1', borderRadius: '6px', background: '#fff', color: '#0f172a', font: 'inherit', fontSize: '13px', lineHeight: 1.45 }}
             />
           </label>
           <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
-            <button type="button" onClick={handleMicrophone} disabled={!speechSupported && !isListening} aria-pressed={isListening} style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '7px', minHeight: '38px', padding: '8px 11px', border: 0, borderRadius: '7px', background: isListening ? '#b91c1c' : '#0f766e', color: '#fff', fontWeight: 700, cursor: speechSupported ? 'pointer' : 'not-allowed', opacity: speechSupported ? 1 : 0.6 }}>
+            <button type="button" onClick={handleMicrophone} disabled={(!speechSupported && !isListening) || isTranscribing} aria-pressed={isListening} style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '7px', minHeight: '38px', padding: '8px 11px', border: 0, borderRadius: '7px', background: isListening ? '#b91c1c' : '#0f766e', color: '#fff', fontWeight: 700, cursor: speechSupported && !isTranscribing ? 'pointer' : 'not-allowed', opacity: speechSupported && !isTranscribing ? 1 : 0.6 }}>
               <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <rect x="9" y="2" width="6" height="12" rx="3" />
                 <path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8" />
@@ -667,8 +828,29 @@ export default function VoiceNotes() {
             </button>
             <button
               type="button"
+              onClick={() => audioInputRef.current?.click()}
+              disabled={isTranscribing || isImporting || isListening}
+              aria-busy={isTranscribing}
+              style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '7px', minHeight: '38px', padding: '8px 11px', border: 0, borderRadius: '7px', background: '#7c3aed', color: '#fff', fontWeight: 700, cursor: isTranscribing || isImporting ? 'wait' : 'pointer', opacity: isTranscribing || isImporting ? 0.7 : 1 }}
+            >
+              <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 16V4m-5 5 5-5 5 5" />
+                <path d="M5 14v5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-5" />
+              </svg>
+              {isTranscribing ? 'Đang chuyển...' : 'Tải ghi âm'}
+            </button>
+            <input
+              ref={audioInputRef}
+              type="file"
+              accept=".m4a,.mp3,.wav,.ogg,.aac,.webm,audio/mp4,audio/mpeg,audio/wav,audio/ogg,audio/aac,audio/webm"
+              aria-label="Chọn tệp ghi âm để chuyển thành văn bản"
+              onChange={event => void handleTranscribeAudio(event)}
+              style={{ display: 'none' }}
+            />
+            <button
+              type="button"
               onClick={() => fileInputRef.current?.click()}
-              disabled={isImporting}
+              disabled={isImporting || isTranscribing || isListening}
               aria-label="Tải file Excel (.xlsx, .xls) hoặc Word (.docx)"
               title="Tải file Excel (.xlsx, .xls) hoặc Word (.docx)"
               aria-busy={isImporting}
@@ -689,7 +871,7 @@ export default function VoiceNotes() {
               onChange={event => void handleImportFiles(event)}
               style={{ display: 'none' }}
             />
-            <button type="button" onClick={handleSaveDraft} disabled={!draftText.trim()} style={{ minHeight: '38px', marginLeft: 'auto', padding: '8px 13px', border: 0, borderRadius: '7px', background: '#1d4ed8', color: '#fff', fontWeight: 700, cursor: draftText.trim() ? 'pointer' : 'not-allowed', opacity: draftText.trim() ? 1 : 0.5 }}>
+            <button type="button" onClick={handleSaveDraft} disabled={!draftText.trim() || isTranscribing} style={{ minHeight: '38px', marginLeft: 'auto', padding: '8px 13px', border: 0, borderRadius: '7px', background: '#1d4ed8', color: '#fff', fontWeight: 700, cursor: draftText.trim() && !isTranscribing ? 'pointer' : 'not-allowed', opacity: draftText.trim() && !isTranscribing ? 1 : 0.5 }}>
               Lưu ghi chú
             </button>
           </div>
@@ -712,14 +894,22 @@ export default function VoiceNotes() {
           <div style={{ display: 'grid', gap: '8px' }}>
             {sortedNotes.map(note => (
               <article key={note.id} style={{ display: 'grid', gap: '7px', padding: '10px', border: '1px solid #e2e8f0', borderRadius: '8px', background: '#fff' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
                   <input
                     type="datetime-local"
                     value={note.occurredAt}
                     onChange={event => updateNote(note.id, { occurredAt: event.target.value })}
                     aria-label="Chỉnh thời gian ghi chú"
-                    style={{ minWidth: 0, flex: 1, padding: '6px 7px', border: '1px solid #cbd5e1', borderRadius: '5px', color: '#334155', font: 'inherit', fontSize: '12px' }}
+                    style={{ minWidth: '150px', flex: 1, padding: '6px 7px', border: '1px solid #cbd5e1', borderRadius: '5px', color: '#334155', font: 'inherit', fontSize: '12px' }}
                   />
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyNote(note)}
+                    aria-label={`Copy nội dung ghi chú ngày ${new Date(note.occurredAt).toLocaleDateString('vi-VN')}`}
+                    style={{ minHeight: '34px', padding: '6px 10px', border: 0, borderRadius: '6px', background: copiedNoteId === note.id ? '#15803d' : '#1d4ed8', color: '#fff', fontSize: '12px', fontWeight: 800, cursor: 'pointer' }}
+                  >
+                    {copiedNoteId === note.id ? 'Đã copy!' : 'Copy nội dung'}
+                  </button>
                   <button type="button" onClick={() => removeNote(note.id)} aria-label="Xóa ghi chú" style={{ flexShrink: 0, padding: '6px 8px', border: '1px solid #fecaca', borderRadius: '5px', background: '#fff7f7', color: '#b91c1c', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}>
                     Xóa
                   </button>
@@ -728,7 +918,7 @@ export default function VoiceNotes() {
                   rows={2}
                   value={note.text}
                   onChange={event => updateNote(note.id, { text: event.target.value })}
-                  onBlur={event => updateNote(note.id, { text: normalizeVietnameseNumberText(event.currentTarget.value) })}
+                  onBlur={event => updateNote(note.id, { text: normalizeVoiceInputText(event.currentTarget.value) })}
                   aria-label="Chỉnh nội dung ghi chú"
                   style={{ width: '100%', minHeight: '52px', padding: '8px', border: '1px solid #e2e8f0', borderRadius: '5px', color: '#0f172a', font: 'inherit', fontSize: '13px', lineHeight: 1.4 }}
                 />

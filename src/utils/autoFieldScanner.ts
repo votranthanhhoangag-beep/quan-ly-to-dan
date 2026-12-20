@@ -1,5 +1,5 @@
 import { parseVietnameseNumber } from './voiceFormParser';
-import { normalizeSpokenNoteText } from './vietnameseNumberText';
+import { normalizeVoiceInputText } from './voiceInputNormalizer';
 
 export type AutoVoiceField = {
   element: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
@@ -65,7 +65,7 @@ export const normalizeVoiceFieldValue = (
 ) => {
   return field instanceof HTMLInputElement && field.type === 'date'
     ? formatDateInputValue(value)
-    : normalizeSpokenNoteText(value);
+    : normalizeVoiceInputText(value);
 };
 
 const synonyms: Array<{ canonical: string; alternatives: string[] }> = [
