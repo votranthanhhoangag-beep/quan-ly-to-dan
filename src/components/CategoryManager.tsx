@@ -10,8 +10,15 @@ import { findClosestProductName, matchesProductNameSearch } from '../utils/produ
 import { compressProductImage, rotateProductImage180 } from '../utils/productImage';
 
 const PRODUCT_IMAGE_BUCKET = 'catalog-images';
+type CatalogCategoryTab = 'hanghoa' | 'nguyenvatlieu' | 'chiphi' | 'xe' | 'chikhac';
+type DuplicateCategoryCode = {
+  tab: Exclude<CatalogCategoryTab, 'xe'>;
+  groupName: string;
+  item: CategoryItem;
+};
 
 const getCategoryImageUrl = (item: CategoryItem) => item.image_url || item.imageUrl || '';
+const normalizeCode = (value: string) => value.trim().replace(/\s+/g, '').toUpperCase();
 
 const getCatalogImageObjectPath = (imageUrl: string) => {
   try {
@@ -364,7 +371,7 @@ export default function CategoryManager() {
     reloadDataInBackground
   } = useApp();
 
-  const [activeTab, setActiveTab] = useState<'hanghoa' | 'nguyenvatlieu' | 'chiphi' | 'xe' | 'chikhac'>('hanghoa');
+  const [activeTab, setActiveTab] = useState<CatalogCategoryTab>('hanghoa');
   const [catalogSearch, setCatalogSearch] = useState('');
   const catalogSearchInputRef = useRef<HTMLInputElement>(null);
 
@@ -388,7 +395,28 @@ export default function CategoryManager() {
 
   // Form chung (Hàng hóa, NVL, Chi phí)
   const [code, setCode] = useState('');
+  const codeInputRef = useRef<HTMLInputElement>(null);
   const [name, setName] = useState('');
+  const duplicateCodeMatches = useMemo<DuplicateCategoryCode[]>(() => {
+    const normalizedCode = normalizeCode(code);
+    if (!normalizedCode || editingId !== null || activeTab === 'xe' || activeTab === 'chikhac') return [];
+    const groups: Array<{
+      tab: Exclude<CatalogCategoryTab, 'xe'>;
+      groupName: string;
+      items: CategoryItem[];
+    }> = [
+      { tab: 'hanghoa', groupName: 'Hàng Hóa', items: products },
+      { tab: 'nguyenvatlieu', groupName: 'Nguyên Vật Liệu', items: materials },
+      { tab: 'chiphi', groupName: 'Chi Phí', items: expensesCat },
+      { tab: 'chikhac', groupName: 'Chi Khác', items: otherExpensesCat }
+    ];
+    return groups
+      .flatMap(group => group.items
+        .filter(item => normalizeCode(item.code || '') === normalizedCode)
+        .map(item => ({ tab: group.tab, groupName: group.groupName, item })))
+      .sort((first, second) => Number(second.tab === activeTab) - Number(first.tab === activeTab));
+  }, [activeTab, code, editingId, expensesCat, materials, otherExpensesCat, products]);
+  const duplicateCodeMatch = duplicateCodeMatches[0];
   const productNameSuggestion = useMemo(() => {
     if (activeTab !== 'hanghoa') return null;
     return findClosestProductName(
@@ -439,11 +467,16 @@ export default function CategoryManager() {
         : '';
   const hasInvalidVehicleExpiry = Boolean(insuranceExpiryError || registrationExpiryError);
 
-  const handleOpenForm = (item?: CategoryItem | VehicleCategoryItem, productId?: number) => {
+  const handleOpenForm = (item?: CategoryItem | VehicleCategoryItem, productId?: number, tabOverride?: CatalogCategoryTab) => {
+    const formTab = tabOverride || activeTab;
+    if (formTab !== activeTab) {
+      setCatalogSearch('');
+      setActiveTab(formTab);
+    }
     if (item) {
       setEditingId(item.id);
       setNewProductId(null);
-      if (activeTab === 'xe') {
+      if (formTab === 'xe') {
         const v = item as VehicleCategoryItem;
         setVehicleName(v.vehicleName);
         setModelYear(v.modelYear);
@@ -457,19 +490,19 @@ export default function CategoryManager() {
         const g = item as CategoryItem;
         setCode(g.code);
         setName(g.name);
-        setProductImageUrl(activeTab === 'hanghoa' ? getCategoryImageUrl(g) : '');
-        setProductImageHdUrl(activeTab === 'hanghoa' ? g.image_hd_url || '' : '');
-        setProductImagePath(activeTab === 'hanghoa' ? g.image_path || '' : '');
-        setProductImageHdPath(activeTab === 'hanghoa' ? g.image_hd_path || '' : '');
+        setProductImageUrl(formTab === 'hanghoa' ? getCategoryImageUrl(g) : '');
+        setProductImageHdUrl(formTab === 'hanghoa' ? g.image_hd_url || '' : '');
+        setProductImagePath(formTab === 'hanghoa' ? g.image_path || '' : '');
+        setProductImageHdPath(formTab === 'hanghoa' ? g.image_hd_path || '' : '');
         setProductImagePreviewUrl('');
-        setProductImageRotation(activeTab === 'hanghoa' ? g.imageRotation || 0 : 0);
+        setProductImageRotation(formTab === 'hanghoa' ? g.imageRotation || 0 : 0);
         setProductImageMessage('');
         setUnit(g.unit || '');
         setNote(g.note);
-        setLowStockLimit(activeTab === 'nguyenvatlieu' && Number.isFinite(Number(g.lowStockLimit))
+        setLowStockLimit(formTab === 'nguyenvatlieu' && Number.isFinite(Number(g.lowStockLimit))
           ? String(g.lowStockLimit ?? '')
           : '');
-        setMaterialNormRows(activeTab === 'hanghoa'
+        setMaterialNormRows(formTab === 'hanghoa'
           ? (Array.isArray(g.materialNorms) ? g.materialNorms : []).map(norm => ({
             materialId: norm.materialId,
             materialCode: norm.materialCode,
@@ -689,6 +722,11 @@ export default function CategoryManager() {
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
+
+    if (duplicateCodeMatch) {
+      codeInputRef.current?.focus();
+      return;
+    }
 
     if (activeTab === 'xe') {
       if (!vehicleName || !plateNo) {
@@ -1151,7 +1189,53 @@ export default function CategoryManager() {
               {activeTab !== 'chikhac' && (
                 <div>
                   <label style={{ display: 'block', fontSize: '12px', fontWeight: 'bold', marginBottom: '4px' }}>Mã Danh Mục:</label>
-                  <input aria-label="Mã danh mục" type="text" required placeholder="VD: HH-001..." value={code} onChange={e => setCode(e.target.value)} autoCorrect="off" autoCapitalize="off" spellCheck={false} style={{ width: '100%', padding: '8px', borderRadius: '4px', border: '1px solid #cbd5e1', fontSize: '12px' }} />
+                  <input
+                    ref={codeInputRef}
+                    aria-label="Mã danh mục"
+                    aria-invalid={Boolean(duplicateCodeMatch)}
+                    aria-describedby={duplicateCodeMatch ? 'duplicate-category-code-warning' : undefined}
+                    type="text"
+                    required
+                    placeholder="VD: HH-001..."
+                    value={code}
+                    onChange={event => setCode(event.target.value)}
+                    onKeyDown={event => {
+                      if (duplicateCodeMatch && event.key === 'Enter') {
+                        event.preventDefault();
+                        event.stopPropagation();
+                      }
+                    }}
+                    autoCorrect="off"
+                    autoCapitalize="off"
+                    spellCheck={false}
+                    style={{ width: '100%', padding: '8px', borderRadius: '4px', border: `1px solid ${duplicateCodeMatch ? '#dc2626' : '#cbd5e1'}`, fontSize: '12px' }}
+                  />
+                  {duplicateCodeMatch && (
+                    <div id="duplicate-category-code-warning" role="alert" style={{ display: 'grid', gridTemplateColumns: '48px minmax(0, 1fr)', alignItems: 'center', gap: '8px', marginTop: '7px', padding: '8px', border: '1px solid #fca5a5', borderRadius: '6px', background: '#fef2f2', color: '#991b1b' }}>
+                      {getCategoryImageUrl(duplicateCodeMatch.item) ? (
+                        <img
+                          src={getCategoryImageUrl(duplicateCodeMatch.item)}
+                          alt={`Ảnh ${duplicateCodeMatch.item.name}`}
+                          style={{ width: '48px', height: '48px', borderRadius: '5px', objectFit: 'cover' }}
+                        />
+                      ) : (
+                        <div aria-label="Chưa có hình ảnh" style={{ width: '48px', height: '48px', display: 'grid', placeItems: 'center', border: '1px dashed #fca5a5', borderRadius: '5px', color: '#b91c1c', fontSize: '9px' }}>Chưa có ảnh</div>
+                      )}
+                      <div style={{ display: 'grid', gap: '4px', minWidth: 0 }}>
+                        <strong style={{ fontSize: '12px' }}>Mã “{code}” đã tồn tại trong {duplicateCodeMatch.groupName}: {duplicateCodeMatch.item.name}</strong>
+                        {duplicateCodeMatches.length > 1 && (
+                          <small>Cũng trùng ở: {duplicateCodeMatches.slice(1).map(match => `${match.groupName} — ${match.item.name}`).join('; ')}</small>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleOpenForm(duplicateCodeMatch.item, undefined, duplicateCodeMatch.tab)}
+                          style={{ justifySelf: 'start', border: 0, borderRadius: '4px', padding: '6px 9px', background: '#b91c1c', color: '#fff', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
+                        >
+                          Mở sửa mục này
+                        </button>
+                      </div>
+                    </div>
+                  )}
                   {activeTab === 'hanghoa' && (
                     <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '7px', marginTop: '8px' }}>
                       <input
@@ -1203,7 +1287,26 @@ export default function CategoryManager() {
               )}
               <div>
                 <label style={{ display: 'block', fontSize: '12px', fontWeight: 'bold', marginBottom: '4px' }}>Tên Danh Mục:</label>
-                <input aria-label="Tên danh mục" type="text" required placeholder="Nhập tên..." value={name} onChange={e => setName(e.target.value)} autoCorrect="off" autoCapitalize="off" spellCheck={false} style={{ width: '100%', padding: '8px', borderRadius: '4px', border: '1px solid #cbd5e1', fontSize: '12px' }} />
+                <input
+                  aria-label="Tên danh mục"
+                  aria-disabled={Boolean(duplicateCodeMatch)}
+                  disabled={Boolean(duplicateCodeMatch)}
+                  onFocus={event => {
+                    if (duplicateCodeMatch) {
+                      event.currentTarget.blur();
+                      codeInputRef.current?.focus();
+                    }
+                  }}
+                  type="text"
+                  required
+                  placeholder="Nhập tên..."
+                  value={name}
+                  onChange={event => setName(event.target.value)}
+                  autoCorrect="off"
+                  autoCapitalize="off"
+                  spellCheck={false}
+                  style={{ width: '100%', padding: '8px', borderRadius: '4px', border: `1px solid ${duplicateCodeMatch ? '#fca5a5' : '#cbd5e1'}`, background: duplicateCodeMatch ? '#f1f5f9' : '#fff', fontSize: '12px', cursor: duplicateCodeMatch ? 'not-allowed' : 'text' }}
+                />
                 {productNameSuggestion && (
                   <p role="status" style={{ margin: '5px 0 0', color: '#92400e', fontSize: '12px' }}>
                     Tên gần giống hàng hóa đã có: <strong>{productNameSuggestion.name}</strong>
@@ -1292,7 +1395,7 @@ export default function CategoryManager() {
           )}
 
           <div style={{ display: 'flex', gap: '8px' }}>
-            <button type="submit" disabled={isUploadingProductImage || (activeTab === 'xe' && hasInvalidVehicleExpiry)} style={{ background: isUploadingProductImage || (activeTab === 'xe' && hasInvalidVehicleExpiry) ? '#94a3b8' : '#16a34a', color: '#fff', border: 'none', padding: '8px 16px', borderRadius: '6px', fontWeight: 'bold', fontSize: '12px', cursor: isUploadingProductImage || (activeTab === 'xe' && hasInvalidVehicleExpiry) ? 'not-allowed' : 'pointer' }}>💾 Lưu Lại</button>
+            <button type="submit" disabled={Boolean(duplicateCodeMatch) || isUploadingProductImage || (activeTab === 'xe' && hasInvalidVehicleExpiry)} style={{ background: duplicateCodeMatch || isUploadingProductImage || (activeTab === 'xe' && hasInvalidVehicleExpiry) ? '#94a3b8' : '#16a34a', color: '#fff', border: 'none', padding: '8px 16px', borderRadius: '6px', fontWeight: 'bold', fontSize: '12px', cursor: duplicateCodeMatch || isUploadingProductImage || (activeTab === 'xe' && hasInvalidVehicleExpiry) ? 'not-allowed' : 'pointer' }}>💾 Lưu Lại</button>
             <button type="button" onClick={() => setShowModal(false)} style={{ background: '#64748b', color: '#fff', border: 'none', padding: '8px 14px', borderRadius: '6px', fontWeight: 'bold', fontSize: '12px', cursor: 'pointer' }}>Hủy</button>
           </div>
         </form>
