@@ -1,11 +1,315 @@
 import ExcelExportTable from './ExcelExportTable';
-import { useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type WheelEvent as ReactWheelEvent } from 'react';
 import { useApp, type CategoryItem, type VehicleCategoryItem } from '../context/AppContext';
 import { useAuth } from '../context/AuthContext';
 import { saveDataStore } from '../services/supabaseDataService';
+import { supabase } from '../services/supabaseClient';
 import { formatVehicleExpiryDate as formatVehicleDate } from '../utils/vehicleExpiry';
 import { recordVehicleMaintenance } from '../utils/vehicleMaintenance';
-import { findClosestProductName } from '../utils/productNameSearch';
+import { findClosestProductName, matchesProductNameSearch } from '../utils/productNameSearch';
+import { compressProductImage, rotateProductImage180 } from '../utils/productImage';
+
+const PRODUCT_IMAGE_BUCKET = 'catalog-images';
+
+const getCategoryImageUrl = (item: CategoryItem) => item.image_url || item.imageUrl || '';
+
+const getCatalogImageObjectPath = (imageUrl: string) => {
+  try {
+    const url = new URL(imageUrl);
+    const bucketPath = `/storage/v1/object/public/${PRODUCT_IMAGE_BUCKET}/`;
+    const pathStart = url.pathname.indexOf(bucketPath);
+    return pathStart < 0
+      ? ''
+      : decodeURIComponent(url.pathname.slice(pathStart + bucketPath.length));
+  } catch {
+    return '';
+  }
+};
+
+const withCacheBuster = (url: string, version: number) =>
+  `${url}${url.includes('?') ? '&' : '?'}v=${version}`;
+
+const getProductStorageErrorMessage = (error: unknown) => {
+  const message = error instanceof Error
+    ? error.message
+    : typeof error === 'object' && error !== null && 'message' in error
+      ? String(error.message || '')
+      : String(error);
+  if (/bucket.*(not found|does not exist)|not found.*bucket/i.test(message)) {
+    return `Chưa có bucket “${PRODUCT_IMAGE_BUCKET}”. Tạo bucket theo hướng dẫn trong SUPABASE_SETUP.md rồi thử lại.`;
+  }
+  if (/row-level security|policy/i.test(message)) {
+    return `Storage chưa có policy phù hợp cho bucket “${PRODUCT_IMAGE_BUCKET}”. Xem SUPABASE_SETUP.md.`;
+  }
+  if (/exceed.*(file )?size|file size.*limit|maximum.*size/i.test(message)) {
+    return `Bucket “${PRODUCT_IMAGE_BUCKET}” cần cho phép file tối đa 2 MB để lưu ảnh HD.`;
+  }
+  return message || 'Supabase Storage không thể hoàn tất thao tác ảnh.';
+};
+
+interface ProductImageLightboxProps {
+  imageUrl: string;
+  itemCode: string;
+  itemName: string;
+  initialRotation: number;
+  onSaveRotation: (rotationDeg: number, cacheVersion: number) => Promise<void>;
+  onClose: () => void;
+}
+
+function ProductImageLightbox({ imageUrl, itemCode, itemName, initialRotation, onSaveRotation, onClose }: ProductImageLightboxProps) {
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [rotationDeg, setRotationDeg] = useState(initialRotation);
+  const [isSavingRotation, setIsSavingRotation] = useState(false);
+  const [rotationMessage, setRotationMessage] = useState('');
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const imageRef = useRef<HTMLImageElement>(null);
+  const pointers = useRef(new Map<number, { x: number; y: number }>());
+  const pointerStarts = useRef(new Map<number, { x: number; y: number; moved: boolean }>());
+  const gesture = useRef<{ distance: number; centerX: number; centerY: number; zoom: number; panX: number; panY: number } | null>(null);
+  const lastTap = useRef<{ time: number; x: number; y: number } | null>(null);
+  const multiTouchGesture = useRef(false);
+
+  useEffect(() => {
+    const scrollY = window.scrollY;
+    const body = document.body;
+    const previousBodyStyles = {
+      position: body.style.position,
+      top: body.style.top,
+      left: body.style.left,
+      right: body.style.right,
+      width: body.style.width,
+      overflow: body.style.overflow,
+      touchAction: body.style.touchAction
+    };
+    body.style.position = 'fixed';
+    body.style.top = `-${scrollY}px`;
+    body.style.left = '0';
+    body.style.right = '0';
+    body.style.width = '100%';
+    body.style.overflow = 'hidden';
+    body.style.touchAction = 'none';
+    return () => {
+      body.style.position = previousBodyStyles.position;
+      body.style.top = previousBodyStyles.top;
+      body.style.left = previousBodyStyles.left;
+      body.style.right = previousBodyStyles.right;
+      body.style.width = previousBodyStyles.width;
+      body.style.overflow = previousBodyStyles.overflow;
+      body.style.touchAction = previousBodyStyles.touchAction;
+      window.scrollTo(0, scrollY);
+    };
+  }, []);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [onClose]);
+
+  const clampPan = useCallback((nextPan: { x: number; y: number }, nextZoom: number) => {
+    const viewport = viewportRef.current;
+    const image = imageRef.current;
+    if (!viewport || !image || !image.offsetWidth || !image.offsetHeight) return nextPan;
+    const maxX = Math.max(0, (image.offsetWidth * nextZoom - viewport.clientWidth) / 2);
+    const maxY = Math.max(0, (image.offsetHeight * nextZoom - viewport.clientHeight) / 2);
+    return {
+      x: Math.max(-maxX, Math.min(maxX, nextPan.x)),
+      y: Math.max(-maxY, Math.min(maxY, nextPan.y))
+    };
+  }, []);
+
+  useEffect(() => {
+    const handleResize = () => setPan(current => clampPan(current, zoom));
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, [clampPan, zoom]);
+
+  const zoomAroundPoint = (nextZoom: number, focalPoint = { x: 0, y: 0 }) => {
+    const boundedZoom = Math.min(4, Math.max(1, nextZoom));
+    if (boundedZoom === 1) {
+      setPan({ x: 0, y: 0 });
+      setZoom(1);
+      return;
+    }
+    const nextPan = {
+      x: focalPoint.x - ((focalPoint.x - pan.x) / zoom) * boundedZoom,
+      y: focalPoint.y - ((focalPoint.y - pan.y) / zoom) * boundedZoom
+    };
+    setPan(clampPan(nextPan, boundedZoom));
+    setZoom(boundedZoom);
+  };
+
+  const getViewportPoint = (clientX: number, clientY: number) => {
+    const rect = viewportRef.current?.getBoundingClientRect();
+    return rect
+      ? { x: clientX - (rect.left + rect.width / 2), y: clientY - (rect.top + rect.height / 2) }
+      : { x: 0, y: 0 };
+  };
+
+  const handlePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    pointerStarts.current.set(event.pointerId, { x: event.clientX, y: event.clientY, moved: false });
+    if (pointers.current.size === 2) {
+      multiTouchGesture.current = true;
+      lastTap.current = null;
+      const [first, second] = [...pointers.current.values()];
+      const center = getViewportPoint((first.x + second.x) / 2, (first.y + second.y) / 2);
+      gesture.current = {
+        distance: Math.hypot(first.x - second.x, first.y - second.y),
+        centerX: center.x,
+        centerY: center.y,
+        zoom,
+        panX: pan.x,
+        panY: pan.y
+      };
+    }
+  };
+
+  const handlePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const previous = pointers.current.get(event.pointerId);
+    if (!previous) return;
+    const start = pointerStarts.current.get(event.pointerId);
+    if (start && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 8) {
+      pointerStarts.current.set(event.pointerId, { ...start, moved: true });
+    }
+    pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+
+    if (pointers.current.size >= 2 && gesture.current) {
+      const [first, second] = [...pointers.current.values()];
+      const distance = Math.hypot(first.x - second.x, first.y - second.y);
+      const center = getViewportPoint((first.x + second.x) / 2, (first.y + second.y) / 2);
+      const baseline = gesture.current;
+      const nextZoom = Math.min(4, Math.max(1, baseline.zoom * distance / Math.max(baseline.distance, 1)));
+      const ratio = nextZoom / baseline.zoom;
+      const nextPan = {
+        x: center.x - (baseline.centerX - baseline.panX) * ratio,
+        y: center.y - (baseline.centerY - baseline.panY) * ratio
+      };
+      setZoom(nextZoom);
+      setPan(clampPan(nextPan, nextZoom));
+      return;
+    }
+
+    if (zoom > 1) {
+      setPan(clampPan({
+        x: pan.x + event.clientX - previous.x,
+        y: pan.y + event.clientY - previous.y
+      }, zoom));
+    }
+  };
+
+  const handlePointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const start = pointerStarts.current.get(event.pointerId);
+    pointerStarts.current.delete(event.pointerId);
+    pointers.current.delete(event.pointerId);
+    if (pointers.current.size < 2) gesture.current = null;
+    if (pointers.current.size > 0) return;
+    const now = Date.now();
+    const previousTap = lastTap.current;
+    const isTap = start && !start.moved;
+    if (isTap && !multiTouchGesture.current && previousTap && now - previousTap.time < 320 && Math.hypot(event.clientX - previousTap.x, event.clientY - previousTap.y) < 28) {
+      const point = getViewportPoint(event.clientX, event.clientY);
+      zoomAroundPoint(zoom > 1 ? 1 : 2.5, point);
+      lastTap.current = null;
+    } else if (isTap && !multiTouchGesture.current) {
+      lastTap.current = { time: now, x: event.clientX, y: event.clientY };
+    } else {
+      lastTap.current = null;
+    }
+    multiTouchGesture.current = false;
+  };
+
+  const handlePointerCancel = (event: ReactPointerEvent<HTMLDivElement>) => {
+    pointers.current.delete(event.pointerId);
+    pointerStarts.current.delete(event.pointerId);
+    gesture.current = null;
+    lastTap.current = null;
+    if (pointers.current.size === 0) multiTouchGesture.current = false;
+  };
+
+  const handleWheel = (event: ReactWheelEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    const point = getViewportPoint(event.clientX, event.clientY);
+    zoomAroundPoint(zoom * Math.exp(-event.deltaY * 0.0015), point);
+  };
+
+  const handleSaveRotation = async (event: React.MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+    setIsSavingRotation(true);
+    setRotationMessage('');
+    try {
+      await onSaveRotation(rotationDeg, Date.now());
+      setRotationDeg(0);
+      setRotationMessage('Đã lưu góc xoay và đồng bộ ảnh.');
+    } catch (error) {
+      console.error('Không thể lưu góc xoay ảnh hàng hóa:', error);
+      setRotationMessage(error instanceof Error ? error.message : 'Không thể lưu góc xoay ảnh.');
+    } finally {
+      setIsSavingRotation(false);
+    }
+  };
+
+  const zoomStep = (factor: number) => zoomAroundPoint(zoom * factor);
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Ảnh hàng hóa phóng to"
+      onClick={onClose}
+      style={{ position: 'fixed', inset: 0, zIndex: 1000, display: 'flex', flexDirection: 'column', background: 'rgba(2, 6, 23, .96)', color: '#fff', height: '100dvh', width: '100vw' }}
+    >
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', padding: '10px', flexWrap: 'wrap', flexShrink: 0 }}>
+        <div style={{ display: 'grid', gap: '3px' }}>
+          <strong>{itemCode}</strong>
+          <span style={{ color: '#cbd5e1', fontSize: '13px' }}>{itemName}</span>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '6px', flexWrap: 'wrap' }}>
+        <button type="button" aria-label="Thu nhỏ" title="Thu nhỏ" onClick={event => { event.stopPropagation(); zoomStep(1 / 1.25); }} style={{ border: 0, borderRadius: '6px', minWidth: '38px', padding: '8px 10px', background: '#334155', color: '#fff', fontSize: '18px', fontWeight: 700, cursor: 'pointer' }}>
+          −
+        </button>
+        <button type="button" aria-label="Đặt lại vừa khung" title="Đặt lại vừa khung" onClick={event => { event.stopPropagation(); zoomAroundPoint(1); }} style={{ border: 0, borderRadius: '6px', padding: '8px 10px', background: '#334155', color: '#fff', fontWeight: 700, cursor: 'pointer' }}>
+          1×
+        </button>
+        <button type="button" aria-label="Phóng to" title="Phóng to" onClick={event => { event.stopPropagation(); zoomStep(1.25); }} style={{ border: 0, borderRadius: '6px', minWidth: '38px', padding: '8px 10px', background: '#334155', color: '#fff', fontSize: '18px', fontWeight: 700, cursor: 'pointer' }}>
+          +
+        </button>
+        <button type="button" disabled={isSavingRotation} onClick={event => { event.stopPropagation(); setRotationDeg(current => (current + 180) % 360); setRotationMessage(''); }} style={{ border: 0, borderRadius: '6px', padding: '8px 12px', background: '#2563eb', color: '#fff', fontWeight: 700, cursor: 'pointer' }}>Xoay 180°</button>
+        <button type="button" disabled={isSavingRotation || rotationDeg === initialRotation} onClick={event => { void handleSaveRotation(event); }} style={{ border: 0, borderRadius: '6px', padding: '8px 12px', background: '#047857', color: '#fff', fontWeight: 700, cursor: isSavingRotation || rotationDeg === initialRotation ? 'not-allowed' : 'pointer', opacity: isSavingRotation || rotationDeg === initialRotation ? .6 : 1 }}>
+          {isSavingRotation ? 'Đang lưu...' : 'Lưu góc xoay'}
+        </button>
+        <button type="button" aria-label="Đóng ảnh" title="Đóng" onClick={event => { event.stopPropagation(); onClose(); }} style={{ border: 0, borderRadius: '6px', minWidth: '38px', padding: '8px 10px', background: '#b91c1c', color: '#fff', fontSize: '18px', fontWeight: 700, cursor: 'pointer' }}>✕</button>
+        </div>
+      </div>
+      <div
+        ref={viewportRef}
+        onClick={event => event.stopPropagation()}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerCancel}
+        onWheel={handleWheel}
+        style={{ flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', touchAction: 'none', cursor: zoom > 1 ? 'grab' : 'zoom-in', userSelect: 'none' }}
+      >
+        <img
+          ref={imageRef}
+          src={imageUrl}
+          alt="Ảnh hàng hóa"
+          draggable={false}
+          onLoad={() => setPan(current => clampPan(current, zoom))}
+          style={{ maxWidth: '90vw', maxHeight: '78vh', width: 'auto', height: 'auto', objectFit: 'contain', transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom}) rotate(${rotationDeg}deg)`, transformOrigin: 'center center', pointerEvents: 'none' }}
+        />
+      </div>
+      {rotationMessage && <small role="status" style={{ textAlign: 'center', padding: '4px 8px', color: rotationMessage.startsWith('Đã lưu') ? '#86efac' : '#fca5a5' }}>{rotationMessage}</small>}
+      <small style={{ textAlign: 'center', padding: '8px', color: '#cbd5e1', flexShrink: 0 }}>Chụm/mở hai ngón · chạm đúp · kéo ảnh khi đã phóng to · lăn chuột</small>
+    </div>
+  );
+}
 
 const formatVehicleDateInput = (value: string) => {
   const digits = value.replace(/\D/g, '').slice(0, 8);
@@ -61,10 +365,26 @@ export default function CategoryManager() {
   } = useApp();
 
   const [activeTab, setActiveTab] = useState<'hanghoa' | 'nguyenvatlieu' | 'chiphi' | 'xe' | 'chikhac'>('hanghoa');
+  const [catalogSearch, setCatalogSearch] = useState('');
+  const catalogSearchInputRef = useRef<HTMLInputElement>(null);
 
   // Modal / Form States
   const [showModal, setShowModal] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
+  const [newProductId, setNewProductId] = useState<number | null>(null);
+  const [productImageUrl, setProductImageUrl] = useState('');
+  const [productImageHdUrl, setProductImageHdUrl] = useState('');
+  const [productImagePath, setProductImagePath] = useState('');
+  const [productImageHdPath, setProductImageHdPath] = useState('');
+  const [productImagePreviewUrl, setProductImagePreviewUrl] = useState('');
+  const [productImageRotation, setProductImageRotation] = useState(0);
+  const [isUploadingProductImage, setIsUploadingProductImage] = useState(false);
+  const [productImageMessage, setProductImageMessage] = useState('');
+  const [lightboxProductId, setLightboxProductId] = useState<number | null>(null);
+
+  useEffect(() => () => {
+    if (productImagePreviewUrl.startsWith('blob:')) URL.revokeObjectURL(productImagePreviewUrl);
+  }, [productImagePreviewUrl]);
 
   // Form chung (Hàng hóa, NVL, Chi phí)
   const [code, setCode] = useState('');
@@ -119,9 +439,10 @@ export default function CategoryManager() {
         : '';
   const hasInvalidVehicleExpiry = Boolean(insuranceExpiryError || registrationExpiryError);
 
-  const handleOpenForm = (item?: CategoryItem | VehicleCategoryItem) => {
+  const handleOpenForm = (item?: CategoryItem | VehicleCategoryItem, productId?: number) => {
     if (item) {
       setEditingId(item.id);
+      setNewProductId(null);
       if (activeTab === 'xe') {
         const v = item as VehicleCategoryItem;
         setVehicleName(v.vehicleName);
@@ -136,6 +457,13 @@ export default function CategoryManager() {
         const g = item as CategoryItem;
         setCode(g.code);
         setName(g.name);
+        setProductImageUrl(activeTab === 'hanghoa' ? getCategoryImageUrl(g) : '');
+        setProductImageHdUrl(activeTab === 'hanghoa' ? g.image_hd_url || '' : '');
+        setProductImagePath(activeTab === 'hanghoa' ? g.image_path || '' : '');
+        setProductImageHdPath(activeTab === 'hanghoa' ? g.image_hd_path || '' : '');
+        setProductImagePreviewUrl('');
+        setProductImageRotation(activeTab === 'hanghoa' ? g.imageRotation || 0 : 0);
+        setProductImageMessage('');
         setUnit(g.unit || '');
         setNote(g.note);
         setLowStockLimit(activeTab === 'nguyenvatlieu' && Number.isFinite(Number(g.lowStockLimit))
@@ -154,6 +482,14 @@ export default function CategoryManager() {
       }
     } else {
       setEditingId(null);
+      setNewProductId(productId || null);
+      setProductImageUrl('');
+      setProductImageHdUrl('');
+      setProductImagePath('');
+      setProductImageHdPath('');
+      setProductImagePreviewUrl('');
+      setProductImageRotation(0);
+      setProductImageMessage('');
       setCode('');
       setName('');
       setUnit('');
@@ -170,6 +506,185 @@ export default function CategoryManager() {
       setMaintenanceIntervalKm('');
     }
     setShowModal(true);
+  };
+
+  const handleProductImageFile = async (file?: File) => {
+    if (!file) return;
+    if (!hasPermission('manage_settings')) {
+      setProductImageMessage('Tài khoản hiện tại không có quyền cập nhật ảnh hàng hóa.');
+      window.dispatchEvent(new CustomEvent('erp:permission-denied', {
+        detail: 'Tài khoản hiện tại không có quyền thực hiện thao tác này.'
+      }));
+      return;
+    }
+    if (!supabase || !user?.id) {
+      setProductImageMessage('Không thể tải ảnh: chưa có phiên Supabase đang đăng nhập.');
+      return;
+    }
+    const productId = editingId || newProductId;
+    if (!productId) {
+      setProductImageMessage('Không xác định được mã hàng cần gắn ảnh. Vui lòng mở lại biểu mẫu.');
+      return;
+    }
+
+    setIsUploadingProductImage(true);
+    setProductImageMessage('Đang nén và tải ảnh lên...');
+    try {
+      const variants = await compressProductImage(file);
+      setProductImagePreviewUrl(URL.createObjectURL(variants.thumbnail));
+      const basePath = `${user.id}/products/${productId}-${crypto.randomUUID()}`;
+      const thumbnailPath = `${basePath}-thumb.${variants.thumbnail.type === 'image/webp' ? 'webp' : 'jpg'}`;
+      const highResolutionPath = `${basePath}-hd.${variants.highResolution.type === 'image/webp' ? 'webp' : 'jpg'}`;
+      await uploadCatalogImage(thumbnailPath, variants.thumbnail);
+      await uploadCatalogImage(highResolutionPath, variants.highResolution);
+
+      const thumbnailUrl = supabase.storage.from(PRODUCT_IMAGE_BUCKET).getPublicUrl(thumbnailPath).data.publicUrl;
+      const highResolutionUrl = supabase.storage.from(PRODUCT_IMAGE_BUCKET).getPublicUrl(highResolutionPath).data.publicUrl;
+      setProductImageRotation(0);
+      setProductImageUrl(thumbnailUrl);
+      setProductImageHdUrl(highResolutionUrl);
+      setProductImagePath(thumbnailPath);
+      setProductImageHdPath(highResolutionPath);
+      setProductImagePreviewUrl('');
+      setProductImageMessage('Ảnh đã tải lên. Lưu biểu mẫu để cập nhật thông tin hàng hóa.');
+
+      if (editingId) {
+        const currentProduct = products.find(product => product.id === editingId);
+        if (!currentProduct) throw new Error('Không tìm thấy hàng hóa đang sửa để lưu ảnh.');
+        await updateProduct({
+          ...currentProduct,
+          image_url: thumbnailUrl,
+          image_hd_url: highResolutionUrl,
+          image_path: thumbnailPath,
+          image_hd_path: highResolutionPath,
+          imageUrl: undefined,
+          imageRotation: 0
+        });
+        setProductImageMessage('Ảnh đã tải lên và đồng bộ hàng hóa.');
+      }
+    } catch (error) {
+      console.error('Không thể nén hoặc tải ảnh hàng hóa lên Supabase Storage:', error);
+      const message = error instanceof Error ? error.message : String(error);
+      setProductImageMessage(message.startsWith('Chưa có bucket') || message.startsWith('Storage chưa có policy')
+        ? message
+        : `Không thể tải ảnh. ${message}`);
+    } finally {
+      setIsUploadingProductImage(false);
+    }
+  };
+
+  const handleRemoveProductImage = async () => {
+    if (!hasPermission('manage_settings')) {
+      setProductImageMessage('Tài khoản hiện tại không có quyền cập nhật ảnh hàng hóa.');
+      window.dispatchEvent(new CustomEvent('erp:permission-denied', {
+        detail: 'Tài khoản hiện tại không có quyền thực hiện thao tác này.'
+      }));
+      return;
+    }
+    setProductImageUrl('');
+    setProductImageHdUrl('');
+    setProductImagePath('');
+    setProductImageHdPath('');
+    setProductImagePreviewUrl('');
+    setProductImageRotation(0);
+    setProductImageMessage('Đã gỡ ảnh khỏi biểu mẫu. Lưu biểu mẫu để đồng bộ thay đổi.');
+    if (!editingId) return;
+    const currentProduct = products.find(product => product.id === editingId);
+    if (!currentProduct) return;
+    try {
+      await updateProduct({
+        ...currentProduct,
+        image_url: undefined,
+        image_hd_url: undefined,
+        image_path: undefined,
+        image_hd_path: undefined,
+        imageUrl: undefined,
+        imageRotation: undefined
+      });
+      setProductImageMessage('Đã gỡ ảnh khỏi hàng hóa và đồng bộ. Tệp Storage cũ được giữ lại.');
+    } catch (error) {
+      console.error('Không thể gỡ URL ảnh hàng hóa:', error);
+      setProductImageMessage('Không thể gỡ ảnh khỏi dữ liệu. Vui lòng thử lại.');
+    }
+  };
+
+  const uploadCatalogImage = async (path: string, image: Blob, upsert = false) => {
+    if (!supabase) throw new Error('Supabase chưa được cấu hình.');
+    const { error } = await supabase.storage.from(PRODUCT_IMAGE_BUCKET).upload(path, image, {
+      contentType: image.type,
+      cacheControl: upsert ? '0' : '31536000',
+      upsert
+    });
+    if (error) throw new Error(getProductStorageErrorMessage(error));
+  };
+
+  const downloadCatalogImage = async (path: string) => {
+    if (!supabase) throw new Error('Supabase chưa được cấu hình.');
+    const { data, error } = await supabase.storage.from(PRODUCT_IMAGE_BUCKET).download(path);
+    if (error) throw new Error(getProductStorageErrorMessage(error));
+    if (!data) throw new Error('Không tìm thấy ảnh trong Supabase Storage.');
+    return data;
+  };
+
+  const handleSaveProductRotation = async (item: CategoryItem, rotationDeg: number, cacheVersion: number) => {
+    if (!supabase || !user?.id) throw new Error('Không có phiên Supabase để lưu góc xoay.');
+    if (!hasPermission('manage_settings')) {
+      window.dispatchEvent(new CustomEvent('erp:permission-denied', {
+        detail: 'Tài khoản hiện tại không có quyền thực hiện thao tác này.'
+      }));
+      throw new Error('Tài khoản hiện tại không có quyền lưu góc xoay ảnh.');
+    }
+
+    const imagePath = item.image_path || getCatalogImageObjectPath(getCategoryImageUrl(item));
+    const highResolutionPath = item.image_hd_path ||
+      (item.image_hd_url ? getCatalogImageObjectPath(item.image_hd_url) : imagePath);
+    if (!imagePath || !highResolutionPath) {
+      throw new Error(`Không xác định được đường dẫn ảnh trong bucket “${PRODUCT_IMAGE_BUCKET}”. Hãy tải ảnh lên lại.`);
+    }
+    const ownedPathPrefix = `${user.id}/products/`;
+    if (!imagePath.startsWith(ownedPathPrefix) || !highResolutionPath.startsWith(ownedPathPrefix)) {
+      throw new Error('Tài khoản hiện tại không sở hữu tệp ảnh này trong Storage.');
+    }
+
+    const highResolutionImage = await downloadCatalogImage(highResolutionPath);
+    const nextHighResolution = rotationDeg === 180
+      ? await rotateProductImage180(highResolutionImage, 1_600, 2 * 1024 * 1024)
+      : highResolutionImage;
+    await uploadCatalogImage(highResolutionPath, nextHighResolution, true);
+
+    if (imagePath !== highResolutionPath) {
+      const thumbnailImage = await downloadCatalogImage(imagePath);
+      const nextThumbnail = rotationDeg === 180
+        ? await rotateProductImage180(thumbnailImage, 600, 100 * 1024)
+        : thumbnailImage;
+      await uploadCatalogImage(imagePath, nextThumbnail, true);
+    }
+
+    const thumbnailUrl = withCacheBuster(
+      supabase.storage.from(PRODUCT_IMAGE_BUCKET).getPublicUrl(imagePath).data.publicUrl,
+      cacheVersion
+    );
+    const highResolutionUrl = withCacheBuster(
+      supabase.storage.from(PRODUCT_IMAGE_BUCKET).getPublicUrl(highResolutionPath).data.publicUrl,
+      cacheVersion
+    );
+    await updateProduct({
+      ...item,
+      image_url: thumbnailUrl,
+      image_hd_url: highResolutionUrl,
+      image_path: imagePath,
+      image_hd_path: highResolutionPath,
+      imageUrl: undefined,
+      imageRotation: 0
+    });
+
+    if (editingId === item.id) {
+      setProductImageUrl(thumbnailUrl);
+      setProductImageHdUrl(highResolutionUrl);
+      setProductImagePath(imagePath);
+      setProductImageHdPath(highResolutionPath);
+      setProductImageRotation(0);
+    }
   };
 
   const handleSave = (e: React.FormEvent) => {
@@ -240,7 +755,7 @@ export default function CategoryManager() {
         alert('⚠️ Vui lòng chọn nguyên vật liệu và nhập định mức hợp lệ cho từng dòng.');
         return;
       }
-      const itemId = editingId || Date.now();
+      const itemId = editingId || newProductId || Date.now();
       const materialNorms = activeTab === 'hanghoa'
         ? materialNormRows.flatMap(row => {
           const normPerUnit = Number(String(row.normPerUnit).trim().replace(',', '.'));
@@ -261,6 +776,14 @@ export default function CategoryManager() {
         name,
         unit: activeTab === 'chikhac' ? '' : unit.trim(),
         note,
+        ...(activeTab === 'hanghoa' ? {
+          image_url: productImageUrl || undefined,
+          image_hd_url: productImageHdUrl || undefined,
+          image_path: productImagePath || undefined,
+          image_hd_path: productImageHdPath || undefined,
+          imageUrl: undefined,
+          imageRotation: productImageRotation || undefined
+        } : {}),
         ...(activeTab === 'nguyenvatlieu' ? { lowStockLimit: minimumStock } : {}),
         ...(materialNorms ? { materialNorms } : {})
       };
@@ -351,13 +874,50 @@ export default function CategoryManager() {
     updateVehicle(recordVehicleMaintenance(vehicle, currentOdometerKm));
   };
 
+  const renderProductImage = (item: CategoryItem) => {
+    const imageUrl = getCategoryImageUrl(item);
+    return imageUrl ? (
+      <button
+        type="button"
+        aria-label={`Phóng to ảnh ${item.name}`}
+        onClick={() => setLightboxProductId(item.id)}
+        style={{ display: 'block', width: '48px', height: '48px', padding: 0, border: '1px solid #cbd5e1', borderRadius: '6px', background: '#f1f5f9', overflow: 'hidden', cursor: 'zoom-in', flex: '0 0 auto' }}
+      >
+        <img src={imageUrl} alt={`Ảnh ${item.name}`} style={{ width: '100%', height: '100%', objectFit: 'cover', transform: `rotate(${item.imageRotation || 0}deg)` }} />
+      </button>
+    ) : (
+      <div aria-label="Chưa có hình ảnh" style={{ width: '48px', height: '48px', display: 'grid', placeItems: 'center', border: '1px dashed #cbd5e1', borderRadius: '6px', background: '#f8fafc', color: '#94a3b8', fontSize: '10px' }}>Chưa có</div>
+    );
+  };
+
   const categoryColumns: Array<{
     key: string;
     label: string;
     render: (item: CategoryItem, index: number) => ReactNode;
   }> = [
     { key: 'stt', label: 'STT', render: (_item, index) => index + 1 },
-    { key: 'code', label: 'Mã Danh Mục', render: item => item.code },
+    {
+      key: 'code',
+      label: 'Mã Danh Mục',
+      render: item => (
+        <div className="category-code-image-group">
+          {activeTab === 'hanghoa' ? (
+            <>
+              <div className="category-code-details">
+                <span>{item.code}</span>
+                {item.note.trim() && <small className="category-code-note">{item.note}</small>}
+              </div>
+              <span className="category-image-mobile">{renderProductImage(item)}</span>
+            </>
+          ) : <span>{item.code}</span>}
+        </div>
+      )
+    },
+    ...(activeTab === 'hanghoa' ? [{
+      key: 'image',
+      label: 'Hình ảnh',
+      render: renderProductImage
+    }] : []),
     { key: 'name', label: 'Tên Danh Mục', render: item => item.name },
     ...(activeTab === 'hanghoa' ? [{
       key: 'materialNorms',
@@ -397,10 +957,84 @@ export default function CategoryManager() {
     first.name.localeCompare(second.name, 'vi', { sensitivity: 'base', numeric: true }) ||
     first.code.localeCompare(second.code, 'vi', { sensitivity: 'base', numeric: true })
   ), [activeTab, products, materials, expensesCat, otherExpensesCat]);
+  const filteredCategoryList = useMemo(() => {
+    const query = catalogSearch.trim();
+    if (!query) return categoryList;
+    return categoryList.filter(item => {
+      const normSearchParts = activeTab === 'hanghoa'
+        ? (Array.isArray(item.materialNorms) ? item.materialNorms : []).flatMap(norm => [
+          norm.materialCode,
+          norm.materialName,
+          norm.unit,
+          norm.normPerUnit
+        ])
+        : [];
+      const searchableText = [
+        item.code,
+        item.name,
+        item.note,
+        ...normSearchParts
+      ].join(' ');
+      return matchesProductNameSearch(searchableText, query);
+    });
+  }, [activeTab, catalogSearch, categoryList]);
+  const filteredVehicles = useMemo(() => {
+    const query = catalogSearch.trim();
+    const sortedVehicles = [...vehicles].sort((first, second) =>
+      first.vehicleName.localeCompare(second.vehicleName, 'vi', { sensitivity: 'base', numeric: true }) ||
+      first.plateNo.localeCompare(second.plateNo, 'vi', { sensitivity: 'base', numeric: true })
+    );
+    if (!query) return sortedVehicles;
+    return sortedVehicles.filter(vehicle =>
+      matchesProductNameSearch([
+        vehicle.vehicleName,
+        vehicle.plateNo,
+        vehicle.modelYear,
+        vehicle.insuranceExpiry,
+        vehicle.registrationExpiry
+      ].join(' '), query)
+    );
+  }, [catalogSearch, vehicles]);
+  const currentCategoryCount = activeTab === 'xe' ? vehicles.length : categoryList.length;
+  const currentSearchResultCount = activeTab === 'xe' ? filteredVehicles.length : filteredCategoryList.length;
+  const catalogSearchToolbar = (
+    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flex: '1 1 380px', minWidth: 0, flexWrap: 'wrap' }}>
+      <div style={{ position: 'relative', display: 'flex', alignItems: 'center', flex: '1 1 260px', minWidth: 0 }}>
+        <span aria-hidden="true" style={{ position: 'absolute', left: '11px', fontSize: '16px', lineHeight: 1 }}>🔍</span>
+        <input
+          ref={catalogSearchInputRef}
+          type="text"
+          aria-label="Tìm kiếm danh mục"
+          placeholder="Tìm theo mã hoặc tên hàng hóa, danh mục..."
+          value={catalogSearch}
+          onChange={event => setCatalogSearch(event.target.value)}
+          style={{ width: '100%', minWidth: 0, minHeight: '38px', boxSizing: 'border-box', padding: '8px 38px 8px 36px', border: '1px solid #cbd5e1', borderRadius: '7px', outlineColor: '#2563eb', fontSize: '13px' }}
+        />
+        {catalogSearch && (
+          <button
+            type="button"
+            aria-label="Xóa tìm kiếm"
+            title="Xóa từ khóa"
+            onClick={() => {
+              setCatalogSearch('');
+              catalogSearchInputRef.current?.focus();
+            }}
+            style={{ position: 'absolute', right: '7px', display: 'grid', placeItems: 'center', width: '26px', height: '26px', padding: 0, border: 0, borderRadius: '50%', background: '#e2e8f0', color: '#334155', fontSize: '17px', lineHeight: 1, cursor: 'pointer' }}
+          >
+            ×
+          </button>
+        )}
+      </div>
+      <span aria-live="polite" style={{ color: '#475569', fontSize: '12px', whiteSpace: 'nowrap' }}>
+        Tìm thấy <strong>{currentSearchResultCount}</strong> / {currentCategoryCount} mục
+      </span>
+    </div>
+  );
 
   const switchCategoryTab = (tab: typeof activeTab) => {
     setShowModal(false);
     setEditingId(null);
+    setCatalogSearch('');
     setActiveTab(tab);
   };
 
@@ -412,7 +1046,7 @@ export default function CategoryManager() {
         </h2>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
           <button
-            onClick={() => handleOpenForm()}
+            onClick={() => handleOpenForm(undefined, Date.now())}
             style={{ background: '#16a34a', color: '#fff', border: 'none', padding: '8px 14px', borderRadius: '6px', fontWeight: 'bold', fontSize: '12px', cursor: 'pointer' }}
           >
             + Thêm Mục Mới
@@ -518,6 +1152,53 @@ export default function CategoryManager() {
                 <div>
                   <label style={{ display: 'block', fontSize: '12px', fontWeight: 'bold', marginBottom: '4px' }}>Mã Danh Mục:</label>
                   <input aria-label="Mã danh mục" type="text" required placeholder="VD: HH-001..." value={code} onChange={e => setCode(e.target.value)} autoCorrect="off" autoCapitalize="off" spellCheck={false} style={{ width: '100%', padding: '8px', borderRadius: '4px', border: '1px solid #cbd5e1', fontSize: '12px' }} />
+                  {activeTab === 'hanghoa' && (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '7px', marginTop: '8px' }}>
+                      <input
+                        id="product-camera-input"
+                        type="file"
+                        accept="image/*"
+                        capture="environment"
+                        aria-label="Chụp camera"
+                        disabled={isUploadingProductImage}
+                        onChange={event => { void handleProductImageFile(event.target.files?.[0]); event.currentTarget.value = ''; }}
+                        style={{ display: 'none' }}
+                      />
+                      <input
+                        id="product-file-input"
+                        type="file"
+                        accept="image/*"
+                        aria-label="Lấy từ file"
+                        disabled={isUploadingProductImage}
+                        onChange={event => { void handleProductImageFile(event.target.files?.[0]); event.currentTarget.value = ''; }}
+                        style={{ display: 'none' }}
+                      />
+                      <button type="button" disabled={isUploadingProductImage} onClick={() => {
+                        try {
+                          document.getElementById('product-camera-input')?.click();
+                        } catch {
+                          setProductImageMessage('Không mở được camera trên thiết bị này. Hãy dùng “Lấy từ file”.');
+                        }
+                      }} style={{ border: 0, borderRadius: '5px', padding: '7px 10px', background: '#2563eb', color: '#fff', fontSize: '11px', fontWeight: 700, cursor: isUploadingProductImage ? 'wait' : 'pointer' }}>Chụp camera</button>
+                      <button type="button" disabled={isUploadingProductImage} onClick={() => {
+                        try {
+                          document.getElementById('product-file-input')?.click();
+                        } catch {
+                          setProductImageMessage('Không mở được trình chọn file. Hãy thử lại trên thiết bị này.');
+                        }
+                      }} style={{ border: 0, borderRadius: '5px', padding: '7px 10px', background: '#475569', color: '#fff', fontSize: '11px', fontWeight: 700, cursor: isUploadingProductImage ? 'wait' : 'pointer' }}>Lấy từ file</button>
+                      {(productImagePreviewUrl || productImageUrl) && (
+                        <>
+                        <button type="button" aria-label="Phóng to ảnh hàng hóa" onClick={() => !productImagePreviewUrl && editingId && setLightboxProductId(editingId)} style={{ width: '40px', height: '40px', padding: 0, border: '1px solid #cbd5e1', borderRadius: '5px', overflow: 'hidden', background: '#fff', cursor: editingId && !productImagePreviewUrl ? 'zoom-in' : 'default' }}>
+                          <img src={productImagePreviewUrl || productImageUrl} alt="Ảnh hàng hóa xem trước" style={{ width: '100%', height: '100%', objectFit: 'cover', transform: `rotate(${productImageRotation}deg)` }} />
+                        </button>
+                        <button type="button" disabled={isUploadingProductImage} onClick={() => { void handleRemoveProductImage(); }} style={{ border: 0, borderRadius: '5px', padding: '7px 10px', background: '#b91c1c', color: '#fff', fontSize: '11px', fontWeight: 700, cursor: isUploadingProductImage ? 'wait' : 'pointer' }}>Xóa ảnh</button>
+                        </>
+                      )}
+                      <small style={{ flexBasis: '100%', color: '#64748b' }}>Nếu camera không mở hoặc thiết bị không hỗ trợ, hãy dùng “Lấy từ file”.</small>
+                      {productImageMessage && <small role="status" style={{ flexBasis: '100%', color: ['Không thể', 'Không mở', 'Chưa có bucket', 'Storage chưa có policy', 'Tài khoản hiện tại'].some(prefix => productImageMessage.startsWith(prefix)) ? '#b91c1c' : '#166534' }}>{productImageMessage}</small>}
+                    </div>
+                  )}
                 </div>
               )}
               <div>
@@ -611,16 +1292,32 @@ export default function CategoryManager() {
           )}
 
           <div style={{ display: 'flex', gap: '8px' }}>
-            <button type="submit" disabled={activeTab === 'xe' && hasInvalidVehicleExpiry} style={{ background: activeTab === 'xe' && hasInvalidVehicleExpiry ? '#94a3b8' : '#16a34a', color: '#fff', border: 'none', padding: '8px 16px', borderRadius: '6px', fontWeight: 'bold', fontSize: '12px', cursor: activeTab === 'xe' && hasInvalidVehicleExpiry ? 'not-allowed' : 'pointer' }}>💾 Lưu Lại</button>
+            <button type="submit" disabled={isUploadingProductImage || (activeTab === 'xe' && hasInvalidVehicleExpiry)} style={{ background: isUploadingProductImage || (activeTab === 'xe' && hasInvalidVehicleExpiry) ? '#94a3b8' : '#16a34a', color: '#fff', border: 'none', padding: '8px 16px', borderRadius: '6px', fontWeight: 'bold', fontSize: '12px', cursor: isUploadingProductImage || (activeTab === 'xe' && hasInvalidVehicleExpiry) ? 'not-allowed' : 'pointer' }}>💾 Lưu Lại</button>
             <button type="button" onClick={() => setShowModal(false)} style={{ background: '#64748b', color: '#fff', border: 'none', padding: '8px 14px', borderRadius: '6px', fontWeight: 'bold', fontSize: '12px', cursor: 'pointer' }}>Hủy</button>
           </div>
         </form>
       )}
+      {activeTab === 'hanghoa' && lightboxProductId !== null && (() => {
+        const item = products.find(product => product.id === lightboxProductId);
+        const imageUrl = item ? item.image_hd_url || getCategoryImageUrl(item) : '';
+        if (!item || !imageUrl) return null;
+        return (
+          <ProductImageLightbox
+            key={item.id}
+            imageUrl={imageUrl}
+            itemCode={item.code}
+            itemName={item.name}
+            initialRotation={item.imageRotation || 0}
+            onClose={() => setLightboxProductId(null)}
+            onSaveRotation={(rotationDeg, cacheVersion) => handleSaveProductRotation(item, rotationDeg, cacheVersion)}
+          />
+        );
+      })()}
 
       {/* Bảng hiển thị Xe 4 bánh */}
       {activeTab === 'xe' ? (
         <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll" style={{  }}>
-          <ExcelExportTable style={{ borderCollapse: 'collapse', fontFamily: 'inherit' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
+          <ExcelExportTable toolbarContent={catalogSearchToolbar} style={{ borderCollapse: 'collapse', fontFamily: 'inherit' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
             <thead>
               <tr style={{ background: '#f1f5f9', textAlign: 'left', color: '#334155' }}>
                 <th className="whitespace-nowrap" style={{ padding: '10px' }}>STT</th>
@@ -635,8 +1332,8 @@ export default function CategoryManager() {
               </tr>
             </thead>
             <tbody>
-              {vehicles && vehicles.length > 0 ? (
-                vehicles.map((v, idx) => {
+              {filteredVehicles.length > 0 ? (
+                filteredVehicles.map((v, idx) => {
                   const insuranceExpiredDate = parseVehicleDate(formatVehicleDate(v.insuranceExpiry));
                   const registrationExpiredDate = parseVehicleDate(formatVehicleDate(v.registrationExpiry));
                   const maintenanceHistory = Array.isArray(v.maintenanceHistory)
@@ -698,7 +1395,9 @@ export default function CategoryManager() {
                 })
               ) : (
                 <tr>
-                  <td className="whitespace-nowrap" colSpan={9} style={{ padding: '12px', textAlign: 'center', color: '#64748b' }}>Chưa có xe nào được thêm</td>
+                  <td className="whitespace-nowrap" colSpan={9} style={{ padding: '12px', textAlign: 'center', color: '#64748b' }}>
+                    {vehicles.length > 0 ? 'Không tìm thấy xe phù hợp' : 'Chưa có xe nào được thêm'}
+                  </td>
                 </tr>
               )}
             </tbody>
@@ -707,7 +1406,7 @@ export default function CategoryManager() {
       ) : (
         /* Bảng hiển thị Hàng hóa / NVL / Chi phí */
         <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll" style={{  }}>
-          <ExcelExportTable style={{ borderCollapse: 'collapse', fontFamily: 'inherit' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
+          <ExcelExportTable toolbarContent={catalogSearchToolbar} style={{ borderCollapse: 'collapse', fontFamily: 'inherit' }} className="min-w-[800px] divide-y divide-gray-200 text-sm">
             <thead>
               <tr style={{ background: '#f1f5f9', textAlign: 'left', color: '#334155' }}>
                 {activeTab === 'nguyenvatlieu' ? (
@@ -720,13 +1419,13 @@ export default function CategoryManager() {
                     <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'center', whiteSpace: 'nowrap' }}>Thao tác</th>
                   </>
                 ) : visibleCategoryColumns.map(column => (
-                  <th className="whitespace-nowrap" key={column.key} style={{ padding: '10px', textAlign: column.key === 'actions' ? 'center' : 'left', whiteSpace: 'nowrap' }}>{column.label}</th>
+                  <th className={`whitespace-nowrap${column.key === 'image' ? ' category-image-column' : ''}${activeTab === 'hanghoa' && column.key === 'note' ? ' category-note-column' : ''}`} key={column.key} style={{ padding: '10px', textAlign: column.key === 'actions' ? 'center' : 'left', whiteSpace: 'nowrap' }}>{column.label}</th>
                 ))}
               </tr>
             </thead>
             <tbody>
-              {categoryList.length > 0 ? (
-                categoryList.map((item, idx) => (
+              {filteredCategoryList.length > 0 ? (
+                filteredCategoryList.map((item, idx) => (
                   activeTab === 'nguyenvatlieu' ? (
                     <tr key={item.id} style={{ borderBottom: '1px solid #f8fafc', background: idx % 2 === 0 ? '#fff' : '#fafafa' }}>
                       <td className="whitespace-nowrap" style={{ padding: '10px', fontWeight: 'bold', verticalAlign: 'middle' }}>{idx + 1}</td>
@@ -746,7 +1445,7 @@ export default function CategoryManager() {
                   ) : (
                     <tr key={item.id} style={{ borderBottom: '1px solid #f8fafc', background: idx % 2 === 0 ? '#fff' : '#fafafa' }}>
                       {visibleCategoryColumns.map(column => (
-                        <td className="whitespace-nowrap"
+                        <td className={`whitespace-nowrap${column.key === 'image' ? ' category-image-column' : ''}${activeTab === 'hanghoa' && column.key === 'note' ? ' category-note-column' : ''}`}
                           key={column.key}
                           style={{
                             padding: '10px',
@@ -764,7 +1463,9 @@ export default function CategoryManager() {
                 ))
               ) : (
                   <tr>
-                    <td className="whitespace-nowrap" colSpan={activeTab === 'nguyenvatlieu' ? 6 : visibleCategoryColumns.length} style={{ padding: '12px', textAlign: 'center', color: '#64748b' }}>Chưa có danh mục nào được thêm</td>
+                    <td className="whitespace-nowrap" colSpan={activeTab === 'nguyenvatlieu' ? 6 : visibleCategoryColumns.length} style={{ padding: '12px', textAlign: 'center', color: '#64748b' }}>
+                      {categoryList.length > 0 ? 'Không tìm thấy danh mục phù hợp' : 'Chưa có danh mục nào được thêm'}
+                    </td>
                   </tr>
               )}
             </tbody>

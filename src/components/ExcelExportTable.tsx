@@ -1,4 +1,4 @@
-import { forwardRef, useRef, type TableHTMLAttributes } from 'react';
+import { forwardRef, useRef, type ReactNode, type TableHTMLAttributes } from 'react';
 import { exportTableToExcel } from '../utils/exportExcel';
 
 type ExcelExportTableProps = TableHTMLAttributes<HTMLTableElement> & {
@@ -7,6 +7,7 @@ type ExcelExportTableProps = TableHTMLAttributes<HTMLTableElement> & {
   exportFilters?: Readonly<Record<string, string | undefined>>;
   exportRows?: ReadonlyArray<ReadonlyArray<string | number>>;
   showExportButton?: boolean;
+  toolbarContent?: ReactNode;
 };
 
 const getTableTitle = (table: HTMLTableElement) => {
@@ -36,6 +37,7 @@ const ExcelExportTable = forwardRef<HTMLTableElement, ExcelExportTableProps>(
     exportFilters,
     exportRows,
     showExportButton = true,
+    toolbarContent,
     children,
     ...tableProps
   }, forwardedRef) => {
@@ -70,7 +72,21 @@ const ExcelExportTable = forwardRef<HTMLTableElement, ExcelExportTableProps>(
 
     return (
       <>
-        {showExportButton && (
+        {toolbarContent ? (
+          <div className="erp-table-toolbar" style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', width: '100%', marginBottom: '8px' }}>
+            {toolbarContent}
+            {showExportButton && (
+              <button
+                type="button"
+                className="erp-excel-export-button erp-excel-export-button--above-table"
+                onClick={handleExport}
+                aria-label="Xuất bảng này ra Excel (.xlsx)"
+              >
+                Xuất Excel
+              </button>
+            )}
+          </div>
+        ) : showExportButton ? (
           <button
             type="button"
             className="erp-excel-export-button erp-excel-export-button--above-table"
@@ -79,7 +95,7 @@ const ExcelExportTable = forwardRef<HTMLTableElement, ExcelExportTableProps>(
           >
             Xuất Excel
           </button>
-        )}
+        ) : null}
         <table {...tableProps} ref={setTableRef}>{children}</table>
       </>
     );

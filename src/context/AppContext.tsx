@@ -15,6 +15,12 @@ export interface CategoryItem {
   name: string;
   note: string;
   unit?: string;
+  image_url?: string;
+  image_hd_url?: string;
+  image_path?: string;
+  image_hd_path?: string;
+  imageUrl?: string;
+  imageRotation?: number;
   lowStockLimit?: number;
   materialNorms?: Array<{
     materialId: number;

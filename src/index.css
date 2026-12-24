@@ -14,6 +14,57 @@ body {
   color: #0f172a;
 }
 
+.category-code-image-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.category-code-details {
+  display: grid;
+  gap: 2px;
+}
+
+.category-code-note {
+  display: none;
+}
+
+.category-image-mobile {
+  display: none;
+}
+
+@media (max-width: 640px) {
+  .category-image-column {
+    display: none;
+  }
+
+  .category-note-column {
+    display: none;
+  }
+
+  .category-image-mobile {
+    display: inline-flex;
+  }
+
+  .category-code-note {
+    display: -webkit-box;
+    max-width: 150px;
+    overflow: hidden;
+    color: #64748b;
+    font-size: 10px;
+    font-weight: 400;
+    line-height: 1.25;
+    white-space: normal;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+
+  .erp-table-scroll table td .category-code-note {
+    white-space: normal !important;
+  }
+}
+
 html,
 body,
 #root {
@@ -994,6 +1045,11 @@ main textarea {
 
 .erp-excel-export-button--above-table {
   margin: 0 0 8px;
+}
+
+.erp-table-toolbar .erp-excel-export-button--above-table {
+  margin-bottom: 0;
+  flex: 0 0 auto;
 }
 
 .erp-excel-export-button:active {
