@@ -308,6 +308,7 @@ function AppContent({ initialTab }: { initialTab: string }) {
     }
   );
   const [selectedTab, setSelectedTab] = useState<string>(initialTab);
+  const [catalogSearchCode, setCatalogSearchCode] = useState('');
   const [inventoryInitialTab, setInventoryInitialTab] = useState<'NK_KHUNG' | 'KS_INCOMPLETE' | 'FRAME_STOCK'>('FRAME_STOCK');
   const [frameReceiptContractId, setFrameReceiptContractId] = useState<string | number | null>(null);
   const [depositEditContractId, setDepositEditContractId] = useState<string | number | null>(null);
@@ -586,6 +587,10 @@ function AppContent({ initialTab }: { initialTab: string }) {
                 <div style={{ backgroundColor: '#ffffff', padding: '24px', borderRadius: '12px', boxShadow: '0 1px 3px rgba(0,0,0,0.1)', border: '1px solid #e2e8f0' }}>
                   <DashboardView
                     onNavigate={navigateToTab}
+                    onOpenCatalogProduct={productCode => {
+                      setCatalogSearchCode(productCode);
+                      navigateToTab('categories');
+                    }}
                     canNavigate={tabId => visibleMenuItems.some(item => item.id === tabId)}
                   />
                 </div>
@@ -604,7 +609,12 @@ function AppContent({ initialTab }: { initialTab: string }) {
             )}
 
             {/* HIỂN THỊ CÁC COMPONENT CHỨC NĂNG */}
-            {activeTab === 'categories' && <CategoryManager />}
+            {activeTab === 'categories' && (
+              <CategoryManager
+                initialProductCode={catalogSearchCode}
+                onInitialProductCodeHandled={() => setCatalogSearchCode('')}
+              />
+            )}
             {activeTab === 'contracts' && (
               <ErrorBoundary fallbackTitle="Không thể tải module Quản Lý Hợp Đồng">
                 <ContractsManager

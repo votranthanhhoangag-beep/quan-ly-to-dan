@@ -1,5 +1,6 @@
 import ExcelExportTable from './ExcelExportTable';
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
+import { ProductImageLightbox } from './CategoryManager';
 import { useApp } from '../context/AppContext';
 import { exportRowsToExcel } from '../utils/exportExcel';
 import { matchesMonthFilter, normalizeFilterDate, normalizeFilterText } from '../utils/listFilters';
@@ -51,7 +52,7 @@ const cardStyle = {
   minWidth: 0
 } as const;
 
-type DashboardDestination = 'contracts' | 'inventory' | 'materialStockReport';
+type DashboardDestination = 'categories' | 'contracts' | 'inventory' | 'materialStockReport';
 type ReconciliationStage = 'Nhập khung' | 'Xuất khung' | 'Nhập hàng đan' | 'Xuất hàng đan';
 
 interface ProductOption {
@@ -101,7 +102,9 @@ const RECONCILIATION_STAGES: ReconciliationStage[] = [
 ];
 
 const normalizeProductCode = (value: unknown) =>
-  String(value ?? '').trim().toLocaleLowerCase('vi');
+  String(value ?? '').trim().replace(/\s+/g, '').toUpperCase();
+const normalizeProductCodeVariant = (value: unknown) =>
+  normalizeProductCode(value).replace(/[-_./\\]/g, '');
 
 const createEvidenceAttachment = (
   value: unknown,
@@ -121,9 +124,11 @@ const createEvidenceAttachment = (
 
 export default function DashboardView({
   onNavigate,
+  onOpenCatalogProduct,
   canNavigate
 }: {
   onNavigate: (destination: DashboardDestination) => void;
+  onOpenCatalogProduct: (productCode: string) => void;
   canNavigate: (destination: DashboardDestination) => boolean;
 }) {
   const {
@@ -152,6 +157,7 @@ export default function DashboardView({
   const [productSearchTerm, setProductSearchTerm] = useState('');
   const [selectedProductCode, setSelectedProductCode] = useState('');
   const [activeProductSuggestion, setActiveProductSuggestion] = useState(0);
+  const [isProductImageLightboxOpen, setIsProductImageLightboxOpen] = useState(false);
   const [showProductPriceHistory, setShowProductPriceHistory] = useState(false);
   const [isExportingReconciliation, setIsExportingReconciliation] = useState(false);
   const [isExportingPriceHistory, setIsExportingPriceHistory] = useState(false);
@@ -303,6 +309,43 @@ export default function DashboardView({
   const selectedProduct = productOptions.find(option =>
     normalizeProductCode(option.code) === normalizeProductCode(selectedProductCode)
   );
+  const selectedCatalogProduct = useMemo(() => {
+    const selectedCode = normalizeProductCode(selectedProductCode);
+    if (!selectedCode) return undefined;
+
+    const exactMatch = products.find(product =>
+      normalizeProductCode(product.code) === selectedCode
+    );
+    if (exactMatch) return exactMatch;
+
+    const selectedNames = new Set(
+      [selectedProduct?.name, ...(selectedProduct?.aliases || [])]
+        .filter((name): name is string => Boolean(name))
+        .map(normalizeFilterText)
+    );
+    const nameMatches = products.filter(product =>
+      selectedNames.has(normalizeFilterText(product.name))
+    );
+    if (nameMatches.length === 1) return nameMatches[0];
+
+    const selectedVariant = normalizeProductCodeVariant(selectedCode);
+    if (selectedVariant.length < 2) return undefined;
+    const codeMatches = products.filter(product => {
+      const catalogCode = normalizeProductCode(product.code);
+      const catalogVariant = normalizeProductCodeVariant(catalogCode);
+      return catalogVariant.length >= 2 &&
+        (catalogVariant.startsWith(selectedVariant) || selectedVariant.startsWith(catalogVariant));
+    });
+    return codeMatches.length === 1 ? codeMatches[0] : undefined;
+  }, [products, selectedProduct, selectedProductCode]);
+  const catalogImageThumbnailUrl = selectedCatalogProduct?.image_url ||
+    selectedCatalogProduct?.imageUrl ||
+    selectedCatalogProduct?.image_hd_url ||
+    '';
+  const catalogImageUrl = selectedCatalogProduct?.image_hd_url ||
+    selectedCatalogProduct?.image_url ||
+    selectedCatalogProduct?.imageUrl ||
+    '';
   const productPriceHistory = useMemo(() => {
     const selectedCode = normalizeProductCode(selectedProductCode);
     if (!selectedCode) return [] as ProductPriceHistoryEntry[];
@@ -554,6 +597,17 @@ export default function DashboardView({
 
     return { entries, attachments: Array.from(attachmentMap.values()) };
   }, [contracts, frameReceipts, knittingExportSlips, selectedProductCode]);
+  const catalogImageAttachment = catalogImageUrl
+    ? createEvidenceAttachment(
+      catalogImageUrl,
+      selectedCatalogProduct?.name || 'Ảnh hàng hóa',
+      'Từ Danh mục Hàng Hóa',
+      'image/*'
+    )
+    : null;
+  const displayedAttachments = reconciliation.attachments.length > 0
+    ? reconciliation.attachments
+    : catalogImageAttachment ? [catalogImageAttachment] : [];
   const getContractContactPhone = (contract: typeof contracts[number]) => {
     const contactFields = contract as typeof contract & {
       companyPhone?: unknown;
@@ -1496,16 +1550,34 @@ export default function DashboardView({
 
         {selectedProductCode && (
           <div style={{ marginTop: '18px', paddingTop: '16px', borderTop: '1px solid #cbd5e1' }}>
-            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: '8px 14px', marginBottom: '14px' }}>
-              <h4 style={{ margin: 0, color: '#0f172a', fontSize: '15px' }}>
-                {selectedProduct?.name || 'Hàng hóa đã chọn'}
-              </h4>
-              <span style={{ color: '#1d4ed8', fontSize: '13px', fontWeight: 800 }}>
-                Mã hàng: {selectedProductCode}
-              </span>
-              <span style={{ color: '#64748b', fontSize: '12px' }}>
-                {reconciliation.entries.length} mốc dữ liệu · {reconciliation.attachments.length} tệp
-              </span>
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px 14px', marginBottom: '14px' }}>
+              {catalogImageThumbnailUrl && (
+                <button
+                  type="button"
+                  onClick={() => setIsProductImageLightboxOpen(true)}
+                  aria-label={`Mở ảnh hàng hóa ${selectedCatalogProduct?.name || selectedProductCode}`}
+                  title="Xem ảnh hàng hóa"
+                  style={{ width: '54px', height: '54px', flex: '0 0 54px', padding: 0, overflow: 'hidden', border: '1px solid #cbd5e1', borderRadius: '7px', background: '#fff', cursor: 'zoom-in' }}
+                >
+                  <img
+                    src={catalogImageThumbnailUrl}
+                    alt={`Ảnh ${selectedCatalogProduct?.name || selectedProduct?.name || selectedProductCode}`}
+                    loading="lazy"
+                    style={{ width: '100%', height: '100%', objectFit: 'cover', transform: `rotate(${selectedCatalogProduct?.imageRotation || 0}deg)` }}
+                  />
+                </button>
+              )}
+              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: '8px 14px', minWidth: 0 }}>
+                <h4 style={{ margin: 0, color: '#0f172a', fontSize: '15px' }}>
+                  {selectedCatalogProduct?.name || selectedProduct?.name || 'Hàng hóa đã chọn'}
+                </h4>
+                <span style={{ color: '#1d4ed8', fontSize: '13px', fontWeight: 800 }}>
+                  Mã hàng: {selectedProductCode}
+                </span>
+                <span style={{ color: '#64748b', fontSize: '12px' }}>
+                  {reconciliation.entries.length} mốc dữ liệu · {reconciliation.attachments.length} tệp
+                </span>
+              </div>
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: '12px' }}>
@@ -1554,56 +1626,102 @@ export default function DashboardView({
               <h5 style={{ margin: '0 0 8px', color: '#334155', fontSize: '13px', fontWeight: 800 }}>
                 Tệp / hình ảnh đính kèm
               </h5>
-              {reconciliation.attachments.length === 0 ? (
+              {displayedAttachments.length === 0 ? (
                 <p style={{ margin: 0, color: '#64748b', fontSize: '12px' }}>
                   Chưa có tệp hoặc hình ảnh được lưu cho mã hàng này.
                 </p>
               ) : (
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(190px, 1fr))', gap: '8px' }}>
-                  {reconciliation.attachments.map((attachment, index) => (
-                    <a
-                      key={`${attachment.source}-${attachment.url}-${index}`}
-                      className="erp-reconciliation-attachment"
-                      href={attachment.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      aria-label={`Mở ${attachment.name} từ ${attachment.source}`}
-                      style={{
-                        display: 'grid',
-                        gridTemplateColumns: attachment.isImage ? '48px minmax(0, 1fr)' : 'minmax(0, 1fr)',
-                        alignItems: 'center',
-                        gap: '9px',
-                        minWidth: 0,
-                        padding: '8px',
-                        border: '1px solid #cbd5e1',
-                        borderRadius: '6px',
-                        backgroundColor: '#fff',
-                        color: '#1d4ed8',
-                        fontSize: '12px',
-                        fontWeight: 700,
-                        textDecoration: 'none',
-                        overflowWrap: 'anywhere'
-                      }}
-                    >
-                      {attachment.isImage && (
-                        <img
-                          src={attachment.url}
-                          alt=""
-                          loading="lazy"
-                          style={{ width: '48px', height: '48px', objectFit: 'cover', borderRadius: '4px', backgroundColor: '#f1f5f9' }}
-                        />
-                      )}
-                      <span style={{ minWidth: 0 }}>
-                        <span style={{ display: 'block' }}>{attachment.name}</span>
-                        <small style={{ display: 'block', marginTop: '3px', color: '#64748b', fontWeight: 400 }}>
-                          {attachment.source}
-                        </small>
-                      </span>
-                    </a>
-                  ))}
+                  {displayedAttachments.map((attachment, index) => {
+                    const isCatalogImage = attachment.source === 'Từ Danh mục Hàng Hóa';
+                    const content = (
+                      <>
+                        {attachment.isImage && (
+                          <img
+                            src={attachment.url}
+                            alt=""
+                            loading="lazy"
+                            style={{ width: '48px', height: '48px', objectFit: 'cover', borderRadius: '4px', backgroundColor: '#f1f5f9', transform: isCatalogImage ? `rotate(${selectedCatalogProduct?.imageRotation || 0}deg)` : undefined }}
+                          />
+                        )}
+                        <span style={{ minWidth: 0 }}>
+                          <span style={{ display: 'block' }}>{attachment.name}</span>
+                          <small style={{ display: 'block', marginTop: '3px', color: '#64748b', fontWeight: 400 }}>
+                            {attachment.source}
+                          </small>
+                        </span>
+                      </>
+                    );
+                    const itemStyle = {
+                      display: 'grid',
+                      gridTemplateColumns: attachment.isImage ? '48px minmax(0, 1fr)' : 'minmax(0, 1fr)',
+                      alignItems: 'center',
+                      gap: '9px',
+                      minWidth: 0,
+                      padding: '8px',
+                      border: '1px solid #cbd5e1',
+                      borderRadius: '6px',
+                      backgroundColor: '#fff',
+                      color: '#1d4ed8',
+                      fontSize: '12px',
+                      fontWeight: 700,
+                      textDecoration: 'none',
+                      textAlign: 'left' as const,
+                      overflowWrap: 'anywhere' as const
+                    };
+
+                    return isCatalogImage ? (
+                      <button
+                        key={`${attachment.source}-${attachment.url}-${index}`}
+                        type="button"
+                        className="erp-reconciliation-attachment"
+                        onClick={() => setIsProductImageLightboxOpen(true)}
+                        aria-label={`Mở ảnh ${attachment.name} từ ${attachment.source}`}
+                        style={{ ...itemStyle, width: '100%', cursor: 'zoom-in' }}
+                      >
+                        {content}
+                      </button>
+                    ) : (
+                      <a
+                        key={`${attachment.source}-${attachment.url}-${index}`}
+                        className="erp-reconciliation-attachment"
+                        href={attachment.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label={`Mở ${attachment.name} từ ${attachment.source}`}
+                        style={itemStyle}
+                      >
+                        {content}
+                      </a>
+                    );
+                  })}
+                </div>
+              )}
+              {!catalogImageUrl && (
+                <div role="status" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px', marginTop: '8px', color: '#64748b', fontSize: '12px' }}>
+                  <span>Danh mục Hàng Hóa chưa có ảnh cho mã này.</span>
+                  <button
+                    type="button"
+                    disabled={!canNavigate('categories')}
+                    onClick={() => onOpenCatalogProduct(selectedProductCode)}
+                    style={{ padding: '5px 9px', border: '1px solid #2563eb', borderRadius: '5px', background: canNavigate('categories') ? '#eff6ff' : '#f1f5f9', color: canNavigate('categories') ? '#1d4ed8' : '#94a3b8', fontSize: '12px', fontWeight: 700, cursor: canNavigate('categories') ? 'pointer' : 'not-allowed' }}
+                  >
+                    Mở Hàng Hóa · {selectedProductCode}
+                  </button>
                 </div>
               )}
             </section>
+
+            {isProductImageLightboxOpen && catalogImageUrl && (
+              <ProductImageLightbox
+                key={selectedCatalogProduct?.id || selectedProductCode}
+                imageUrl={catalogImageUrl}
+                itemCode={selectedCatalogProduct?.code || selectedProductCode}
+                itemName={selectedCatalogProduct?.name || selectedProduct?.name || 'Hàng hóa'}
+                initialRotation={selectedCatalogProduct?.imageRotation || 0}
+                onClose={() => setIsProductImageLightboxOpen(false)}
+              />
+            )}
 
             {showProductPriceHistory && (
               <section aria-label="Lịch sử giá mã hàng" style={{ marginTop: '16px' }}>

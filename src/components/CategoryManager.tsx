@@ -54,16 +54,16 @@ const getProductStorageErrorMessage = (error: unknown) => {
   return message || 'Supabase Storage không thể hoàn tất thao tác ảnh.';
 };
 
-interface ProductImageLightboxProps {
+export interface ProductImageLightboxProps {
   imageUrl: string;
   itemCode: string;
   itemName: string;
   initialRotation: number;
-  onSaveRotation: (rotationDeg: number, cacheVersion: number) => Promise<void>;
+  onSaveRotation?: (rotationDeg: number, cacheVersion: number) => Promise<void>;
   onClose: () => void;
 }
 
-function ProductImageLightbox({ imageUrl, itemCode, itemName, initialRotation, onSaveRotation, onClose }: ProductImageLightboxProps) {
+export function ProductImageLightbox({ imageUrl, itemCode, itemName, initialRotation, onSaveRotation, onClose }: ProductImageLightboxProps) {
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [rotationDeg, setRotationDeg] = useState(initialRotation);
@@ -247,6 +247,7 @@ function ProductImageLightbox({ imageUrl, itemCode, itemName, initialRotation, o
 
   const handleSaveRotation = async (event: React.MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();
+    if (!onSaveRotation) return;
     setIsSavingRotation(true);
     setRotationMessage('');
     try {
@@ -287,9 +288,11 @@ function ProductImageLightbox({ imageUrl, itemCode, itemName, initialRotation, o
           +
         </button>
         <button type="button" disabled={isSavingRotation} onClick={event => { event.stopPropagation(); setRotationDeg(current => (current + 180) % 360); setRotationMessage(''); }} style={{ border: 0, borderRadius: '6px', padding: '8px 12px', background: '#2563eb', color: '#fff', fontWeight: 700, cursor: 'pointer' }}>Xoay 180°</button>
-        <button type="button" disabled={isSavingRotation || rotationDeg === initialRotation} onClick={event => { void handleSaveRotation(event); }} style={{ border: 0, borderRadius: '6px', padding: '8px 12px', background: '#047857', color: '#fff', fontWeight: 700, cursor: isSavingRotation || rotationDeg === initialRotation ? 'not-allowed' : 'pointer', opacity: isSavingRotation || rotationDeg === initialRotation ? .6 : 1 }}>
-          {isSavingRotation ? 'Đang lưu...' : 'Lưu góc xoay'}
-        </button>
+        {onSaveRotation && (
+          <button type="button" disabled={isSavingRotation || rotationDeg === initialRotation} onClick={event => { void handleSaveRotation(event); }} style={{ border: 0, borderRadius: '6px', padding: '8px 12px', background: '#047857', color: '#fff', fontWeight: 700, cursor: isSavingRotation || rotationDeg === initialRotation ? 'not-allowed' : 'pointer', opacity: isSavingRotation || rotationDeg === initialRotation ? .6 : 1 }}>
+            {isSavingRotation ? 'Đang lưu...' : 'Lưu góc xoay'}
+          </button>
+        )}
         <button type="button" aria-label="Đóng ảnh" title="Đóng" onClick={event => { event.stopPropagation(); onClose(); }} style={{ border: 0, borderRadius: '6px', minWidth: '38px', padding: '8px 10px', background: '#b91c1c', color: '#fff', fontSize: '18px', fontWeight: 700, cursor: 'pointer' }}>✕</button>
         </div>
       </div>
@@ -344,7 +347,13 @@ const getTodayISODate = () => {
   return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
 };
 
-export default function CategoryManager() {
+export default function CategoryManager({
+  initialProductCode = '',
+  onInitialProductCodeHandled
+}: {
+  initialProductCode?: string;
+  onInitialProductCodeHandled?: () => void;
+} = {}) {
   const { user, hasPermission } = useAuth();
   const {
     products,
@@ -374,6 +383,14 @@ export default function CategoryManager() {
   const [activeTab, setActiveTab] = useState<CatalogCategoryTab>('hanghoa');
   const [catalogSearch, setCatalogSearch] = useState('');
   const catalogSearchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!initialProductCode) return;
+    setActiveTab('hanghoa');
+    setCatalogSearch(initialProductCode);
+    catalogSearchInputRef.current?.focus();
+    onInitialProductCodeHandled?.();
+  }, [initialProductCode, onInitialProductCodeHandled]);
 
   // Modal / Form States
   const [showModal, setShowModal] = useState(false);
