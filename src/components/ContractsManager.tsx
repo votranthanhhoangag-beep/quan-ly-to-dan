@@ -7,7 +7,8 @@ import { usePersistentFormDraft } from '../hooks/usePersistentFormDraft';
 import { createUniqueId } from '../utils/uniqueId';
 import { useAuth } from '../context/AuthContext';
 import { logDailyAction } from '../utils/logger';
-import { ImageCaptureInput } from './ImageCaptureInput';
+import { ContractImageInput } from './ContractImageInput';
+import type { ContractImageAsset } from './ContractImageInput';
 import { saveDataStore } from '../services/supabaseDataService';
 import { ErrorBoundary } from './ErrorBoundary';
 import { exportTableToExcel } from '../utils/exportExcel';
@@ -16,6 +17,10 @@ import { matchesDateRange, normalizeFilterText } from '../utils/listFilters';
 import { areProductNamesEqual, findClosestProductName } from '../utils/productNameSearch';
 import { getKnittingDeadlineFromFirstFrameReceipt } from '../utils/knittingDeadline';
 import ExcelImportPanel from './ExcelImportPanel';
+import { supabase } from '../services/supabaseClient';
+import { rotateProductImage180 } from '../utils/productImage';
+import { ProductImageLightbox } from './CategoryManager';
+import { ContractSettlementAttachments } from './ContractSettlementAttachments';
 
 type MaterialUnit = string;
 
@@ -64,7 +69,7 @@ const calculateParentSettlement = (
     depositAmount,
     settlementAmount: roundedSettlementAmount,
     totalReceived,
-    discrepancy: totalReceived - acceptedGoodsValue
+    discrepancy: roundedSettlementAmount - contractValue
   };
 };
 
@@ -123,6 +128,61 @@ const createAdditionalProductLine = (): AdditionalProductLineDraft => ({
   quantity: '',
   unitPrice: ''
 });
+
+const ContractListImage = ({
+  contract,
+  product,
+  onSaveRotation
+}: {
+  contract: ContractItem;
+  product?: CategoryItem;
+  onSaveRotation?: (contract: ContractItem, rotationDeg: number, cacheVersion: number) => Promise<void>;
+}) => {
+  const [isOpen, setIsOpen] = useState(false);
+  const hasContractImage = Boolean(contract.contractImage);
+  const thumbnailUrl = contract.contractImage || product?.image_url || product?.imageUrl || '';
+  const highResolutionUrl = hasContractImage
+    ? contract.contractImageHdUrl || contract.contractImage || ''
+    : product?.image_hd_url || product?.image_url || product?.imageUrl || '';
+  const rotation = hasContractImage
+    ? contract.contractImageRotation || 0
+    : product?.imageRotation || 0;
+
+  if (!thumbnailUrl) return <span style={{ color: '#94a3b8' }}>—</span>;
+
+  return (
+    <>
+      <button
+        type="button"
+        aria-label={`Phóng to ${hasContractImage ? 'ảnh hợp đồng' : 'ảnh hàng hóa'} ${contract.productCode}`}
+        onClick={() => setIsOpen(true)}
+        style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: 0, border: 0, background: 'transparent', cursor: 'zoom-in' }}
+      >
+        <img
+          src={thumbnailUrl}
+          alt={`Ảnh ${contract.productCode}`}
+          style={{ width: '42px', height: '42px', border: '1px solid #cbd5e1', borderRadius: '5px', objectFit: 'cover', transform: `rotate(${rotation}deg)` }}
+        />
+        <small style={{ color: hasContractImage ? '#166534' : '#1d4ed8', fontWeight: 700, whiteSpace: 'nowrap' }}>
+          {hasContractImage ? 'Ảnh HĐ' : 'Ảnh hàng'}
+        </small>
+      </button>
+      {isOpen && (
+        <ProductImageLightbox
+          imageUrl={highResolutionUrl || thumbnailUrl}
+          itemCode={contract.productCode}
+          itemName={contract.productName || getProductDisplayName(product)}
+          imageLabel={hasContractImage ? 'hợp đồng' : 'hàng hóa tham chiếu'}
+          initialRotation={rotation}
+          onSaveRotation={hasContractImage && onSaveRotation
+            ? (rotationDeg, cacheVersion) => onSaveRotation(contract, rotationDeg, cacheVersion)
+            : undefined}
+          onClose={() => setIsOpen(false)}
+        />
+      )}
+    </>
+  );
+};
 
 const contractLineInputStyle: React.CSSProperties = {
   width: '100%',
@@ -426,7 +486,6 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
     `contracts-${activeTab === 'SUB' ? 'sub' : 'parent'}`
   );
   const [listTab, setListTab] = useState<'PARENT_LIST' | 'SUB_LIST'>(isWarehouseUser ? 'SUB_LIST' : 'PARENT_LIST');
-  const [contractViewMode, setContractViewMode] = useState<'CARD' | 'TABLE'>('CARD');
   const [editingId, setEditingId] = useState<string | number | null>(null);
   const [depositTrackingProductFilter, setDepositTrackingProductFilter] = useState('');
   const [depositTrackingSubContractFilter, setDepositTrackingSubContractFilter] = useState('');
@@ -460,6 +519,20 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
 
   // State HĐ TỔ ĐAN
   const [productCode, setProductCode] = useState<string>('');
+  const contractImageReferenceProduct = productItems.find(item =>
+    String(item.code || item.id).trim().toLocaleLowerCase('vi') ===
+    String(productCode).trim().toLocaleLowerCase('vi')
+  );
+  const contractImageReference = contractImageReferenceProduct
+    ? {
+      imageUrl: contractImageReferenceProduct.image_url || contractImageReferenceProduct.imageUrl || '',
+      highResolutionUrl: contractImageReferenceProduct.image_hd_url ||
+        contractImageReferenceProduct.image_url ||
+        contractImageReferenceProduct.imageUrl ||
+        '',
+      rotation: contractImageReferenceProduct.imageRotation || 0
+    }
+    : undefined;
   const [selectedParentNo, setSelectedParentNo] = useState<string>('');
   const [productName, setProductName] = useState<string>('');
   const [subAdditionalLines, setSubAdditionalLines] = useState<AdditionalProductLineDraft[]>([]);
@@ -499,6 +572,11 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
   const [unitPrice, setUnitPrice] = useState<string>('');
   const [dueDate, setDueDate] = useState<string>(minDateString);
   const [contractImage, setContractImage] = useState<string>('');
+  const [contractImageHdUrl, setContractImageHdUrl] = useState('');
+  const [contractImagePath, setContractImagePath] = useState('');
+  const [contractImageHdPath, setContractImageHdPath] = useState('');
+  const [contractImageRotation, setContractImageRotation] = useState(0);
+  const [isUploadingContractImage, setIsUploadingContractImage] = useState(false);
   const [note, setNote] = useState<string>('');
   const [contractQty, setContractQty] = useState<string>('0');
   const [isContractQtyManuallyEdited, setIsContractQtyManuallyEdited] = useState(false);
@@ -1427,6 +1505,10 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
     setNewNote('');
     setDueDate(minDateString);
     setContractImage('');
+    setContractImageHdUrl('');
+    setContractImagePath('');
+    setContractImageHdPath('');
+    setContractImageRotation(0);
     setNote('');
     setEditingId(null);
   };
@@ -1888,12 +1970,159 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
     setUnitPrice(String(item.unitPrice || 0));
     setDueDate(formatInputDate(item.dueDate || minDateString));
     setContractImage(item.contractImage || '');
+    setContractImageHdUrl(item.contractImageHdUrl || '');
+    setContractImagePath(item.contractImagePath || '');
+    setContractImageHdPath(item.contractImageHdPath || '');
+    setContractImageRotation(item.contractImageRotation || 0);
     setNote(item.note || '');
     window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (error) {
       console.error('Không thể tải hợp đồng để chỉnh sửa:', error);
       window.alert('Không thể mở hợp đồng để chỉnh sửa do dữ liệu không hợp lệ.');
     }
+  };
+
+  const updateContractImageState = (image: ContractImageAsset) => {
+    setContractImage(image.thumbnailUrl);
+    setContractImageHdUrl(image.highResolutionUrl);
+    setContractImagePath(image.thumbnailPath);
+    setContractImageHdPath(image.highResolutionPath);
+    setContractImageRotation(image.rotation);
+  };
+
+  const persistContractImageToGroup = async (
+    image: ContractImageAsset,
+    contractId: string | number | null = editingId
+  ) => {
+    if (contractId === null) return;
+    if (!hasPermission('manage_contracts')) {
+      window.dispatchEvent(new CustomEvent('erp:permission-denied', {
+        detail: 'Tài khoản hiện tại không có quyền thực hiện thao tác này.'
+      }));
+      throw new Error('Tài khoản hiện tại không có quyền cập nhật ảnh hợp đồng.');
+    }
+    const editedContract = contractItems.find(item => String(item.id) === String(contractId));
+    if (!editedContract) throw new Error('Không tìm thấy hợp đồng đang sửa để lưu ảnh.');
+    const groupId = String(editedContract.contractGroupId || editedContract.id);
+    const groupItems = contractItems.filter(item =>
+      String(item.contractGroupId || item.id) === groupId
+    );
+    const groupIds = new Set(groupItems.map(item => String(item.id)));
+    await saveContractGroup(contractItems.map(item => groupIds.has(String(item.id))
+      ? {
+        ...item,
+        contractImage: image.thumbnailUrl || undefined,
+        contractImageHdUrl: image.highResolutionUrl || undefined,
+        contractImagePath: image.thumbnailPath || undefined,
+        contractImageHdPath: image.highResolutionPath || undefined,
+        contractImageRotation: image.rotation || 0
+      }
+      : item
+    ));
+  };
+
+  const rotateAndSaveContractImage = async (
+    image: ContractImageAsset,
+    contractId: string | number | null,
+    rotationDeg: number,
+    cacheVersion: number
+  ) => {
+    if (!supabase || !user?.id) throw new Error('Không có phiên Supabase để lưu góc xoay ảnh.');
+    if (!hasPermission('manage_contracts')) {
+      window.dispatchEvent(new CustomEvent('erp:permission-denied', {
+        detail: 'Tài khoản hiện tại không có quyền thực hiện thao tác này.'
+      }));
+      throw new Error('Tài khoản hiện tại không có quyền lưu góc xoay ảnh.');
+    }
+    const ownedPathPrefix = `${user.id}/contracts/`;
+    if (!image.thumbnailPath.startsWith(ownedPathPrefix) ||
+      !image.highResolutionPath.startsWith(ownedPathPrefix)) {
+      throw new Error('Không xác định được đường dẫn ảnh HĐ CTY trong Storage. Hãy tải ảnh lên lại.');
+    }
+
+    const storage = supabase.storage.from('catalog-images');
+    const [thumbnailDownload, highResolutionDownload] = await Promise.all([
+      storage.download(image.thumbnailPath),
+      storage.download(image.highResolutionPath)
+    ]);
+    if (thumbnailDownload.error) throw new Error(thumbnailDownload.error.message);
+    if (highResolutionDownload.error) throw new Error(highResolutionDownload.error.message);
+    if (!thumbnailDownload.data || !highResolutionDownload.data) {
+      throw new Error('Không tìm thấy ảnh HĐ CTY trong Supabase Storage.');
+    }
+    const nextThumbnail = rotationDeg === 180
+      ? await rotateProductImage180(thumbnailDownload.data, 600, 100 * 1024)
+      : thumbnailDownload.data;
+    const nextHighResolution = rotationDeg === 180
+      ? await rotateProductImage180(highResolutionDownload.data, 1_600, 2 * 1024 * 1024)
+      : highResolutionDownload.data;
+    const [{ error: thumbnailError }, { error: highResolutionError }] = await Promise.all([
+      storage.upload(image.thumbnailPath, nextThumbnail, {
+        contentType: nextThumbnail.type,
+        cacheControl: '0',
+        upsert: true
+      }),
+      storage.upload(image.highResolutionPath, nextHighResolution, {
+        contentType: nextHighResolution.type,
+        cacheControl: '0',
+        upsert: true
+      })
+    ]);
+    if (thumbnailError) throw new Error(thumbnailError.message);
+    if (highResolutionError) throw new Error(highResolutionError.message);
+
+    const nextImage: ContractImageAsset = {
+      thumbnailUrl: `${storage.getPublicUrl(image.thumbnailPath).data.publicUrl}?v=${cacheVersion}`,
+      highResolutionUrl: `${storage.getPublicUrl(image.highResolutionPath).data.publicUrl}?v=${cacheVersion}`,
+      thumbnailPath: image.thumbnailPath,
+      highResolutionPath: image.highResolutionPath,
+      rotation: 0
+    };
+    await persistContractImageToGroup(nextImage, contractId);
+    return nextImage;
+  };
+
+  const handleContractImageCaptured = async (image: ContractImageAsset) => {
+    await persistContractImageToGroup(image);
+    updateContractImageState(image);
+  };
+
+  const handleContractImageRemoved = async () => {
+    const emptyImage: ContractImageAsset = {
+      thumbnailUrl: '',
+      highResolutionUrl: '',
+      thumbnailPath: '',
+      highResolutionPath: '',
+      rotation: 0
+    };
+    await persistContractImageToGroup(emptyImage);
+    updateContractImageState(emptyImage);
+  };
+
+  const handleSaveContractImageRotation = async (rotationDeg: number, cacheVersion: number) => {
+    const nextImage = await rotateAndSaveContractImage({
+      thumbnailUrl: contractImage,
+      highResolutionUrl: contractImageHdUrl,
+      thumbnailPath: contractImagePath,
+      highResolutionPath: contractImageHdPath,
+      rotation: contractImageRotation
+    }, editingId, rotationDeg, cacheVersion);
+    updateContractImageState(nextImage);
+  };
+
+  const handleSaveListContractImageRotation = async (
+    contract: ContractItem,
+    rotationDeg: number,
+    cacheVersion: number
+  ) => {
+    const nextImage = await rotateAndSaveContractImage({
+      thumbnailUrl: contract.contractImage || '',
+      highResolutionUrl: contract.contractImageHdUrl || contract.contractImage || '',
+      thumbnailPath: contract.contractImagePath || '',
+      highResolutionPath: contract.contractImageHdPath || '',
+      rotation: contract.contractImageRotation || 0
+    }, contract.id, rotationDeg, cacheVersion);
+    if (String(editingId) === String(contract.id)) updateContractImageState(nextImage);
   };
 
   const handleRequestedEdit = useEffectEvent((contract: ContractItem | undefined) => {
@@ -2199,6 +2428,12 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
     )
     : null;
   const displayedSettlement = settlementContract?.completionSettlement || settlementPreview;
+  const settlementDifference = displayedSettlement
+    ? Math.round(Number(settlementAmount) || 0) - displayedSettlement.contractValue
+    : 0;
+  const settlementDifferenceLabel = settlementDifference === 0
+    ? '0 đ'
+    : `${settlementDifference > 0 ? '+' : ''}${formatCurrency(settlementDifference)} đ`;
 
   const saveParentSettlement = async () => {
     if (!settlementContract || settlementSubmissionLock.current) return;
@@ -2430,6 +2665,10 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
       {activeTab === 'PARENT' && hasPermission('manage_contracts') && (
         <form {...formDraftProps} onSubmit={async (e) => {
           e.preventDefault();
+          if (isUploadingContractImage) {
+            alert('Vui lòng chờ ảnh tải lên xong trước khi lưu hợp đồng.');
+            return;
+          }
           if (submissionLock.current) return;
           submissionLock.current = true;
           setIsSubmitting(true);
@@ -2550,6 +2789,10 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
               dueDate,
               vatRatePercent: Number(companyVatRatePercent) || 0,
               contractImage,
+              contractImageHdUrl: contractImageHdUrl || undefined,
+              contractImagePath: contractImagePath || undefined,
+              contractImageHdPath: contractImageHdPath || undefined,
+              contractImageRotation,
               note,
               accompanyingMaterials: normMaterials
             };
@@ -2850,7 +3093,23 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
             </div>
 
             <div>
-              <ImageCaptureInput onImageCaptured={url => setContractImage(url)} />
+              <ContractImageInput
+                image={{
+                  thumbnailUrl: contractImage,
+                  highResolutionUrl: contractImageHdUrl,
+                  thumbnailPath: contractImagePath,
+                  highResolutionPath: contractImageHdPath,
+                  rotation: contractImageRotation
+                }}
+                referenceImage={contractImageReference}
+                itemCode={productCode}
+                itemName={productName || contractImageReferenceProduct?.name || ''}
+                isEditing={Boolean(editingId)}
+                onImageCaptured={handleContractImageCaptured}
+                onImageRemoved={handleContractImageRemoved}
+                onSaveRotation={handleSaveContractImageRotation}
+                onUploadingChange={setIsUploadingContractImage}
+              />
             </div>
           </div>
 
@@ -3011,8 +3270,8 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
             </div>
           </section>
 
-          <button type="submit" disabled={isSubmitting} style={{ padding: '12px', backgroundColor: isSubmitting ? '#94a3b8' : '#2563eb', color: '#fff', fontWeight: 'bold', fontSize: '14px', borderRadius: '6px', border: 'none', cursor: isSubmitting ? 'wait' : 'pointer' }}>
-            {isSubmitting ? '⏳ Đang lưu...' : '💾 Lưu HĐ CTY'}
+          <button type="submit" disabled={isSubmitting || isUploadingContractImage} style={{ padding: '12px', backgroundColor: isSubmitting || isUploadingContractImage ? '#94a3b8' : '#2563eb', color: '#fff', fontWeight: 'bold', fontSize: '14px', borderRadius: '6px', border: 'none', cursor: isSubmitting || isUploadingContractImage ? 'wait' : 'pointer' }}>
+            {isUploadingContractImage ? '⏳ Đang tải ảnh...' : isSubmitting ? '⏳ Đang lưu...' : '💾 Lưu HĐ CTY'}
           </button>
         </form>
       )}
@@ -4678,24 +4937,6 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
             </button>
           </div>
           <div style={{ display: 'flex', gap: '8px', alignItems: 'end', flexWrap: 'wrap' }}>
-            <div style={{ display: 'inline-flex', border: '1px solid #cbd5e1', borderRadius: '6px', overflow: 'hidden', backgroundColor: '#f1f5f9' }}>
-              <button
-                type="button"
-                onClick={() => setContractViewMode(prev => prev === 'CARD' ? 'TABLE' : 'CARD')}
-                style={{
-                  padding: '6px 12px',
-                  fontSize: '12px',
-                  fontWeight: 'bold',
-                  border: 'none',
-                  backgroundColor: contractViewMode === 'CARD' ? '#2563eb' : '#7c3aed',
-                  color: '#fff',
-                  cursor: 'pointer'
-                }}
-                title="Bấm để đổi giữa Xem dạng Thẻ (vừa màn hình điện thoại) và Xem dạng Bảng"
-              >
-                {contractViewMode === 'CARD' ? '📱 Đang xem: Thẻ' : '📊 Đang xem: Bảng'}
-              </button>
-            </div>
             <input
               type="search"
               aria-label="Lọc mã hàng"
@@ -4734,7 +4975,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
         {listTab === 'PARENT_LIST' && !isWarehouseUser && (
           <>
             {/* GIAO DIỆN DẠNG THẺ (CARD) - TỰ ĐỘNG VỪA KHÍT 100% MÀN HÌNH ĐIỆN THOẠI */}
-            {contractViewMode === 'CARD' && <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {false && <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {filteredParentContracts.map((item: any) => {
                 const tAmt = getParentContractGrossAmount(item);
                 const depAmt = Number(item.requiredDeposit) || 0;
@@ -4925,13 +5166,13 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
               })}
             </div>}
 
-            {/* GIAO DIỆN DẠNG BẢNG (TABLE) - DÀNH CHO MÁY TÍNH HOẶC KHI BẬT DẠNG BẢNG */}
+            {/* GIAO DIỆN DẠNG BẢNG */}
             <div
               className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll"
               role="region"
               aria-label="Danh sách hợp đồng công ty, cuộn ngang để xem đầy đủ"
               tabIndex={0}
-              style={{ display: contractViewMode === 'TABLE' ? 'block' : 'none', overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}
+              style={{ display: 'block', overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}
             >
           <ExcelExportTable ref={contractTableRef} className="min-w-[800px] divide-y divide-gray-200 text-sm" style={{ borderCollapse: 'collapse' }} showExportButton={false}>
               <thead>
@@ -4954,6 +5195,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                   <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right' }}>Tổng Tiền Thực Nhận</th>
                   <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right' }}>Chênh Lệch Đối Soát</th>
                   <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'center' }}>Trạng Thái</th>
+                  <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'center' }}>Ảnh HĐ / Hàng Hóa</th>
                   <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'center' }}>Thao tác</th>
                 </tr>
               </thead>
@@ -4989,6 +5231,10 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                   };
                   const settlement = item.completionSettlement;
                   const contractMaterials = parentContractMaterialSummaries.get(String(item.id)) || [];
+                  const contractProduct = productItems.find(product =>
+                    String(product.code || product.id).trim().toLocaleLowerCase('vi') ===
+                    String(item.productCode || '').trim().toLocaleLowerCase('vi')
+                  );
 
                   return (
                     <tr key={item.id} data-voice-row="true" style={{ borderBottom: '1px solid #e2e8f0' }}>
@@ -5066,6 +5312,13 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                           {settlement ? 'Đã hoàn thành' : isContractComplete ? 'Đã thanh toán đủ / Hoàn thành' : 'Chưa thanh toán đủ'}
                         </span>
                       </td>
+                      <td className="whitespace-nowrap" style={{ padding: '6px 10px', textAlign: 'center' }}>
+                        <ContractListImage
+                          contract={item}
+                          product={contractProduct}
+                          onSaveRotation={handleSaveListContractImageRotation}
+                        />
+                      </td>
                       <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'center', whiteSpace: 'nowrap' }}>
                         <div className="slip-action-buttons" style={{ flexWrap: 'nowrap' }}>
                           <button
@@ -5123,6 +5376,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                   <td />
                   <td />
                   <td />
+                  <td />
                 </tr>
               </tfoot>
             </ExcelExportTable>
@@ -5133,7 +5387,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
         {listTab === 'SUB_LIST' && (
           <>
             {/* GIAO DIỆN DẠNG THẺ (CARD) - TỰ ĐỘNG VỪA KHÍT 100% MÀN HÌNH ĐIỆN THOẠI */}
-            {contractViewMode === 'CARD' && <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {false && <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {filteredSubContracts.map((item: any) => {
                 const grossIssued = getFrameReceiptTotal(item);
                 const returnedFrames = getReturnedFrameTotal(item);
@@ -5335,7 +5589,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
             </div>}
 
             {/* GIAO DIỆN DẠNG BẢNG (TABLE) */}
-            <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll" style={{ display: contractViewMode === 'TABLE' ? 'block' : 'none', overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
+            <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-3 shadow-sm rounded-lg border border-gray-100 erp-table-scroll" style={{ display: 'block', overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
   <ExcelExportTable ref={contractTableRef} style={{ borderCollapse: 'collapse', textAlign: 'left' }} className="min-w-[800px] divide-y divide-gray-200 text-sm" showExportButton={false}>
               <thead>
                 <tr style={{ backgroundColor: '#faf5ff', borderBottom: '2px solid #d8b4fe' }}>
@@ -5358,6 +5612,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                     <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'center' }}>Trạng Thái Thanh Toán</th>
                   </>}
                   <th className="whitespace-nowrap" style={{ padding: '10px' }}>Hạn Đan</th>
+                  <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'center' }}>Ảnh HĐ / Hàng Hóa</th>
                   {!isWarehouseUser && <th className="whitespace-nowrap" style={{ padding: '10px' }}>Nguyên Phụ Liệu Kèm Theo</th>}
                   {!isWarehouseUser && <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'center' }}>Thao tác</th>}
                 </tr>
@@ -5414,6 +5669,10 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                     : null;
                   const isKnittingComplete = issueComplete;
                   const deadlineWarning = !isKnittingComplete && daysUntilDue !== null && daysUntilDue <= 3;
+                  const contractProduct = productItems.find(product =>
+                    String(product.code || product.id).trim().toLocaleLowerCase('vi') ===
+                    String(item.productCode || '').trim().toLocaleLowerCase('vi')
+                  );
                   return (
                     <tr key={item.id} style={{ borderBottom: '1px solid #e2e8f0' }}>
                       <td className="whitespace-nowrap" style={{ padding: '10px', fontWeight: 'bold', color: '#7c3aed' }}>{item.productCode}</td>
@@ -5476,6 +5735,13 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                               : daysUntilDue === 0 ? 'Đến hạn hôm nay' : `Còn ${daysUntilDue} ngày`}
                           </div>
                         )}
+                      </td>
+                      <td className="whitespace-nowrap" style={{ padding: '6px 10px', textAlign: 'center' }}>
+                        <ContractListImage
+                          contract={item}
+                          product={contractProduct}
+                          onSaveRotation={handleSaveListContractImageRotation}
+                        />
                       </td>
                       {!isWarehouseUser && <td className="whitespace-nowrap" style={{ padding: '10px' }}>
                         {Array.isArray(item.accompanyingMaterials) && item.accompanyingMaterials.length > 0
@@ -5541,6 +5807,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                     <td />
                   </>}
                   <td />
+                  <td />
                   {!isWarehouseUser && <>
                     <td />
                     <td />
@@ -5585,7 +5852,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                   {settlementContract.completionSettlement ? 'Đối soát hoàn thành HĐ' : 'Hoàn thành HĐ'}
                 </h3>
                 <p style={{ margin: '5px 0 0', color: '#64748b', fontSize: '13px' }}>
-                  {settlementContract.contractNo} · {settlementContract.companyName || 'Công ty'}
+                  {settlementContract.contractNo}
                 </p>
               </div>
               <button
@@ -5618,7 +5885,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
 
               <section style={{ display: 'grid', alignContent: 'start', gap: '12px', padding: '14px', border: '1px solid #e2e8f0', borderRadius: '8px' }}>
                 <label style={{ display: 'grid', gap: '5px', color: '#334155', fontSize: '13px', fontWeight: 700 }}>
-                  Số tiền tất toán thực nhận từ Công ty (VNĐ)
+                  Số tiền thanh lý hợp đồng từ Cty
                   <input
                     type="number"
                     min="0"
@@ -5627,6 +5894,25 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                     onChange={event => setSettlementAmount(event.target.value)}
                     disabled={Boolean(settlementContract.completionSettlement) || isSettlementSaving}
                     style={{ width: '100%', boxSizing: 'border-box', padding: '9px', border: '1px solid #cbd5e1', borderRadius: '6px' }}
+                  />
+                </label>
+                <label style={{ display: 'grid', gap: '5px', color: '#334155', fontSize: '13px', fontWeight: 700 }}>
+                  Số tiền chênh lệch
+                  <input
+                    type="text"
+                    readOnly
+                    aria-label="Số tiền chênh lệch"
+                    value={settlementDifferenceLabel}
+                    style={{
+                      width: '100%',
+                      boxSizing: 'border-box',
+                      padding: '9px',
+                      border: `1px solid ${settlementDifference < 0 ? '#fca5a5' : settlementDifference > 0 ? '#86efac' : '#cbd5e1'}`,
+                      borderRadius: '6px',
+                      backgroundColor: settlementDifference < 0 ? '#fef2f2' : settlementDifference > 0 ? '#f0fdf4' : '#f8fafc',
+                      color: settlementDifference < 0 ? '#b91c1c' : settlementDifference > 0 ? '#15803d' : '#334155',
+                      fontWeight: 800
+                    }}
                   />
                 </label>
                 <label style={{ display: 'grid', gap: '5px', color: '#334155', fontSize: '13px', fontWeight: 700 }}>
@@ -5653,23 +5939,6 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                 <div style={{ padding: '10px', borderRadius: '7px', backgroundColor: '#f8fafc', color: '#334155', fontSize: '13px' }}>
                   Tổng tiền thực nhận: <strong style={{ color: '#15803d' }}>{formatCurrency(displayedSettlement.totalReceived)} đ</strong>
                 </div>
-                <div
-                  role="status"
-                  style={{
-                    padding: '10px',
-                    borderRadius: '7px',
-                    backgroundColor: displayedSettlement.discrepancy < 0 ? '#fef2f2' : '#f0fdf4',
-                    color: displayedSettlement.discrepancy < 0 ? '#b91c1c' : '#166534',
-                    fontSize: '14px',
-                    fontWeight: 800
-                  }}
-                >
-                  {displayedSettlement.discrepancy === 0
-                    ? 'Khớp (0 đ)'
-                    : displayedSettlement.discrepancy < 0
-                      ? `Thiếu/Giảm trừ: ${formatCurrency(displayedSettlement.discrepancy)} đ`
-                      : `Dư: ${formatCurrency(displayedSettlement.discrepancy)} đ`}
-                </div>
                 {settlementContract.completionSettlement && (
                   <small style={{ color: '#64748b' }}>
                     Đã chốt ngày {settlementContract.completionSettlement.settledAt}
@@ -5677,6 +5946,13 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                 )}
               </section>
             </div>
+
+            <ContractSettlementAttachments
+              contract={settlementContract}
+              canEdit={hasPermission('manage_contracts') && !isSettlementSaving}
+              updateContract={updateContract}
+              onContractUpdated={updatedContract => setSettlementContract(updatedContract)}
+            />
 
             <footer style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '16px' }}>
               <button

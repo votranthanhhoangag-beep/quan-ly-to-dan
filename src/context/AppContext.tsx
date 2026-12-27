@@ -232,6 +232,17 @@ export interface ReceivedGoodsLog {
   note?: string;
 }
 
+export interface ContractSettlementAttachment {
+  id: string;
+  name: string;
+  mimeType: string;
+  fileSizeBytes: number;
+  storagePath: string;
+  thumbnailPath?: string;
+  highResolutionPath?: string;
+  rotation: number;
+}
+
 export interface ContractSettlement {
   contractValue: number;
   acceptedQuantity: number;
@@ -310,6 +321,11 @@ export interface ContractItem {
   accompanyingMaterialsIssuedDate?: string;
   completionSettlement?: ContractSettlement;
   contractImage?: string;
+  contractImageHdUrl?: string;
+  contractImagePath?: string;
+  contractImageHdPath?: string;
+  contractImageRotation?: number;
+  settlementAttachments?: ContractSettlementAttachment[];
   note?: string;
 }
 
@@ -1437,7 +1453,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           : `Cập nhật hợp đồng ${updatedItem.contractNo}; thay đổi: ${changedFields(existing, updatedItem, {
             quantity: 'số lượng', unitPrice: 'đơn giá', totalAmount: 'thành tiền',
             requiredDeposit: 'tiền cọc', dueDate: 'hạn giao', depositDate: 'ngày nhận cọc',
-            companyName: 'công ty', craftGroupLeader: 'tổ đan', accompanyingMaterials: 'nguyên phụ liệu'
+            companyName: 'công ty', craftGroupLeader: 'tổ đan', accompanyingMaterials: 'nguyên phụ liệu',
+            settlementAttachments: 'tệp thanh lý HĐ'
           }).join(', ') || 'không đổi trường theo dõi'}`,
         updatedItem.id
       );

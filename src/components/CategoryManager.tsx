@@ -58,12 +58,14 @@ export interface ProductImageLightboxProps {
   imageUrl: string;
   itemCode: string;
   itemName: string;
+  imageLabel?: string;
   initialRotation: number;
+  preserveRotationAfterSave?: boolean;
   onSaveRotation?: (rotationDeg: number, cacheVersion: number) => Promise<void>;
   onClose: () => void;
 }
 
-export function ProductImageLightbox({ imageUrl, itemCode, itemName, initialRotation, onSaveRotation, onClose }: ProductImageLightboxProps) {
+export function ProductImageLightbox({ imageUrl, itemCode, itemName, imageLabel = 'hàng hóa', initialRotation, preserveRotationAfterSave = false, onSaveRotation, onClose }: ProductImageLightboxProps) {
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [rotationDeg, setRotationDeg] = useState(initialRotation);
@@ -252,7 +254,7 @@ export function ProductImageLightbox({ imageUrl, itemCode, itemName, initialRota
     setRotationMessage('');
     try {
       await onSaveRotation(rotationDeg, Date.now());
-      setRotationDeg(0);
+      if (!preserveRotationAfterSave) setRotationDeg(0);
       setRotationMessage('Đã lưu góc xoay và đồng bộ ảnh.');
     } catch (error) {
       console.error('Không thể lưu góc xoay ảnh hàng hóa:', error);
@@ -268,7 +270,7 @@ export function ProductImageLightbox({ imageUrl, itemCode, itemName, initialRota
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Ảnh hàng hóa phóng to"
+      aria-label={`Ảnh ${imageLabel} phóng to`}
       onClick={onClose}
       style={{ position: 'fixed', inset: 0, zIndex: 1000, display: 'flex', flexDirection: 'column', background: 'rgba(2, 6, 23, .96)', color: '#fff', height: '100dvh', width: '100vw' }}
     >
@@ -309,7 +311,7 @@ export function ProductImageLightbox({ imageUrl, itemCode, itemName, initialRota
         <img
           ref={imageRef}
           src={imageUrl}
-          alt="Ảnh hàng hóa"
+          alt={`Ảnh ${imageLabel}`}
           draggable={false}
           onLoad={() => setPan(current => clampPan(current, zoom))}
           style={{ maxWidth: '90vw', maxHeight: '78vh', width: 'auto', height: 'auto', objectFit: 'contain', transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom}) rotate(${rotationDeg}deg)`, transformOrigin: 'center center', pointerEvents: 'none' }}

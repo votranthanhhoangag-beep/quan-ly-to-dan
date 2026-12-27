@@ -26,7 +26,9 @@ The current form data model stores each dataset as a JSON array in `app_data_sto
 
 ### Ảnh hàng hóa trong Quản Lý Danh Mục
 
-Ảnh hàng hóa được nén ở trình duyệt thành thumbnail tối đa 600 px/100 KB và bản xem HD tối đa 1600 px/2 MB, định dạng JPEG/WebP, rồi tải lên bucket Supabase Storage `catalog-images`. Tạo bucket công khai này trong Supabase Dashboard (Storage → New bucket), đặt giới hạn mỗi file là 2 MB và chỉ cho phép `image/jpeg`, `image/webp`. Bucket công khai cho phép trình duyệt hiển thị URL ảnh đã lưu; chỉ người dùng đã đăng nhập mới được thao tác tệp trong thư mục mang ID tài khoản của họ. Không dùng bucket này cho ảnh riêng tư.
+Ảnh hàng hóa được nén ở trình duyệt thành thumbnail tối đa 600 px/100 KB và bản xem HD tối đa 1600 px/2 MB, định dạng JPEG/WebP, rồi tải lên bucket Supabase Storage `catalog-images`. Tạo bucket công khai này trong Supabase Dashboard (Storage → New bucket), đặt giới hạn mỗi file là 2 MB và chỉ cho phép `image/jpeg`, `image/webp`. Bucket công khai cho phép trình duyệt hiển thị URL ảnh đã lưu; chỉ người dùng đã đăng nhập mới được thao tác tệp trong thư mục mang ID tài khoản của họ. Không tải lên ảnh/chứng từ cần giữ bí mật.
+
+Ảnh đính kèm HĐ CTY dùng cùng bucket, giới hạn và policy; ảnh lưu trong thư mục `<user-id>/contracts/` với thumbnail và bản HD riêng. URL cùng đường dẫn Storage được lưu trong bản ghi HĐ CTY ở `app_data_stores`, nên thay đổi được đồng bộ qua subscription Realtime hiện có.
 
 Trong SQL Editor, áp dụng các policy sau (có thể chạy lại an toàn; cần INSERT + SELECT + UPDATE cho thao tác upsert khi lưu góc xoay):
 
@@ -68,5 +70,60 @@ with check (
 ```
 
 Danh mục hiện được lưu thành JSON trong item `products` của `app_data_stores`, không có bảng danh mục riêng để thêm cột SQL. URL thumbnail, bản HD và đường dẫn object được lưu trong khóa `image_url`, `image_hd_url`, `image_path`, `image_hd_path` (đọc tương thích khóa `imageUrl` cũ). Thay đổi được phân phối bởi subscription Realtime hiện có. Bucket công khai phục vụ URL ảnh; policy `SELECT` giới hạn thao tác Storage đã xác thực vào thư mục của chính người dùng. Xóa ảnh khỏi danh mục chỉ gỡ URL; tệp Storage cũ được giữ lại.
+
+### Tệp thanh lý HĐ CTY
+
+Ảnh và PDF thanh lý HĐ CTY dùng bucket riêng tư `contract-settlements`, không dùng bucket công khai `catalog-images` vì chứng từ hợp đồng có thể chứa thông tin nội bộ. Ảnh được nén ở client thành thumbnail tối đa 600 px/100 KB và bản HD tối đa 1600 px/2 MB; PDF giữ nguyên vector, tối đa 20 MB. Bản ghi HĐ CTY chỉ lưu metadata và đường dẫn Storage trong `settlementAttachments`; URL ký để xem được tạo khi cần và hết hạn sau một giờ. Danh sách metadata được đồng bộ bằng Supabase Realtime hiện có.
+
+Chạy SQL sau trong Supabase SQL Editor để tạo/cập nhật bucket riêng tư và policy chỉ cho phép người dùng đã đăng nhập thao tác trong thư mục ID tài khoản của mình:
+
+```sql
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values (
+  'contract-settlements',
+  'contract-settlements',
+  false,
+  20971520,
+  array['image/jpeg', 'image/webp', 'application/pdf']::text[]
+)
+on conflict (id) do update
+set name = excluded.name,
+    public = false,
+    file_size_limit = excluded.file_size_limit,
+    allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists "Authenticated users upload contract settlement files" on storage.objects;
+drop policy if exists "Authenticated users read contract settlement files" on storage.objects;
+drop policy if exists "Authenticated users delete contract settlement files" on storage.objects;
+
+create policy "Authenticated users upload contract settlement files"
+on storage.objects
+for insert
+to authenticated
+with check (
+  bucket_id = 'contract-settlements'
+  and (storage.foldername(name))[1] = (select auth.uid()::text)
+);
+
+create policy "Authenticated users read contract settlement files"
+on storage.objects
+for select
+to authenticated
+using (
+  bucket_id = 'contract-settlements'
+  and (storage.foldername(name))[1] = (select auth.uid()::text)
+);
+
+create policy "Authenticated users delete contract settlement files"
+on storage.objects
+for delete
+to authenticated
+using (
+  bucket_id = 'contract-settlements'
+  and (storage.foldername(name))[1] = (select auth.uid()::text)
+);
+```
+
+Storage cần được cấu hình bucket và policy này trước khi tải/xem/xóa tệp thanh lý. Không cấp quyền `UPDATE` vì ứng dụng tạo đường dẫn duy nhất cho mỗi tệp; khi xóa, ứng dụng gỡ metadata khỏi HĐ CTY rồi xóa object khỏi Storage.
 
 Audit events are written directly through the `write_audit_log` RPC and read from `audit_logs` in Supabase. The RPC derives the actor and role from the authenticated Supabase user/profile. Admins can read their server-side audit events; events are append-only for application clients.

@@ -161,6 +161,7 @@ export default function DashboardView({
   const [showProductPriceHistory, setShowProductPriceHistory] = useState(false);
   const [isExportingReconciliation, setIsExportingReconciliation] = useState(false);
   const [isExportingPriceHistory, setIsExportingPriceHistory] = useState(false);
+  const [expandedMaterialContractIds, setExpandedMaterialContractIds] = useState<Set<string>>(() => new Set());
   const today = new Date();
   const currentMonth = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
   const [monthlyReportMonth, setMonthlyReportMonth] = useState(currentMonth);
@@ -830,7 +831,6 @@ export default function DashboardView({
   const totalInvestmentCapital = investmentEntries.reduce((sum, entry) => sum + (Number(entry.amount) || 0), 0);
   const totalContractCosts = weavingContractValue + rawMaterialPurchaseCost;
   const remainingContractValue = companyContractValue - weavingContractValue;
-  const totalFinancialParentQty = parentContracts.reduce((sum, contract) => sum + (Number(contract.quantity) || 0), 0);
 
   // TÍNH TOÁN DOANH THU THỰC TẾ (REALIZED REVENUE) TỪ CÁC ĐỢT XUẤT HÀNG ĐẠT
   const findParentForExport = useCallback((slip: typeof knittingExportSlips[number]) => parentContracts.find(contract =>
@@ -2214,7 +2214,7 @@ export default function DashboardView({
         </div>
 
         {/* CÁC THẺ METRIC TỔNG HỢP */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '12px', minWidth: 0, maxWidth: '100%' }}>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4" style={{ gap: '12px', minWidth: 0, maxWidth: '100%' }}>
           <div style={{ padding: '14px', borderRadius: '10px', backgroundColor: '#f0fdf4', border: '1px solid #bbf7d0', minWidth: 0 }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', minWidth: 0 }}>
               <small style={{ color: '#166534', fontWeight: 800 }}>DOANH THU THỰC TẾ (ĐẠT)</small>
@@ -2225,17 +2225,6 @@ export default function DashboardView({
               Đã xuất đạt: <strong>{totalExportByUnit.length > 0
                 ? totalExportByUnit.map(({ good, unit }) => `${formatNumber(good)} ${unit}`).join(' · ')
                 : '0'}</strong>
-            </small>
-          </div>
-
-          <div style={{ padding: '14px', borderRadius: '10px', backgroundColor: '#eff6ff', border: '1px solid #bfdbfe', minWidth: 0 }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', minWidth: 0 }}>
-              <small style={{ color: '#1e40af', fontWeight: 800 }}>DOANH THU DỰ KIẾN (HĐ CTY)</small>
-              <span style={{ fontSize: '11px', backgroundColor: '#dbeafe', color: '#1d4ed8', padding: '2px 7px', borderRadius: '999px', fontWeight: 700, flexShrink: 0 }}>Dự kiến</span>
-            </div>
-            <div className="erp-dashboard-stat text-2xl sm:text-3xl" style={{ marginTop: '7px', color: '#1d4ed8', fontWeight: 800, wordBreak: 'break-word' }}>{formatCurrency(companyContractValue)}</div>
-            <small style={{ display: 'block', marginTop: '4px', color: '#1e40af', wordBreak: 'break-word' }}>
-              Tổng HĐ Cty: <strong>{formatNumber(totalFinancialParentQty)}</strong> sản phẩm
             </small>
           </div>
 
@@ -2273,9 +2262,34 @@ export default function DashboardView({
         </div>
 
         <div style={{ padding: '14px', borderRadius: '10px', border: '1px solid #bfdbfe', backgroundColor: '#f8fafc' }}>
-          <h4 style={{ margin: '0 0 10px', color: '#1e40af', fontSize: '15px', fontWeight: 800 }}>
-            🧵 Nguyên Phụ Liệu Theo Hợp Đồng Công Ty
-          </h4>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' }}>
+            <h4 style={{ margin: 0, color: '#1e40af', fontSize: '15px', fontWeight: 800 }}>
+              🧵 Nguyên Phụ Liệu Theo Hợp Đồng Công Ty
+            </h4>
+            {parentMaterialSummary.contractsWithMaterials.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  const allExpanded = parentMaterialSummary.contractsWithMaterials.every(
+                    ({ contract }) => expandedMaterialContractIds.has(String(contract.id))
+                  );
+                  setExpandedMaterialContractIds(
+                    allExpanded
+                      ? new Set()
+                      : new Set(parentMaterialSummary.contractsWithMaterials.map(({ contract }) => String(contract.id)))
+                  );
+                }}
+                aria-label={parentMaterialSummary.contractsWithMaterials.every(
+                  ({ contract }) => expandedMaterialContractIds.has(String(contract.id))
+                ) ? 'Ẩn chi tiết nguyên phụ liệu tất cả hợp đồng' : 'Hiện chi tiết nguyên phụ liệu tất cả hợp đồng'}
+                style={{ padding: '6px 10px', border: '1px solid #93c5fd', borderRadius: '6px', backgroundColor: '#fff', color: '#1d4ed8', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
+              >
+                {parentMaterialSummary.contractsWithMaterials.every(
+                  ({ contract }) => expandedMaterialContractIds.has(String(contract.id))
+                ) ? 'Ẩn chi tiết NVL' : 'Hiện chi tiết NVL'}
+              </button>
+            )}
+          </div>
           {parentMaterialSummary.totals.length > 0 ? (
             <>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' }}>
@@ -2299,19 +2313,44 @@ export default function DashboardView({
                 ))}
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '8px' }}>
-                {parentMaterialSummary.contractsWithMaterials.map(({ contract, materials }) => (
-                  <div key={String(contract.id)} style={{ padding: '10px', borderRadius: '8px', border: '1px solid #e2e8f0', backgroundColor: '#fff' }}>
-                    <strong style={{ display: 'block', color: '#1e293b', marginBottom: '5px' }}>
-                      {contract.contractNo || '—'} · {contract.productCode || '—'}
-                    </strong>
-                    {materials.map(material => (
-                      <div key={`${material.name}-${material.unit}`} style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', color: '#475569', fontSize: '12px', marginTop: '3px' }}>
-                        <span>{material.name}</span>
-                        <strong style={{ whiteSpace: 'nowrap', color: '#1d4ed8' }}>Cần {formatNumber(material.quantity)} {material.unit}</strong>
-                      </div>
-                    ))}
-                  </div>
-                ))}
+                {parentMaterialSummary.contractsWithMaterials.map(({ contract, materials }) => {
+                  const contractId = String(contract.id);
+                  const isExpanded = expandedMaterialContractIds.has(contractId);
+                  return (
+                    <div key={contractId} style={{ padding: '10px', borderRadius: '8px', border: '1px solid #e2e8f0', backgroundColor: '#fff' }}>
+                      <button
+                        type="button"
+                        onClick={() => setExpandedMaterialContractIds(current => {
+                          const next = new Set(current);
+                          if (next.has(contractId)) next.delete(contractId);
+                          else next.add(contractId);
+                          return next;
+                        })}
+                        aria-expanded={isExpanded}
+                        aria-label={`${isExpanded ? 'Ẩn' : 'Hiện'} chi tiết nguyên phụ liệu hợp đồng ${contract.contractNo || '—'}`}
+                        style={{ display: 'flex', width: '100%', alignItems: 'flex-start', justifyContent: 'space-between', gap: '8px', padding: 0, border: 0, background: 'transparent', color: 'inherit', textAlign: 'left', cursor: 'pointer' }}
+                      >
+                        <span>
+                          <strong style={{ display: 'block', color: '#1e293b' }}>
+                            {contract.contractNo || '—'} · {contract.productCode || '—'}
+                          </strong>
+                          <small style={{ display: 'block', marginTop: '4px', color: '#64748b', fontSize: '11px' }}>
+                            {materials.length} loại nguyên phụ liệu
+                          </small>
+                        </span>
+                        <span style={{ flexShrink: 0, color: '#1d4ed8', fontSize: '11px', fontWeight: 700 }}>
+                          {isExpanded ? 'Ẩn chi tiết ▲' : 'Chi tiết ▼'}
+                        </span>
+                      </button>
+                      {isExpanded && materials.map(material => (
+                        <div key={`${material.name}-${material.unit}`} style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', color: '#475569', fontSize: '12px', marginTop: '6px' }}>
+                          <span>{material.name}</span>
+                          <strong style={{ whiteSpace: 'nowrap', color: '#1d4ed8' }}>Cần {formatNumber(material.quantity)} {material.unit}</strong>
+                        </div>
+                      ))}
+                    </div>
+                  );
+                })}
               </div>
             </>
           ) : (
