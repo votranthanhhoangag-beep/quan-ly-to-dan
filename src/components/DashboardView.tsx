@@ -1018,7 +1018,24 @@ export default function DashboardView({
         if (!settlementDate || !isInPeriod(settlementDate)) return sum;
         return sum + getContractSettlementAmount(contract);
       }, 0);
-      const monthlyReceivedRevenue = monthlySettlementRevenue;
+      const monthlyDepositAmount = contracts.reduce((sum, contract) => {
+        if (contract.contractType === 'SUB') return sum;
+        const depositLogs = Array.isArray(contract.depositLogs) ? contract.depositLogs : [];
+        const loggedDepositTotal = depositLogs.reduce((logTotal, log) =>
+          logTotal + (Number(log.amount) || 0), 0);
+        const initialDeposit = contract.initialRequiredDeposit !== undefined
+          ? Number(contract.initialRequiredDeposit) || 0
+          : Math.max(0, (Number(contract.requiredDeposit) || 0) - loggedDepositTotal);
+        const initialDepositDate = contract.depositDate || contract.depositReceivedAt;
+        const receivedInitialDeposit = initialDepositDate && isInPeriod(initialDepositDate)
+          ? initialDeposit
+          : 0;
+        const receivedLaterDeposits = depositLogs
+          .filter(log => isInPeriod(log.depositDate))
+          .reduce((logTotal, log) => logTotal + (Number(log.amount) || 0), 0);
+        return sum + receivedInitialDeposit + receivedLaterDeposits;
+      }, 0);
+      const monthlyReceivedRevenue = monthlySettlementRevenue + monthlyDepositAmount;
 
       const monthlyWeavingCost = contracts.reduce((sum, contract) =>
         sum + (Array.isArray(contract.receivedGoodsLogs) ? contract.receivedGoodsLogs : [])
@@ -1056,7 +1073,9 @@ export default function DashboardView({
       const monthlyOperatingCost = monthlyRepairCost + monthlyOtherOperatingCost;
       const monthlyTotalCost = monthlyWeavingCost + monthlyMaterialCost + monthlyOperatingCost;
       return {
+        monthlySettlementAmount: monthlySettlementRevenue,
         monthlyReceivedRevenue,
+        monthlyDepositAmount,
         monthlyWeavingCost,
         monthlyMaterialCost,
         monthlyOperatingCost,
@@ -1075,6 +1094,10 @@ export default function DashboardView({
     const datedValues = [
       ...contracts.flatMap(contract => [
         getContractSettlementDate(contract),
+        contract.depositDate || contract.depositReceivedAt,
+        ...(Array.isArray(contract.depositLogs)
+          ? contract.depositLogs.map(log => log.depositDate)
+          : []),
         ...(Array.isArray(contract.receivedGoodsLogs)
           ? contract.receivedGoodsLogs.map(log => log.receivedDate)
           : [])
@@ -1122,7 +1145,8 @@ export default function DashboardView({
       .reduce((sum, entry) => sum + (Number(entry.amount) || 0), 0);
 
     return {
-      monthlySettlementAmount: monthlyProfitLoss.monthlyReceivedRevenue,
+      monthlySettlementAmount: monthlyProfitLoss.monthlySettlementAmount,
+      monthlyDepositAmount: monthlyProfitLoss.monthlyDepositAmount,
       monthlyReceivedRevenue: monthlyProfitLoss.monthlyReceivedRevenue,
       monthlyWeavingCost: monthlyProfitLoss.monthlyWeavingCost,
       monthlyMaterialCost: monthlyProfitLoss.monthlyMaterialCost,
@@ -2394,7 +2418,7 @@ export default function DashboardView({
               Báo cáo tình hình DT - CP &amp; Vốn trong tháng
             </h3>
             <small style={{ color: '#64748b' }}>
-              Doanh thu chỉ tính hàng Đạt hợp lệ của hợp đồng đã thanh lý; vốn đầu tư lấy từ state đã khôi phục từ localStorage.
+              Tiền thanh lý và tiền cọc tính theo tháng nhận; vốn đầu tư lấy từ state đã khôi phục từ localStorage.
             </small>
           </div>
           <label htmlFor="dashboard-monthly-financial-month" style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#334155', fontSize: '12px', fontWeight: 700 }}>
@@ -2415,11 +2439,11 @@ export default function DashboardView({
             exportSheetName="DT_CP_Von_trong_thang"
             exportFilters={{ Thang: monthlyReportMonth || 'Tat_ca_ky' }}
             style={{ borderCollapse: 'collapse' }}
-            className="min-w-[1100px] divide-y divide-gray-200 text-sm"
+            className="min-w-[1200px] divide-y divide-gray-200 text-sm"
           >
             <thead>
               <tr style={{ backgroundColor: '#f1f5f9', color: '#334155' }}>
-                {['Tháng', 'Số tiền thanh lý HĐ', 'Vốn đầu tư', 'Chi phí tổ đan', 'Chi phí nguyên phụ liệu', 'Chi phí vận hành', 'Tổng chi phí', 'Chênh lệch'].map((label, index) => (
+                {['Tháng', 'Số tiền thanh lý HĐ', 'Tiền cọc', 'Vốn đầu tư', 'Chi phí tổ đan', 'Chi phí nguyên phụ liệu', 'Chi phí vận hành', 'Tổng chi phí', 'Chênh lệch'].map((label, index) => (
                   <th className="whitespace-nowrap" key={label} style={{ padding: '9px 10px', textAlign: index === 0 ? 'left' : 'right', fontSize: '12px', fontWeight: 800 }}>{label}</th>
                 ))}
               </tr>
@@ -2428,6 +2452,7 @@ export default function DashboardView({
               <tr style={{ borderTop: '1px solid #e2e8f0' }}>
                 <td className="whitespace-nowrap" style={{ padding: '9px 10px', fontWeight: 700 }}>{monthlyPeriodLabel}</td>
                 <td className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right', color: '#166534', fontWeight: 800 }}>{formatCurrency(monthlyFinancialSummary.monthlySettlementAmount)}</td>
+                <td className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right', color: '#166534', fontWeight: 800 }}>{formatCurrency(monthlyFinancialSummary.monthlyDepositAmount)}</td>
                 <td className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right', color: '#0f766e', fontWeight: 800 }}>{formatCurrency(monthlyFinancialSummary.monthlyInvestment)}</td>
                 <td className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right' }}>{formatCurrency(monthlyFinancialSummary.monthlyWeavingCost)}</td>
                 <td className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right' }}>{formatCurrency(monthlyFinancialSummary.monthlyMaterialCost)}</td>
@@ -2444,7 +2469,7 @@ export default function DashboardView({
           </ExcelExportTable>
         </div>
         <small style={{ color: '#64748b' }}>
-          Chênh lệch dòng tiền = số tiền thanh lý HĐ + vốn đầu tư − tổng chi phí.
+          Chênh lệch dòng tiền = số tiền thanh lý HĐ + tiền cọc nhận trong tháng + vốn đầu tư − tổng chi phí.
         </small>
       </section>
       <section
@@ -2454,7 +2479,7 @@ export default function DashboardView({
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
           <div>
             <h3 style={{ margin: 0, color: '#1e293b', fontSize: '16px', fontWeight: 800 }}>Lời / Lỗ Theo Tháng</h3>
-            <small style={{ color: '#64748b' }}>Lời/lỗ vận hành không cộng vốn đầu tư vào doanh thu; bảng hiển thị liên tục đến tháng kế tiếp để kết chuyển.</small>
+            <small style={{ color: '#64748b' }}>Tiền thực nhận theo HĐ gồm tiền thanh lý và tiền cọc nhận trong tháng; vốn đầu tư không tính vào doanh thu.</small>
           </div>
           <label htmlFor="dashboard-monthly-profit-loss-month" style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#334155', fontSize: '12px', fontWeight: 700 }}>
             Tháng/Năm
@@ -2519,7 +2544,7 @@ export default function DashboardView({
           </ExcelExportTable>
         </div>
         <small style={{ color: '#64748b' }}>
-          Lời / Lỗ cuối kỳ = đầu kỳ + tiền thực nhận − chi phí; cuối kỳ được kết chuyển thành đầu kỳ tháng kế tiếp.
+          Tiền thực nhận theo HĐ (Tháng) = số tiền thanh lý HĐ + tiền cọc nhận trong tháng. Lời / Lỗ cuối kỳ = đầu kỳ + tiền thực nhận − chi phí; cuối kỳ được kết chuyển thành đầu kỳ tháng kế tiếp.
         </small>
       </section>
     </section>
