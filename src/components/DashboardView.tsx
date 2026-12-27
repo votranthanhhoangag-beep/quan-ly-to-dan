@@ -68,6 +68,30 @@ const isParentContractSettled = (contract: ContractItem) => {
     Number(legacyContract.settlementAmount) > 0 ||
     Boolean(settlement?.settledAt || settlement?.settled_at || legacyContract.settled_at || legacyContract.settledAt);
 };
+
+const getContractSettlementDate = (contract: ContractItem) => {
+  const settlement = contract.completionSettlement as (
+    NonNullable<ContractItem['completionSettlement']> & { settled_at?: unknown }
+  ) | undefined;
+  const legacyContract = contract as ContractItem & { settled_at?: unknown; settledAt?: unknown };
+  return settlement?.settledAt || settlement?.settled_at || legacyContract.settled_at || legacyContract.settledAt || '';
+};
+
+const getContractSettlementAmount = (contract: ContractItem) => {
+  const settlement = contract.completionSettlement as (
+    NonNullable<ContractItem['completionSettlement']> & { settlement_amount?: unknown }
+  ) | undefined;
+  const legacyContract = contract as ContractItem & {
+    settlement_amount?: unknown;
+    settlementAmount?: unknown;
+  };
+  return Number(
+    settlement?.settlementAmount ??
+    settlement?.settlement_amount ??
+    legacyContract.settlementAmount ??
+    legacyContract.settlement_amount
+  ) || 0;
+};
 type ReconciliationStage = 'Nhập khung' | 'Xuất khung' | 'Nhập hàng đan' | 'Xuất hàng đan';
 
 interface ProductOption {
@@ -981,13 +1005,6 @@ export default function DashboardView({
   }, [unsettledRevenueContracts]);
   const actualNetRevenue = totalRealizedRevenue - weavingContractValue;
   const monthlyFinancialSummary = useMemo(() => {
-    const monthlyActualRevenue = currentGradedKnittingExportSlips.reduce((sum, slip) => {
-      if (!matchesMonthFilter(slip.date, monthlyReportMonth)) return sum;
-      const contract = findParentForExport(slip);
-      if (!contract) return sum;
-      const goodQuantity = Math.max(0, Number(slip.goodContractQuantity) || 0);
-      return sum + goodQuantity * (Number(contract.unitPrice) || 0);
-    }, 0);
     const getMonthKey = (value: unknown) => {
       const date = normalizeFilterDate(value);
       if (date) return date.slice(0, 7);
@@ -1001,24 +1018,11 @@ export default function DashboardView({
     const calculateProfitLossPeriod = (isInPeriod: (value: unknown) => boolean) => {
       const monthlySettlementRevenue = contracts.reduce((sum, contract) => {
         if (contract.contractType === 'SUB') return sum;
-        const settlement = contract.completionSettlement;
-        if (!settlement || !isInPeriod(settlement.settledAt)) return sum;
-        const totalReceived = Number(settlement.totalReceived);
-        const settlementAmount = Number(settlement.settlementAmount) || 0;
-        const depositAmount = Number(settlement.depositAmount) || 0;
-        const receivedAmount = Number.isFinite(totalReceived) && totalReceived > 0
-          ? totalReceived
-          : settlementAmount + depositAmount;
-        return sum + receivedAmount;
+        const settlementDate = getContractSettlementDate(contract);
+        if (!settlementDate || !isInPeriod(settlementDate)) return sum;
+        return sum + getContractSettlementAmount(contract);
       }, 0);
-      const monthlyLegacyReceivedRevenue = currentGradedKnittingExportSlips.reduce((sum, slip) => {
-        if (!isInPeriod(slip.date)) return sum;
-        const contract = findParentForExport(slip);
-        if (!contract || contract.isLiquidated !== true || contract.completionSettlement) return sum;
-        const goodQuantity = Math.max(0, Number(slip.goodContractQuantity) || 0);
-        return sum + goodQuantity * (Number(contract.unitPrice) || 0);
-      }, 0);
-      const monthlyReceivedRevenue = monthlySettlementRevenue + monthlyLegacyReceivedRevenue;
+      const monthlyReceivedRevenue = monthlySettlementRevenue;
 
       const monthlyWeavingCost = contracts.reduce((sum, contract) =>
         sum + (Array.isArray(contract.receivedGoodsLogs) ? contract.receivedGoodsLogs : [])
@@ -1074,12 +1078,11 @@ export default function DashboardView({
     const selectedMonthOrdinal = getMonthOrdinal(selectedMonth);
     const datedValues = [
       ...contracts.flatMap(contract => [
-        contract.completionSettlement?.settledAt,
+        getContractSettlementDate(contract),
         ...(Array.isArray(contract.receivedGoodsLogs)
           ? contract.receivedGoodsLogs.map(log => log.receivedDate)
           : [])
       ]),
-      ...currentGradedKnittingExportSlips.map(slip => slip.date),
       ...slips
         .filter(slip => String(slip.type || '').toUpperCase() === 'XUAT_SUA_KHOAN')
         .map(slip => slip.date),
@@ -1123,24 +1126,22 @@ export default function DashboardView({
       .reduce((sum, entry) => sum + (Number(entry.amount) || 0), 0);
 
     return {
-      monthlyActualRevenue,
+      monthlySettlementAmount: monthlyProfitLoss.monthlyReceivedRevenue,
       monthlyReceivedRevenue: monthlyProfitLoss.monthlyReceivedRevenue,
       monthlyWeavingCost: monthlyProfitLoss.monthlyWeavingCost,
       monthlyMaterialCost: monthlyProfitLoss.monthlyMaterialCost,
       monthlyOperatingCost: monthlyProfitLoss.monthlyOperatingCost,
       monthlyInvestment,
       monthlyTotalCost: monthlyProfitLoss.monthlyTotalCost,
-      cashDifference: monthlyActualRevenue + monthlyInvestment - monthlyProfitLoss.monthlyTotalCost,
+      cashDifference: monthlyProfitLoss.monthlyReceivedRevenue + monthlyInvestment - monthlyProfitLoss.monthlyTotalCost,
       openingBalance: selectedMonthRow?.openingBalance ?? 0,
       endingBalance: selectedMonthRow?.endingBalance ?? monthlyProfitLoss.profitLoss,
       monthlyProfitLossRows
     };
   }, [
     contracts,
-    currentGradedKnittingExportSlips,
     currentMonth,
     expenses,
-    findParentForExport,
     investmentEntries,
     monthlyReportMonth,
     slips
@@ -2297,7 +2298,7 @@ export default function DashboardView({
             <ExcelExportTable style={{ borderCollapse: 'collapse' }} className="min-w-[950px] divide-y divide-gray-200 text-sm">
               <thead>
                 <tr style={{ backgroundColor: '#f8fafc' }}>
-                  {['Hợp Đồng / Đối Tác', 'Mã Hàng / Tên Hàng', 'Khung Nhận HĐ Cty', 'Tổng HĐ (Dự kiến)', 'Tiền Cọc', 'Đơn Giá HĐ', 'Tổng Xuất Cty (Đạt / Loại)', 'Doanh Thu Thực Tế (Đạt)', 'Tiến Độ Xuất'].map(header => (
+                  {['Hợp Đồng / Đối Tác', 'Mã Hàng / Tên Hàng', 'Khung Nhận HĐ Cty', 'Tổng HĐ (Dự kiến)', 'Tiền Cọc', 'Đơn Giá HĐ', 'Tổng Xuất Cty (Đạt / Loại)', 'Doanh Thu Thực Tế (Đạt)', 'Tiến Độ Giao Hàng Thành Phẩm Đan'].map(header => (
                     <th key={header} className="whitespace-nowrap" style={{ padding: '9px 10px', color: '#475569', textAlign: header.includes('Giá') || header.includes('Tổng HĐ') || header.includes('Tiền Cọc') || header.includes('Xuất Cty') || header.includes('Doanh Thu') || header.includes('Khung') ? 'right' : 'left', fontSize: '12px' }}>
                       {header}
                     </th>
@@ -2427,7 +2428,7 @@ export default function DashboardView({
           >
             <thead>
               <tr style={{ backgroundColor: '#f1f5f9', color: '#334155' }}>
-                {['Tháng', 'Doanh thu thực tế (Đạt)', 'Vốn đầu tư', 'Chi phí tổ đan', 'Chi phí nguyên phụ liệu', 'Chi phí vận hành', 'Tổng chi phí', 'Chênh lệch'].map((label, index) => (
+                {['Tháng', 'Số tiền thanh lý HĐ', 'Vốn đầu tư', 'Chi phí tổ đan', 'Chi phí nguyên phụ liệu', 'Chi phí vận hành', 'Tổng chi phí', 'Chênh lệch'].map((label, index) => (
                   <th className="whitespace-nowrap" key={label} style={{ padding: '9px 10px', textAlign: index === 0 ? 'left' : 'right', fontSize: '12px', fontWeight: 800 }}>{label}</th>
                 ))}
               </tr>
@@ -2435,7 +2436,7 @@ export default function DashboardView({
             <tbody>
               <tr style={{ borderTop: '1px solid #e2e8f0' }}>
                 <td className="whitespace-nowrap" style={{ padding: '9px 10px', fontWeight: 700 }}>{monthlyPeriodLabel}</td>
-                <td className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right', color: '#166534', fontWeight: 800 }}>{formatCurrency(monthlyFinancialSummary.monthlyActualRevenue)}</td>
+                <td className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right', color: '#166534', fontWeight: 800 }}>{formatCurrency(monthlyFinancialSummary.monthlySettlementAmount)}</td>
                 <td className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right', color: '#0f766e', fontWeight: 800 }}>{formatCurrency(monthlyFinancialSummary.monthlyInvestment)}</td>
                 <td className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right' }}>{formatCurrency(monthlyFinancialSummary.monthlyWeavingCost)}</td>
                 <td className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right' }}>{formatCurrency(monthlyFinancialSummary.monthlyMaterialCost)}</td>
@@ -2452,7 +2453,7 @@ export default function DashboardView({
           </ExcelExportTable>
         </div>
         <small style={{ color: '#64748b' }}>
-          Chênh lệch dòng tiền = doanh thu thực tế + vốn đầu tư − tổng chi phí.
+          Chênh lệch dòng tiền = số tiền thanh lý HĐ + vốn đầu tư − tổng chi phí.
         </small>
       </section>
       <section
