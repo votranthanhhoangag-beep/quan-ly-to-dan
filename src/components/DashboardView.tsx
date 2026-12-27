@@ -2499,12 +2499,12 @@ export default function DashboardView({
             exportSheetName="Loi_Lo_Theo_Thang"
             exportFilters={{ Thang: monthlyReportMonth || 'Tat_ca_ky' }}
             style={{ borderCollapse: 'collapse' }}
-            className="min-w-[950px] divide-y divide-gray-200 text-sm"
+            className="min-w-[1050px] divide-y divide-gray-200 text-sm"
           >
             <thead>
               <tr style={{ backgroundColor: '#f1f5f9', color: '#334155' }}>
-                {['Tháng', 'Lời / Lỗ Đầu kỳ', 'Tiền thực nhận theo HĐ (Tháng)', 'Chi phí (Tháng)', 'Lời / Lỗ Cuối kỳ (Tháng)', 'Ghi chú'].map((label, index) => (
-                  <th className="whitespace-nowrap" key={label} style={{ padding: '9px 10px', textAlign: index === 0 || index === 5 ? 'left' : 'right', fontSize: '12px', fontWeight: 800 }}>{label}</th>
+                {['Tháng', 'Lời / Lỗ Đầu kỳ', 'Tiền thực nhận theo HĐ (Tháng)', 'Tiền cọc (Tháng)', 'Chi phí (Tháng)', 'Lời / Lỗ Cuối kỳ (Tháng)', 'Ghi chú'].map((label, index) => (
+                  <th className="whitespace-nowrap" key={label} style={{ padding: '9px 10px', textAlign: index === 0 || index === 6 ? 'left' : 'right', fontSize: '12px', fontWeight: 800 }}>{label}</th>
                 ))}
               </tr>
             </thead>
@@ -2525,6 +2525,7 @@ export default function DashboardView({
                     fontWeight: 800
                   }}>{formatCurrency(row.openingBalance)}</td>
                   <td className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right', color: '#166534', fontWeight: 800 }}>{formatCurrency(row.monthlyReceivedRevenue)}</td>
+                  <td className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right', color: '#166534', fontWeight: 700 }}>{formatCurrency(row.monthlyDepositAmount)}</td>
                   <td className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right', color: '#9a3412', fontWeight: 800 }}>{formatCurrency(row.monthlyTotalCost)}</td>
                   <td className="whitespace-nowrap" style={{
                     padding: '9px 10px',
