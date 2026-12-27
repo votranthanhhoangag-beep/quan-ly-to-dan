@@ -994,8 +994,12 @@ export default function DashboardView({
     () => settledParentContracts.reduce((sum, contract) => sum + getContractSettlementAmount(contract), 0),
     [settledParentContracts]
   );
-  const totalSettlementAndInvestment = totalSettlementAmount + totalInvestmentCapital;
-  const actualNetRevenue = totalSettlementAndInvestment - totalContractCosts;
+  const totalReceivedDeposit = useMemo(
+    () => parentContracts.reduce((sum, contract) => sum + getContractReceivedDeposit(contract), 0),
+    [parentContracts]
+  );
+  const totalCashSources = totalSettlementAmount + totalReceivedDeposit + totalInvestmentCapital;
+  const actualNetRevenue = totalCashSources - totalContractCosts;
   const monthlyFinancialSummary = useMemo(() => {
     const getMonthKey = (value: unknown) => {
       const date = normalizeFilterDate(value);
@@ -2237,12 +2241,13 @@ export default function DashboardView({
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3" style={{ gap: '12px', minWidth: 0, maxWidth: '100%' }}>
           <div style={{ padding: '14px', borderRadius: '10px', backgroundColor: '#f0fdf4', border: '1px solid #bbf7d0', minWidth: 0 }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', minWidth: 0 }}>
-              <small style={{ color: '#166534', fontWeight: 800 }}>TỔNG TIỀN THANH LÝ &amp; VỐN ĐẦU TƯ</small>
+              <small style={{ color: '#166534', fontWeight: 800 }}>TỔNG TIỀN THANH LÝ, CỌC &amp; VỐN ĐẦU TƯ</small>
               <span style={{ fontSize: '11px', backgroundColor: '#dcfce7', color: '#15803d', padding: '2px 7px', borderRadius: '999px', fontWeight: 700, flexShrink: 0 }}>Cộng dồn</span>
             </div>
-            <div className="erp-dashboard-stat text-2xl sm:text-3xl" style={{ marginTop: '7px', color: '#15803d', fontWeight: 800, wordBreak: 'break-word' }}>{formatCurrency(totalSettlementAndInvestment)}</div>
+            <div className="erp-dashboard-stat text-2xl sm:text-3xl" style={{ marginTop: '7px', color: '#15803d', fontWeight: 800, wordBreak: 'break-word' }}>{formatCurrency(totalCashSources)}</div>
             <small style={{ display: 'grid', gap: '3px', marginTop: '5px', color: '#166534', wordBreak: 'break-word' }}>
               <span>Thanh lý HĐ (cộng dồn): <strong>{formatCurrency(totalSettlementAmount)}</strong> (Đã thanh lý: <strong>{formatNumber(settledParentContracts.length)} HĐ</strong>)</span>
+              <span>Tiền nhận cọc HĐ (cộng dồn): <strong>{formatCurrency(totalReceivedDeposit)}</strong></span>
               <span>Vốn đầu tư: <strong>{formatCurrency(totalInvestmentCapital)}</strong></span>
             </small>
           </div>
@@ -2263,7 +2268,7 @@ export default function DashboardView({
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', minWidth: 0 }}>
               <small style={{ color: actualNetRevenue >= 0 ? '#6b21a8' : '#9a3412', fontWeight: 800 }}>CHÊNH LỆCH DÒNG TIỀN</small>
               <span style={{ fontSize: '11px', backgroundColor: actualNetRevenue >= 0 ? '#f3e8ff' : '#ffedd5', color: actualNetRevenue >= 0 ? '#7e22ce' : '#c2410c', padding: '2px 7px', borderRadius: '999px', fontWeight: 700, flexShrink: 0 }}>
-                {actualNetRevenue < 0 ? 'Thâm hụt' : actualNetRevenue > 0 ? 'Còn dư' : 'Cân bằng'}
+                {actualNetRevenue < 0 ? 'Thâm hụt' : actualNetRevenue > 0 ? 'Dư' : 'Cân bằng'}
               </span>
             </div>
             <div className="erp-dashboard-stat text-2xl sm:text-3xl" style={{ marginTop: '7px', color: actualNetRevenue >= 0 ? '#7e22ce' : '#c2410c', fontWeight: 800, wordBreak: 'break-word' }}>
