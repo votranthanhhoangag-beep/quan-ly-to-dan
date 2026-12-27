@@ -1,7 +1,7 @@
 import ExcelExportTable from './ExcelExportTable';
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import { ProductImageLightbox } from './CategoryManager';
-import { useApp } from '../context/AppContext';
+import { useApp, type ContractItem } from '../context/AppContext';
 import { exportRowsToExcel } from '../utils/exportExcel';
 import { matchesMonthFilter, normalizeFilterDate, normalizeFilterText } from '../utils/listFilters';
 import { getCurrentGradedKnittingExportSlips } from '../utils/knittingExportSources';
@@ -53,6 +53,21 @@ const cardStyle = {
 } as const;
 
 type DashboardDestination = 'categories' | 'contracts' | 'inventory' | 'materialStockReport';
+
+const isParentContractSettled = (contract: ContractItem) => {
+  const settlement = contract.completionSettlement as (
+    NonNullable<ContractItem['completionSettlement']> & { settled_at?: unknown }
+  ) | undefined;
+  const legacyContract = contract as ContractItem & {
+    settled_at?: unknown;
+    settledAt?: unknown;
+    settlementAmount?: unknown;
+  };
+  return contract.isLiquidated === true ||
+    Boolean(settlement) ||
+    Number(legacyContract.settlementAmount) > 0 ||
+    Boolean(settlement?.settledAt || settlement?.settled_at || legacyContract.settled_at || legacyContract.settledAt);
+};
 type ReconciliationStage = 'Nhập khung' | 'Xuất khung' | 'Nhập hàng đan' | 'Xuất hàng đan';
 
 interface ProductOption {
@@ -921,7 +936,7 @@ export default function DashboardView({
     };
   }), [parentContracts, currentGradedKnittingExportSlips, getParentReceivedQuantity, findParentForExport, repairedGoodQuantityByExport]);
 
-  const { totalRealizedRevenue, totalExportByUnit, totalReceivedDeposits } = useMemo(() => {
+  const { totalRealizedRevenue, totalExportByUnit } = useMemo(() => {
     const totalsByUnit = new Map<string, { unit: string; good: number; defective: number; total: number }>();
     realizedRevenueContracts.forEach(item => {
       const unit = item.contract.unit || 'sản phẩm';
@@ -935,13 +950,35 @@ export default function DashboardView({
 
     return {
       totalRealizedRevenue: realizedRevenueContracts.reduce((sum, item) => sum + item.realizedRevenue, 0),
-      totalExportByUnit: Array.from(totalsByUnit.values()),
-      totalReceivedDeposits: realizedRevenueContracts.reduce(
-        (sum, item) => sum + getContractReceivedDeposit(item.contract),
-        0
-      )
+      totalExportByUnit: Array.from(totalsByUnit.values())
     };
   }, [realizedRevenueContracts]);
+  const unsettledRevenueContracts = useMemo(
+    () => realizedRevenueContracts.filter(({ contract }) => !isParentContractSettled(contract)),
+    [realizedRevenueContracts]
+  );
+  const unsettledRevenueTotals = useMemo(() => {
+    const totalsByUnit = new Map<string, { unit: string; good: number; defective: number; total: number }>();
+    unsettledRevenueContracts.forEach(item => {
+      const unit = item.contract.unit || 'sản phẩm';
+      const key = unit.trim().toLocaleLowerCase('vi');
+      const totals = totalsByUnit.get(key) || { unit, good: 0, defective: 0, total: 0 };
+      totals.good += item.goodQuantity;
+      totals.defective += item.defectiveQuantity;
+      totals.total += item.totalExportQuantity;
+      totalsByUnit.set(key, totals);
+    });
+
+    return {
+      contractValue: unsettledRevenueContracts.reduce((sum, item) => sum + item.contractTotalAmount, 0),
+      realizedRevenue: unsettledRevenueContracts.reduce((sum, item) => sum + item.realizedRevenue, 0),
+      receivedDeposits: unsettledRevenueContracts.reduce(
+        (sum, item) => sum + getContractReceivedDeposit(item.contract),
+        0
+      ),
+      totalExportByUnit: Array.from(totalsByUnit.values())
+    };
+  }, [unsettledRevenueContracts]);
   const actualNetRevenue = totalRealizedRevenue - weavingContractValue;
   const monthlyFinancialSummary = useMemo(() => {
     const monthlyActualRevenue = currentGradedKnittingExportSlips.reduce((sum, slip) => {
@@ -2300,7 +2337,7 @@ export default function DashboardView({
                 </tr>
               </thead>
               <tbody>
-                {realizedRevenueContracts.map(({ contract, contractQuantity, unitPrice, contractTotalAmount, goodQuantity, defectiveQuantity, totalExportQuantity, realizedRevenue, receivedFrames, fulfillmentPercent, exportCount }) => {
+                {unsettledRevenueContracts.map(({ contract, contractQuantity, unitPrice, contractTotalAmount, goodQuantity, defectiveQuantity, totalExportQuantity, realizedRevenue, receivedFrames, fulfillmentPercent, exportCount }) => {
                   const unit = contract.unit || 'sản phẩm';
                   const receivedDeposit = getContractReceivedDeposit(contract);
                   return (
@@ -2350,25 +2387,25 @@ export default function DashboardView({
                     </tr>
                   );
                 })}
-                {realizedRevenueContracts.length === 0 && (
+                {unsettledRevenueContracts.length === 0 && (
                   <tr>
                     <td colSpan={9} className="whitespace-nowrap" style={{ padding: '20px', textAlign: 'center', color: '#64748b' }}>
-                      Không có hợp đồng công ty để hiển thị.
+                      {parentContracts.length > 0 ? 'Tất cả HĐ đã được thanh lý.' : 'Chưa có hợp đồng công ty để hiển thị.'}
                     </td>
                   </tr>
                 )}
               </tbody>
-              {realizedRevenueContracts.length > 0 && (
+              {unsettledRevenueContracts.length > 0 && (
                 <tfoot>
                   <tr style={{ backgroundColor: '#f1f5f9', fontWeight: 800, borderTop: '2px solid #cbd5e1' }}>
-                    <td colSpan={3} className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right', color: '#1e293b' }}>Tổng toàn bộ HĐ CTY:</td>
-                    <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right', color: '#1e40af' }}>{formatCurrency(companyContractValue)}</td>
-                    <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right', color: totalReceivedDeposits > 0 ? '#166534' : '#64748b' }}>
-                      {totalReceivedDeposits > 0 ? formatCurrency(totalReceivedDeposits) : '—'}
+                    <td colSpan={3} className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right', color: '#1e293b' }}>Tổng HĐ chưa thanh lý:</td>
+                    <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right', color: '#1e40af' }}>{formatCurrency(unsettledRevenueTotals.contractValue)}</td>
+                    <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right', color: unsettledRevenueTotals.receivedDeposits > 0 ? '#166534' : '#64748b' }}>
+                      {unsettledRevenueTotals.receivedDeposits > 0 ? formatCurrency(unsettledRevenueTotals.receivedDeposits) : '—'}
                     </td>
                     <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right' }}>—</td>
                     <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right', color: '#1e293b' }}>
-                      {totalExportByUnit.map(({ unit, good, defective, total }) => (
+                      {unsettledRevenueTotals.totalExportByUnit.map(({ unit, good, defective, total }) => (
                         <div key={unit} style={{ color: '#475569' }}>
                           <span style={{ color: '#166534' }}>{formatNumber(good)} đạt</span>
                           {' / '}
@@ -2378,7 +2415,7 @@ export default function DashboardView({
                         </div>
                       ))}
                     </td>
-                    <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right', color: '#166534', fontSize: '15px' }}>{formatCurrency(totalRealizedRevenue)}</td>
+                    <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right', color: '#166534', fontSize: '15px' }}>{formatCurrency(unsettledRevenueTotals.realizedRevenue)}</td>
                     <td className="whitespace-nowrap" style={{ padding: '10px' }}>—</td>
                   </tr>
                 </tfoot>
