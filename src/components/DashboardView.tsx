@@ -2288,38 +2288,6 @@ export default function DashboardView({
           </div>
         </div>
 
-        <div style={{ padding: '14px', borderRadius: '10px', border: '1px solid #bfdbfe', backgroundColor: '#f8fafc' }}>
-          <div style={{ marginBottom: '10px' }}>
-            <h4 style={{ margin: 0, color: '#1e40af', fontSize: '15px', fontWeight: 800 }}>
-              🧵 Nguyên Phụ Liệu Theo Hợp Đồng Công Ty
-            </h4>
-          </div>
-          {parentMaterialSummary.totals.length > 0 ? (
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' }}>
-              {parentMaterialSummary.totals.map(material => (
-                <span key={`${material.name}-${material.unit}`} style={{ display: 'grid', gap: '3px', padding: '8px 10px', borderRadius: '8px', backgroundColor: '#dbeafe', color: '#1e40af', fontSize: '12px' }}>
-                  <strong>Tổng {material.name} cần nhập: {formatNumber(material.quantity)} {material.unit}</strong>
-                  <span>Đã nhập {formatNumber(material.imported)} {material.unit}
-                    {' · '}Từ Công ty {formatNumber(material.companyIncoming)}
-                    {' · '}Mua ngoài {formatNumber(material.outsideIncoming)}
-                  </span>
-                  <strong style={{
-                    color: material.difference < -0.000001 ? '#b91c1c' : material.difference > 0.000001 ? '#b45309' : '#15803d'
-                  }}>
-                    {material.difference < -0.000001
-                      ? `Còn thiếu ${formatNumber(Math.abs(material.difference))} ${material.unit} mới đủ`
-                      : material.difference > 0.000001
-                        ? `Nhập dư ${formatNumber(material.difference)} ${material.unit}`
-                        : 'Đã nhập đủ'}
-                  </strong>
-                </span>
-              ))}
-            </div>
-          ) : (
-            <div style={{ color: '#64748b', fontSize: '13px' }}>Chưa có nguyên phụ liệu được thêm vào hợp đồng Công ty.</div>
-          )}
-        </div>
-
         {/* BẢNG CHI TIẾT DOANH THU THEO TỪNG HỢP ĐỒNG */}
         <div>
           <h4 style={{ margin: '8px 0 6px', color: '#0f172a', fontSize: '15px', fontWeight: 700 }}>
