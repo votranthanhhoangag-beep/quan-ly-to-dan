@@ -5091,11 +5091,11 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                       {settlement && (
                         <>
                           <div style={{ background: '#f0fdf4', padding: '6px', borderRadius: '6px' }}>
-                            <span style={{ color: '#166534' }}>Tổng tiền thực nhận:</span>
-                            <div style={{ fontWeight: 800, color: '#15803d' }}>{formatCurrency(settlement.totalReceived)} đ</div>
+                            <span style={{ color: '#166534' }}>Tiền thanh lý HĐ:</span>
+                            <div style={{ fontWeight: 800, color: '#15803d' }}>{formatCurrency(settlement.settlementAmount)} đ</div>
                           </div>
                           <div style={{ background: settlement.discrepancy < 0 ? '#fef2f2' : '#f0fdf4', padding: '6px', borderRadius: '6px' }}>
-                            <span style={{ color: settlement.discrepancy < 0 ? '#b91c1c' : '#166534' }}>Chênh lệch đối soát:</span>
+                            <span style={{ color: settlement.discrepancy < 0 ? '#b91c1c' : '#166534' }}>Chênh lệch tiền:</span>
                             <div style={{ fontWeight: 800, color: settlement.discrepancy < 0 ? '#b91c1c' : '#15803d' }}>
                               {formatCurrency(settlement.discrepancy)} đ
                             </div>
@@ -5192,8 +5192,8 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                   <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right' }}>Thành Tiền (gồm VAT)</th>
                   <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right' }}>Còn Lại Thanh Toán</th>
                   <th className="whitespace-nowrap" style={{ padding: '10px' }}>Hạn Giao Hàng</th>
-                  <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right' }}>Tổng Tiền Thực Nhận</th>
-                  <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right' }}>Chênh Lệch Đối Soát</th>
+                  <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right' }}>Tiền Thanh Lý HĐ</th>
+                  <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right' }}>Chênh Lệch Tiền</th>
                   <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'center' }}>Trạng Thái</th>
                   <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'center' }}>Ảnh HĐ / Hàng Hóa</th>
                   <th className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'center' }}>Thao tác</th>
@@ -5293,7 +5293,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                         )}
                       </td>
                       <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right', whiteSpace: 'nowrap', fontWeight: 700, color: settlement ? '#15803d' : '#64748b' }}>
-                      {settlement ? `${formatCurrency(settlement.totalReceived)} đ` : '—'}
+                      {settlement ? `${formatCurrency(settlement.settlementAmount)} đ` : '—'}
                       </td>
                       <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right', whiteSpace: 'nowrap', fontWeight: 800, color: !settlement ? '#64748b' : settlement.discrepancy < 0 ? '#b91c1c' : '#15803d' }}>
                       {settlement ? `${formatCurrency(settlement.discrepancy)} đ` : '—'}
