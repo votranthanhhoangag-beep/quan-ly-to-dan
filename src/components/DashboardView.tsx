@@ -864,11 +864,9 @@ export default function DashboardView({
 
   const getContractAmount = (contract: typeof contracts[number]) =>
     Number(contract.totalAmount) || (Number(contract.quantity) || 0) * (Number(contract.unitPrice) || 0);
-  const companyContractValue = parentContracts.reduce((sum, contract) => sum + getContractAmount(contract), 0);
   const weavingContractValue = subContracts.reduce((sum, contract) => sum + getContractAmount(contract), 0);
   const totalInvestmentCapital = investmentEntries.reduce((sum, entry) => sum + (Number(entry.amount) || 0), 0);
   const totalContractCosts = weavingContractValue + rawMaterialPurchaseCost;
-  const remainingContractValue = companyContractValue - weavingContractValue;
 
   // TÍNH TOÁN DOANH THU THỰC TẾ (REALIZED REVENUE) TỪ CÁC ĐỢT XUẤT HÀNG ĐẠT
   const findParentForExport = useCallback((slip: typeof knittingExportSlips[number]) => parentContracts.find(contract =>
@@ -2298,9 +2296,6 @@ export default function DashboardView({
             <div className="erp-dashboard-stat text-2xl sm:text-3xl" style={{ marginTop: '7px', color: actualNetRevenue >= 0 ? '#7e22ce' : '#c2410c', fontWeight: 800, wordBreak: 'break-word' }}>
               {actualNetRevenue < 0 ? '-' : actualNetRevenue > 0 ? '+' : ''}{formatCurrency(Math.abs(actualNetRevenue))}
             </div>
-            <small style={{ display: 'block', marginTop: '4px', color: '#64748b', wordBreak: 'break-word' }}>
-              Dự kiến còn lại sau trừ khoán: <strong>{formatCurrency(remainingContractValue)}</strong>
-            </small>
           </div>
         </div>
 
