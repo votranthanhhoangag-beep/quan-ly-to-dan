@@ -2308,8 +2308,8 @@ export default function DashboardView({
             <ExcelExportTable style={{ borderCollapse: 'collapse' }} className="min-w-[950px] divide-y divide-gray-200 text-sm">
               <thead>
                 <tr style={{ backgroundColor: '#f8fafc' }}>
-                  {['Hợp Đồng / Đối Tác', 'Mã Hàng / Tên Hàng', 'Khung Nhận HĐ Cty', 'Tổng HĐ (Dự kiến)', 'Tiền Cọc', 'Đơn Giá HĐ', 'Tổng Xuất Cty (Đạt / Loại)', 'Doanh Thu Thực Tế (Đạt)', 'Tiến Độ Giao Hàng Thành Phẩm Đan'].map(header => (
-                    <th key={header} className="whitespace-nowrap" style={{ padding: '9px 10px', color: '#475569', textAlign: header.includes('Giá') || header.includes('Tổng HĐ') || header.includes('Tiền Cọc') || header.includes('Xuất Cty') || header.includes('Doanh Thu') || header.includes('Khung') ? 'right' : 'left', fontSize: '12px' }}>
+                  {['Hợp Đồng / Đối Tác', 'Mã Hàng / Tên Hàng', 'Khung Nhận HĐ Cty', 'Tổng HĐ (Dự kiến)', 'Tiền Cọc', 'Đơn Giá HĐ', 'Tổng Xuất Cty (Đạt / Loại)', 'Trị giá hàng Đạt', 'Tiến Độ Giao Hàng Thành Phẩm Đan'].map(header => (
+                    <th key={header} className="whitespace-nowrap" style={{ padding: '9px 10px', color: '#475569', textAlign: header.includes('Giá') || header.includes('Tổng HĐ') || header.includes('Tiền Cọc') || header.includes('Xuất Cty') || header.includes('Khung') ? 'right' : 'left', fontSize: '12px' }}>
                       {header}
                     </th>
                   ))}
