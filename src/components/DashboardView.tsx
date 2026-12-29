@@ -2294,10 +2294,24 @@ export default function DashboardView({
         <div className="grid grid-cols-3" style={{ gap: '12px', minWidth: '960px', width: '100%' }}>
           <div style={{ padding: '14px', borderRadius: '10px', backgroundColor: '#f0fdf4', border: '1px solid #bbf7d0', minWidth: 0 }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', minWidth: 0 }}>
-              <small style={{ color: '#166534', fontWeight: 800 }}>TỔNG TIỀN THANH LÝ &amp; ĐẦU TƯ</small>
+              <small style={{ color: '#166534', fontWeight: 800 }}>TỔNG TIỀN THANH LÝ, CỌC &amp; ĐẦU TƯ</small>
               <span style={{ fontSize: '11px', backgroundColor: '#dcfce7', color: '#15803d', padding: '2px 7px', borderRadius: '999px', fontWeight: 700, flexShrink: 0 }}>Cộng dồn</span>
             </div>
             <div className="erp-dashboard-stat text-2xl sm:text-3xl" style={{ marginTop: '7px', color: '#15803d', fontWeight: 800, wordBreak: 'break-word' }}>{formatCurrency(totalCashSources)}</div>
+            <small style={{ display: 'grid', gap: '3px', marginTop: '6px', color: '#166534', fontSize: '11px' }}>
+              <span style={{ display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
+                <span>Thanh lý HĐ:</span>
+                <strong className="tabular-nums whitespace-nowrap">{formatCurrency(totalSettlementAmount)}</strong>
+              </span>
+              <span style={{ display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
+                <span>Tiền cọc:</span>
+                <strong className="tabular-nums whitespace-nowrap">{formatCurrency(totalReceivedDeposit)}</strong>
+              </span>
+              <span style={{ display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
+                <span>Vốn đầu tư:</span>
+                <strong className="tabular-nums whitespace-nowrap">{formatCurrency(totalInvestmentCapital)}</strong>
+              </span>
+            </small>
           </div>
 
           <div style={{ padding: '14px', borderRadius: '10px', backgroundColor: '#fff1f2', border: '1px solid #fecdd3', minWidth: 0 }}>
