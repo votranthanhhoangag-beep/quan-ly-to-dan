@@ -2260,29 +2260,14 @@ export default function DashboardView({
         </div>
 
         {/* CÁC THẺ METRIC TỔNG HỢP */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3" style={{ gap: '12px', minWidth: 0, maxWidth: '100%' }}>
+        <div style={{ maxWidth: '100%', overflowX: 'auto', WebkitOverflowScrolling: 'touch', overscrollBehaviorX: 'contain' }}>
+        <div className="grid grid-cols-3" style={{ gap: '12px', minWidth: '960px', width: '100%' }}>
           <div style={{ padding: '14px', borderRadius: '10px', backgroundColor: '#f0fdf4', border: '1px solid #bbf7d0', minWidth: 0 }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', minWidth: 0 }}>
-              <small style={{ color: '#166534', fontWeight: 800 }}>TỔNG TIỀN THANH LÝ, CỌC &amp; VỐN ĐẦU TƯ</small>
+              <small style={{ color: '#166534', fontWeight: 800 }}>TỔNG TIỀN THANH LÝ &amp; ĐẦU TƯ</small>
               <span style={{ fontSize: '11px', backgroundColor: '#dcfce7', color: '#15803d', padding: '2px 7px', borderRadius: '999px', fontWeight: 700, flexShrink: 0 }}>Cộng dồn</span>
             </div>
             <div className="erp-dashboard-stat text-2xl sm:text-3xl" style={{ marginTop: '7px', color: '#15803d', fontWeight: 800, wordBreak: 'break-word' }}>{formatCurrency(totalCashSources)}</div>
-            <div style={{ marginTop: '5px', maxWidth: '100%', overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(112px, 1fr))', minWidth: '336px', color: '#166534', fontSize: '11px' }}>
-                <div style={{ display: 'grid', alignContent: 'start', gap: '3px', paddingRight: '8px' }}>
-                  <span style={{ whiteSpace: 'nowrap', fontWeight: 600 }}>Thanh lý HĐ ({formatNumber(settledParentContracts.length)} HĐ)</span>
-                  <strong className="tabular-nums whitespace-nowrap">{formatCurrency(totalSettlementAmount)}</strong>
-                </div>
-                <div style={{ display: 'grid', alignContent: 'start', gap: '3px', padding: '0 8px', borderLeft: '1px solid #bbf7d0' }}>
-                  <span style={{ whiteSpace: 'nowrap', fontWeight: 600 }}>Tiền cọc</span>
-                  <strong className="tabular-nums whitespace-nowrap">{formatCurrency(totalReceivedDeposit)}</strong>
-                </div>
-                <div style={{ display: 'grid', alignContent: 'start', gap: '3px', paddingLeft: '8px', borderLeft: '1px solid #bbf7d0' }}>
-                  <span style={{ whiteSpace: 'nowrap', fontWeight: 600 }}>Vốn đầu tư</span>
-                  <strong className="tabular-nums whitespace-nowrap">{formatCurrency(totalInvestmentCapital)}</strong>
-                </div>
-              </div>
-            </div>
           </div>
 
           <div style={{ padding: '14px', borderRadius: '10px', backgroundColor: '#fff1f2', border: '1px solid #fecdd3', minWidth: 0 }}>
@@ -2308,6 +2293,7 @@ export default function DashboardView({
               {actualNetRevenue < 0 ? '-' : actualNetRevenue > 0 ? '+' : ''}{formatCurrency(Math.abs(actualNetRevenue))}
             </div>
           </div>
+        </div>
         </div>
 
         {/* BẢNG CHI TIẾT DOANH THU THEO TỪNG HỢP ĐỒNG */}
