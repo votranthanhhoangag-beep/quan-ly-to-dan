@@ -2267,11 +2267,22 @@ export default function DashboardView({
               <span style={{ fontSize: '11px', backgroundColor: '#dcfce7', color: '#15803d', padding: '2px 7px', borderRadius: '999px', fontWeight: 700, flexShrink: 0 }}>Cộng dồn</span>
             </div>
             <div className="erp-dashboard-stat text-2xl sm:text-3xl" style={{ marginTop: '7px', color: '#15803d', fontWeight: 800, wordBreak: 'break-word' }}>{formatCurrency(totalCashSources)}</div>
-            <small style={{ display: 'grid', gap: '3px', marginTop: '5px', color: '#166534', wordBreak: 'break-word' }}>
-              <span>Thanh lý HĐ (cộng dồn): <strong>{formatCurrency(totalSettlementAmount)}</strong> (Đã thanh lý: <strong>{formatNumber(settledParentContracts.length)} HĐ</strong>)</span>
-              <span>Tiền nhận cọc HĐ (cộng dồn): <strong>{formatCurrency(totalReceivedDeposit)}</strong></span>
-              <span>Vốn đầu tư: <strong>{formatCurrency(totalInvestmentCapital)}</strong></span>
-            </small>
+            <div style={{ marginTop: '5px', maxWidth: '100%', overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(112px, 1fr))', minWidth: '336px', color: '#166534', fontSize: '11px' }}>
+                <div style={{ display: 'grid', alignContent: 'start', gap: '3px', paddingRight: '8px' }}>
+                  <span style={{ whiteSpace: 'nowrap', fontWeight: 600 }}>Thanh lý HĐ ({formatNumber(settledParentContracts.length)} HĐ)</span>
+                  <strong className="tabular-nums whitespace-nowrap">{formatCurrency(totalSettlementAmount)}</strong>
+                </div>
+                <div style={{ display: 'grid', alignContent: 'start', gap: '3px', padding: '0 8px', borderLeft: '1px solid #bbf7d0' }}>
+                  <span style={{ whiteSpace: 'nowrap', fontWeight: 600 }}>Tiền cọc</span>
+                  <strong className="tabular-nums whitespace-nowrap">{formatCurrency(totalReceivedDeposit)}</strong>
+                </div>
+                <div style={{ display: 'grid', alignContent: 'start', gap: '3px', paddingLeft: '8px', borderLeft: '1px solid #bbf7d0' }}>
+                  <span style={{ whiteSpace: 'nowrap', fontWeight: 600 }}>Vốn đầu tư</span>
+                  <strong className="tabular-nums whitespace-nowrap">{formatCurrency(totalInvestmentCapital)}</strong>
+                </div>
+              </div>
+            </div>
           </div>
 
           <div style={{ padding: '14px', borderRadius: '10px', backgroundColor: '#fff1f2', border: '1px solid #fecdd3', minWidth: 0 }}>
