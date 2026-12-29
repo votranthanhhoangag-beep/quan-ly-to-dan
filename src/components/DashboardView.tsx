@@ -999,12 +999,14 @@ export default function DashboardView({
       const productCode = normalizeFilterText(item.contract.productCode);
       if (productCode) productCodes.add(productCode);
     });
+    const contractValue = filteredUnsettledRevenueContracts.reduce((sum, item) => sum + item.contractTotalAmount, 0);
 
     return {
       productCodeCount: productCodes.size,
       contractCount: filteredUnsettledRevenueContracts.length,
-      contractValue: filteredUnsettledRevenueContracts.reduce((sum, item) => sum + item.contractTotalAmount, 0),
+      contractValue,
       realizedRevenue: filteredUnsettledRevenueContracts.reduce((sum, item) => sum + item.realizedRevenue, 0),
+      estimatedKnittingCost80: Math.round(contractValue * 0.8),
       receivedDeposits: filteredUnsettledRevenueContracts.reduce(
         (sum, item) => sum + getContractReceivedDeposit(item.contract),
         0
@@ -2360,6 +2362,7 @@ export default function DashboardView({
               <span>Trị giá HĐ: <strong>{formatCurrency(filteredRevenueTotals.contractValue)}</strong></span>
               <span>Tiền cọc: <strong>{formatCurrency(filteredRevenueTotals.receivedDeposits)}</strong></span>
               <span>Trị giá hàng Đạt: <strong>{formatCurrency(filteredRevenueTotals.realizedRevenue)}</strong></span>
+              <span>CP tổ đan dự kiến (80%): <strong>{formatCurrency(filteredRevenueTotals.estimatedKnittingCost80)}</strong></span>
             </div>
           </div>
           <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-2 shadow-sm rounded-lg border border-gray-100 erp-table-scroll" style={{ overflowX: 'auto' }}>
@@ -2459,31 +2462,33 @@ export default function DashboardView({
                   </tr>
                 )}
               </tbody>
-              {filteredUnsettledRevenueContracts.length > 0 && (
-                <tfoot>
-                  <tr style={{ backgroundColor: '#f1f5f9', fontWeight: 800, borderTop: '2px solid #cbd5e1' }}>
-                    <td colSpan={3} className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right', color: '#1e293b' }}>Tổng theo bộ lọc:</td>
-                    <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right', color: '#1e40af' }}>{formatCurrency(filteredRevenueTotals.contractValue)}</td>
-                    <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right', color: filteredRevenueTotals.receivedDeposits > 0 ? '#166534' : '#64748b' }}>
-                      {filteredRevenueTotals.receivedDeposits > 0 ? formatCurrency(filteredRevenueTotals.receivedDeposits) : '—'}
-                    </td>
-                    <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right' }}>—</td>
-                    <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right', color: '#1e293b' }}>
-                      {filteredRevenueTotals.totalExportByUnit.map(({ unit, good, defective, total }) => (
-                        <div key={unit} style={{ color: '#475569' }}>
-                          <span style={{ color: '#166534' }}>{formatNumber(good)} đạt</span>
-                          {' / '}
-                          <span style={{ color: '#b91c1c' }}>{formatNumber(defective)} loại</span>
-                          {' = '}
-                          <strong style={{ color: '#1e293b' }}>{formatNumber(total)} {unit}</strong>
-                        </div>
-                      ))}
-                    </td>
-                    <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right', color: '#166534', fontSize: '15px' }}>{formatCurrency(filteredRevenueTotals.realizedRevenue)}</td>
-                    <td className="whitespace-nowrap" style={{ padding: '10px' }}>—</td>
-                  </tr>
-                </tfoot>
-              )}
+              <tfoot>
+                <tr style={{ backgroundColor: '#f1f5f9', fontWeight: 800, borderTop: '2px solid #cbd5e1' }}>
+                  <td colSpan={3} className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right', color: '#1e293b' }}>Tổng theo bộ lọc:</td>
+                  <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right', color: '#1e40af' }}>{formatCurrency(filteredRevenueTotals.contractValue)}</td>
+                  <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right', color: filteredRevenueTotals.receivedDeposits > 0 ? '#166534' : '#64748b' }}>
+                    {filteredRevenueTotals.receivedDeposits > 0 ? formatCurrency(filteredRevenueTotals.receivedDeposits) : '—'}
+                  </td>
+                  <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right' }}>—</td>
+                  <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right', color: '#1e293b' }}>
+                    {filteredRevenueTotals.totalExportByUnit.map(({ unit, good, defective, total }) => (
+                      <div key={unit} style={{ color: '#475569' }}>
+                        <span style={{ color: '#166534' }}>{formatNumber(good)} đạt</span>
+                        {' / '}
+                        <span style={{ color: '#b91c1c' }}>{formatNumber(defective)} loại</span>
+                        {' = '}
+                        <strong style={{ color: '#1e293b' }}>{formatNumber(total)} {unit}</strong>
+                      </div>
+                    ))}
+                  </td>
+                  <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right', color: '#166534', fontSize: '15px' }}>{formatCurrency(filteredRevenueTotals.realizedRevenue)}</td>
+                  <td className="whitespace-nowrap" style={{ padding: '10px' }}>—</td>
+                </tr>
+                <tr style={{ backgroundColor: '#f8fafc', fontWeight: 700, borderTop: '1px solid #e2e8f0' }}>
+                  <td colSpan={7} className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right', color: '#92400e' }}>CP tổ đan dự kiến (80%):</td>
+                  <td colSpan={2} className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right', color: '#92400e' }}>{formatCurrency(filteredRevenueTotals.estimatedKnittingCost80)}</td>
+                </tr>
+              </tfoot>
             </ExcelExportTable>
           </div>
         </div>
