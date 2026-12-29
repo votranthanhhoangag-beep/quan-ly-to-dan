@@ -1720,6 +1720,50 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
     return availableCodes;
   })();
 
+  const normalizeContractUnit = (value: unknown): 'Bộ' | 'Cái' | null => {
+    const normalized = String(value || '').trim().toLocaleLowerCase('vi');
+    if (normalized === 'bộ') return 'Bộ';
+    if (normalized === 'cái') return 'Cái';
+    return null;
+  };
+  const companyContractQuantitySuggestion = (() => {
+    const normalizedCode = String(productCode || '').trim().toLocaleLowerCase('vi');
+    if (!normalizedCode) return null;
+
+    const matchingParents = parentContractsList.filter((contract: any) =>
+      contract &&
+      String(contract.productCode || '').trim().toLocaleLowerCase('vi') === normalizedCode
+    );
+    const unit = normalizeContractUnit(getUnitFromProductCode(productCode)) ||
+      normalizeContractUnit(matchingParents.find((contract: any) => normalizeContractUnit(contract.unit))?.unit);
+    if (!unit) return null;
+
+    const sameUnitParents = matchingParents.filter((contract: any) =>
+      normalizeContractUnit(getUnitFromProductCode(contract.productCode) || contract.unit) === unit
+    );
+    const activeParents = sameUnitParents.filter((contract: any) => {
+      if (contract.completionSettlement || contract.isLiquidated) return false;
+      const quantity = Math.max(0, Number(contract.quantity) || 0);
+      const receivedQuantity = getParentReceivedTotal(contract);
+      const isQuantityComplete = quantity > 0 && receivedQuantity >= quantity;
+      const isPaymentComplete = getParentContractGrossAmount(contract) -
+        (Number(contract.requiredDeposit) || 0) <= 0;
+      return !(isQuantityComplete && isPaymentComplete);
+    });
+    const contractsToSum = activeParents.length > 0 ? activeParents : sameUnitParents;
+
+    return contractsToSum.length > 0
+      ? {
+        contractCount: contractsToSum.length,
+        quantity: contractsToSum.reduce(
+          (sum: number, contract: any) => sum + Math.max(0, Number(contract.quantity) || 0),
+          0
+        ),
+        unit
+      }
+      : null;
+  })();
+
   const productCodeOptions = activeTab === 'SUB' ? availableSubContractProductCodes : uniqueProductCodeList;
   const filteredProductCodeOptions = (() => {
     const query = normalizeProductSearch(productCodeDropdownQuery);
@@ -1743,8 +1787,14 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
 
   useEffect(() => {
     if (activeTab !== 'SUB' || editingId || isContractQtyManuallyEdited) return;
-    setContractQty(String(subContractFrameCapacity.available));
-  }, [activeTab, editingId, isContractQtyManuallyEdited, subContractFrameCapacity.available]);
+    setContractQty(String(companyContractQuantitySuggestion?.quantity ?? subContractFrameCapacity.available));
+  }, [
+    activeTab,
+    editingId,
+    isContractQtyManuallyEdited,
+    subContractFrameCapacity.available,
+    companyContractQuantitySuggestion?.quantity
+  ]);
 
   const proposedSubContractQuantity = Math.max(
     targetContractQtyNum,
@@ -4058,6 +4108,11 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
               max={subContractFrameCapacity.available}
               style={{ width: '100%', padding: '10px', borderRadius: '6px', border: `2px solid ${exceedsCompanyFrameCapacity ? '#dc2626' : '#d97706'}`, fontSize: '16px', fontWeight: 'bold', color: exceedsCompanyFrameCapacity ? '#b91c1c' : '#b45309', backgroundColor: exceedsCompanyFrameCapacity ? '#fef2f2' : '#fff', boxSizing: 'border-box' }}
             />
+            {companyContractQuantitySuggestion && (
+              <small role="status" style={{ display: 'block', marginTop: '7px', color: '#92400e', fontSize: '12px', fontWeight: 700 }}>
+                Tổng từ {companyContractQuantitySuggestion.contractCount} HĐ CTY: {companyContractQuantitySuggestion.quantity.toLocaleString('vi-VN')} {companyContractQuantitySuggestion.unit}
+              </small>
+            )}
             <div style={{ marginTop: '7px', fontSize: '12px', color: exceedsCompanyFrameCapacity ? '#b91c1c' : '#475569', fontWeight: 700 }}>
               SL HĐ Công ty: {formatCurrency(subContractFrameCapacity.companyContractQuantity)} · Khung đã nhận: {formatCurrency(subContractFrameCapacity.received)} · Đã giao khoán cho HĐ khác: {formatCurrency(subContractFrameCapacity.assignedToOtherContracts)} · Tối đa còn có thể giao khoán: {formatCurrency(subContractFrameCapacity.available)}
             </div>
