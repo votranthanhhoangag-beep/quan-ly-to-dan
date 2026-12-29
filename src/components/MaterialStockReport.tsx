@@ -250,11 +250,27 @@ export default function MaterialStockReport() {
         );
         return sum + movement.quantity * issuePrice;
       }, 0);
+      const purchasesBySupplier = new Map<string, { name: string; entries: string[] }>();
+      currentMovements
+        .filter(movement => movement.direction === 'in')
+        .forEach(movement => {
+          const supplier = movement.source.match(/\(([^()]*)\)\s*$/)?.[1]?.trim() || 'Không rõ';
+          const supplierKey = supplier.toLocaleLowerCase('vi');
+          const unit = movement.unit ? `/${movement.unit}` : '';
+          const quantityUnit = movement.unit ? ` ${movement.unit}` : '';
+          const purchase = purchasesBySupplier.get(supplierKey) || { name: supplier, entries: [] };
+          purchase.entries.push(
+            `${formatCurrency(movement.unitPrice)}${unit} (+${formatNumber(movement.quantity)}${quantityUnit})`
+          );
+          purchasesBySupplier.set(supplierKey, purchase);
+        });
       const notes = [
-        ...currentMovements
-          .filter(movement => movement.direction === 'in')
-          .map(movement => `${movement.source} ${movement.reference}: +${formatNumber(movement.quantity)}${movement.unit ? ` ${movement.unit}` : ''}`),
-        ...outgoingMovements.map(movement => `${movement.source} ${movement.reference}: -${formatNumber(movement.quantity)}${movement.unit ? ` ${movement.unit}` : ''}`)
+        ...Array.from(purchasesBySupplier.values(), purchase =>
+          `NCC: ${purchase.name} · ${purchase.entries.join('; ')}`
+        ),
+        ...outgoingMovements.map(movement =>
+          `${movement.source}: -${formatNumber(movement.quantity)}${movement.unit ? ` ${movement.unit}` : ''}`
+        )
       ];
       if (outgoing > 0) {
         notes.push(`Xuất tính theo giá nhập cao nhất; thành tiền xuất kỳ: ${formatCurrency(outgoingValue)}`);
@@ -414,7 +430,13 @@ export default function MaterialStockReport() {
                     {row.highestPurchasePrice > 0 && <div style={{ color: '#64748b', fontSize: '11px' }}>Xuất tối đa: {formatCurrency(row.highestPurchasePrice)}</div>}
                   </td>
                   <td className="whitespace-nowrap" style={{ padding: '8px', textAlign: 'right', overflowWrap: 'anywhere', fontVariantNumeric: 'tabular-nums' }}>{formatCurrency(row.closingValue)}</td>
-                  <td className="whitespace-nowrap" style={{ padding: '8px', textAlign: 'left', color: '#475569', overflowWrap: 'anywhere' }}>{row.notes.length ? row.notes.join(' · ') : '-'}</td>
+                  <td
+                    className="whitespace-nowrap"
+                    title={row.notes.length ? row.notes.join('\n') : undefined}
+                    style={{ padding: '8px', textAlign: 'left', color: '#475569', overflowWrap: 'anywhere', minWidth: '180px', maxWidth: '360px' }}
+                  >
+                    {row.notes.length ? row.notes.join(' · ') : '-'}
+                  </td>
                 </tr>
               ))}
               {displayedRows.length === 0 && (
