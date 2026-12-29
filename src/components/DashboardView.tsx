@@ -677,13 +677,40 @@ export default function DashboardView({
       String(parent.productCode || '').trim().toLowerCase() === productCode
     );
     return frameReceipts
-      .filter(slip => {
+      .reduce((sum, slip) => {
+        const allocation = slip.contractAllocations?.find(item =>
+          String(item.contractId) === String(contract.id)
+        );
+        if (Array.isArray(slip.contractAllocations)) {
+          return allocation ? sum + (Number(allocation.quantity) || 0) : sum;
+        }
+        if (slip.contractId !== undefined) {
+          return String(slip.contractId) === String(contract.id)
+            ? sum + (Number(slip.quantity) || 0)
+            : sum;
+        }
+        if (Array.isArray(slip.contractIds) && slip.contractIds.length === 1) {
+          return String(slip.contractIds[0]) === String(contract.id)
+            ? sum + (Number(slip.quantity) || 0)
+            : sum;
+        }
         const slipContractNo = String(slip.contractNo || '').trim().toLowerCase();
-        if (slipContractNo) return slipContractNo === contractNo;
+        if (slipContractNo) {
+          return slipContractNo === contractNo
+            ? sum + (Number(slip.quantity) || 0)
+            : sum;
+        }
+        const ids = Array.isArray(slip.contractIds) ? slip.contractIds : [];
+        if (ids.length > 1) {
+          return String(ids[0]) === String(contract.id)
+            ? sum + (Number(slip.quantity) || 0)
+            : sum;
+        }
         return sameCodeContracts.length === 1 &&
-          String(slip.productCode || '').trim().toLowerCase() === productCode;
-      })
-      .reduce((sum, slip) => sum + (Number(slip.quantity) || 0), 0);
+          String(slip.productCode || '').trim().toLowerCase() === productCode
+          ? sum + (Number(slip.quantity) || 0)
+          : sum;
+      }, 0);
   }, [parentContracts, frameReceipts]);
   const todayDate = new Date().setHours(0, 0, 0, 0);
   const getDeadlineRow = (

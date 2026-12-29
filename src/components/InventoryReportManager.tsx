@@ -1,6 +1,6 @@
 import ExcelExportTable from './ExcelExportTable';
 import React, { useCallback, useMemo, useRef, useState, useEffect } from 'react';
-import { useApp, type CategoryItem, type SlipItem } from '../context/AppContext';
+import { useApp, type CategoryItem, type CompanyContractReceiptAllocation, type SlipItem } from '../context/AppContext';
 import { ImageCaptureInput } from './ImageCaptureInput';
 import FrameStockReport from './FrameStockReport';
 import { getLatestMaterialUnitPrice, matchesMaterialNameSearch } from '../utils/materialSearch';
@@ -63,6 +63,9 @@ interface StockTransaction {
   slipNo: string;
   date: string;
   contractNo: string;
+  contractId?: number | string;
+  contractIds?: Array<number | string>;
+  contractAllocations?: CompanyContractReceiptAllocation[];
   sourceContractId?: number | string;
   sourceReturnSlipId?: number | string;
   sourceReturnLineId?: string;
@@ -82,6 +85,11 @@ interface StockTransaction {
   accompanyingMaterials?: AccompanyingMaterial[];
   companyReturnLines?: SlipItem['companyReturnLines'];
 }
+
+type ReceiptQuantitySource = Pick<
+  StockTransaction,
+  'quantity' | 'unit' | 'sizeQuantities' | 'returnQuantityInContractUnits' | 'productCode' | 'contractAllocations'
+>;
 
 type ReturnAllocationEntry = {
   key: string;
@@ -182,6 +190,7 @@ export default function InventoryManager({
   const [slipNo, setSlipNo] = useState<string>('');
   const [transDate, setTransDate] = useState<string>(minDateString);
   const [contractNo, setContractNo] = useState<string>('');
+  const [selectedCompanyContractIds, setSelectedCompanyContractIds] = useState<string[]>([]);
   const [selectedWeavingGroup, setSelectedWeavingGroup] = useState<string>('');
   const [selectedSubContractId, setSelectedSubContractId] = useState<string>('');
   const [selectedReturnAllocationKey, setSelectedReturnAllocationKey] = useState('');
@@ -235,7 +244,15 @@ export default function InventoryManager({
   const selectedSubContract = subContracts.find((contract: any) =>
     String(contract.id) === selectedSubContractId
   );
-  const getReceiptContractQuantity = useCallback((log: StockTransaction, contract?: any) => {
+  const getReceiptContractQuantity = useCallback((log: ReceiptQuantitySource, contract?: any) => {
+    const contractAllocation = contract && Array.isArray(log.contractAllocations)
+      ? log.contractAllocations.find(allocation =>
+        String(allocation.contractId) === String(contract.id)
+      )
+      : undefined;
+    if (contractAllocation && Number.isFinite(Number(contractAllocation.quantity))) {
+      return Number(contractAllocation.quantity);
+    }
     const quantity = Number(log.quantity) || 0;
     const pieces = Object.values(log.sizeQuantities || {})
       .reduce<number>((sum, value) => sum + (Number(value) || 0), 0);
@@ -330,9 +347,17 @@ export default function InventoryManager({
     if (linkedSubContract) return false;
 
     const linkedCompanyContract = parentContracts.some((contract: any) =>
-      contractNoKey &&
-      String(contract.contractNo || '').trim().toLocaleLowerCase('vi') === contractNoKey &&
-      String(contract.productCode || '').trim().toLocaleLowerCase('vi') === productCodeKey
+      (
+        (item.contractId !== undefined && String(item.contractId) === String(contract.id)) ||
+        (Array.isArray(item.contractIds) && item.contractIds.some((id: number | string) =>
+          String(id) === String(contract.id)
+        )) ||
+        (
+          contractNoKey &&
+          String(contract.contractNo || '').trim().toLocaleLowerCase('vi') === contractNoKey &&
+          String(contract.productCode || '').trim().toLocaleLowerCase('vi') === productCodeKey
+        )
+      )
     );
     if (linkedCompanyContract) return true;
 
@@ -352,6 +377,15 @@ export default function InventoryManager({
     return masterLogs
       .filter((log: any) => {
         if (!isCompanyFrameReceipt(log)) return false;
+        if (Array.isArray(log.contractAllocations)) {
+          return log.contractAllocations.some((allocation: CompanyContractReceiptAllocation) =>
+            String(allocation.contractId) === String(contract.id) &&
+            Number(allocation.quantity) > 0
+          );
+        }
+        if (log.contractId !== undefined && String(log.contractId) === String(contract.id)) return true;
+        if (Array.isArray(log.contractIds) && log.contractIds.length === 1 &&
+          String(log.contractIds[0]) === String(contract.id)) return true;
         const logContractNo = String(log.contractNo || '').trim().toLowerCase();
         if (logContractNo) return logContractNo === contractNoKey;
         const matchingContracts = parentContracts.filter(
@@ -365,6 +399,18 @@ export default function InventoryManager({
         String(a.slipNo || '').localeCompare(String(b.slipNo || ''))
       );
   };
+  const selectedCompanyContracts = selectedCompanyContractIds
+    .map(contractId => parentContracts.find((contract: any) => String(contract.id) === contractId))
+    .filter((contract: any): contract is NonNullable<typeof contract> => Boolean(contract));
+  const getCompanyContractReceivedQuantity = (contract: any, excludedReceiptId: string | null = editingId) =>
+    getContractFrameLogs(contract)
+      .filter((log: StockTransaction) =>
+        excludedReceiptId === null || String(log.id) !== String(excludedReceiptId)
+      )
+      .reduce(
+        (sum: number, log: StockTransaction) => sum + getReceiptContractQuantity(log, contract),
+        0
+      );
 
   // TÌM HỢP ĐỒNG ĐỂ TÍNH SỐ LƯỢNG CÒN LẠI
   const matchedContract = transType === 'NK_KHUNG' && !isSupplementalFrameReceipt
@@ -375,6 +421,11 @@ export default function InventoryManager({
     (!contractNo && String(c.productCode || '').trim().toLowerCase() === selectedProductCode.trim().toLowerCase())
     )
     : undefined;
+  const companyContractsForReceipt = selectedCompanyContracts.length > 0
+    ? selectedCompanyContracts
+    : transType === 'NK' && matchedContract
+      ? [matchedContract]
+      : [];
 
   const frameIssuedQuantity = selectedSubContract
     ? Math.max(
@@ -387,56 +438,71 @@ export default function InventoryManager({
     ? Number(selectedReturnAllocation?.allocation.quantity) || 0
     : transType === 'NK_KHUNG' && !isSupplementalFrameReceipt
     ? frameIssuedQuantity
-    : transType === 'NK' && matchedContract
-      ? Number(matchedContract.quantity || 0)
+    : transType === 'NK' && companyContractsForReceipt.length > 0
+      ? companyContractsForReceipt.reduce(
+        (sum: number, contract: any) => sum + (Number(contract.quantity) || 0),
+        0
+      )
       : 0;
 
-  const totalReceivedQty = (returnSlipReceiptMode
-    ? masterLogs.filter(log =>
-      String(log.sourceReturnSlipId || '') === String(selectedReturnAllocation?.slip.id || '') &&
-      String(log.sourceReturnLineId || '') === String(selectedReturnAllocation?.line.id || '') &&
-      String(log.sourceReturnContractId || '') === String(selectedReturnAllocation?.allocation.contractId || '') &&
-      String(log.id) !== String(editingId)
+  const totalReceivedQty = transType === 'NK' && companyContractsForReceipt.length > 0
+    ? companyContractsForReceipt.reduce(
+      (sum: number, contract: any) => sum + getCompanyContractReceivedQuantity(contract),
+      0
     )
-    : masterLogs
-    .filter((l: any) => {
-      const isRelevantReceipt = transType === 'NK' ? isCompanyFrameReceipt(l) :
-        transType === 'NK_KHUNG' && !isCompanyFrameReceipt(l) &&
-          (String(l.slipNo || '').toUpperCase().startsWith('KS') || l.type === 'NK_KHUNG' || l.type === 'KS');
-      const matchCode = String(l.productCode || '').trim().toLowerCase() === selectedProductCode.trim().toLowerCase();
-      const matchContract = transType === 'NK_KHUNG' && !isSupplementalFrameReceipt && selectedSubContract
-        ? (
-          String(l.sourceContractId || '') === String(selectedSubContract.id) ||
-          (
-            !l.sourceContractId &&
-            String(l.contractNo || '').trim().toLowerCase() === String(selectedSubContract.contractNo || '').trim().toLowerCase()
-          )
+    : returnSlipReceiptMode
+      ? masterLogs
+        .filter(log =>
+          String(log.sourceReturnSlipId || '') === String(selectedReturnAllocation?.slip.id || '') &&
+          String(log.sourceReturnLineId || '') === String(selectedReturnAllocation?.line.id || '') &&
+          String(log.sourceReturnContractId || '') === String(selectedReturnAllocation?.allocation.contractId || '') &&
+          String(log.id) !== String(editingId)
         )
-        : contractNo ? String(l.contractNo || '').trim().toLowerCase() === contractNo.trim().toLowerCase() : true;
-      return isRelevantReceipt && matchCode && matchContract &&
-        (transType !== 'NK_KHUNG' || isSupplementalFrameReceipt ||
-          !selectedSubContract ||
-          String(l.sourceContractId || '') === String(selectedSubContract.id) ||
-          (
-            !l.sourceContractId &&
-            (
+        .reduce(
+          (sum: number, log: StockTransaction) =>
+            sum + getReceiptContractQuantity(log, selectedSubContract || matchedContract),
+          0
+        )
+      : masterLogs
+        .filter((log: StockTransaction) => {
+          const isRelevantReceipt = transType === 'NK'
+            ? isCompanyFrameReceipt(log)
+            : transType === 'NK_KHUNG' && !isCompanyFrameReceipt(log) &&
+              (String(log.slipNo || '').toUpperCase().startsWith('KS') || log.type === 'NK_KHUNG' || log.type === 'KS');
+          const matchCode = String(log.productCode || '').trim().toLowerCase() === selectedProductCode.trim().toLowerCase();
+          const matchContract = transType === 'NK_KHUNG' && !isSupplementalFrameReceipt && selectedSubContract
+            ? (
+              String(log.sourceContractId || '') === String(selectedSubContract.id) ||
               (
-                String(l.contractNo || '').trim().toLowerCase() === String(selectedSubContract.contractNo || '').trim().toLowerCase() &&
-                Boolean(l.contractNo)
-              ) ||
-              (
-                !l.contractNo &&
-                String(l.craftGroupLeader || '').trim().toLowerCase() === String(selectedSubContract.craftGroupLeader || '').trim().toLowerCase()
+                !log.sourceContractId &&
+                String(log.contractNo || '').trim().toLowerCase() === String(selectedSubContract.contractNo || '').trim().toLowerCase()
               )
             )
-          )) &&
-        String(l.id) !== String(editingId);
-    }))
-    .reduce((sum: number, l: StockTransaction) => sum + (
-      trackedFrameReceiptMode
-        ? getReceiptContractQuantity(l, selectedSubContract || matchedContract)
-        : Number(l.quantity) || 0
-    ), 0);
+            : contractNo ? String(log.contractNo || '').trim().toLowerCase() === contractNo.trim().toLowerCase() : true;
+          return isRelevantReceipt && matchCode && matchContract &&
+            (transType !== 'NK_KHUNG' || isSupplementalFrameReceipt ||
+              !selectedSubContract ||
+              String(log.sourceContractId || '') === String(selectedSubContract.id) ||
+              (
+                !log.sourceContractId &&
+                (
+                  (
+                    String(log.contractNo || '').trim().toLowerCase() === String(selectedSubContract.contractNo || '').trim().toLowerCase() &&
+                    Boolean(log.contractNo)
+                  ) ||
+                  (
+                    !log.contractNo &&
+                    String(log.craftGroupLeader || '').trim().toLowerCase() === String(selectedSubContract.craftGroupLeader || '').trim().toLowerCase()
+                  )
+                )
+              )) &&
+            String(log.id) !== String(editingId);
+        })
+        .reduce((sum: number, log: StockTransaction) => sum + (
+          trackedFrameReceiptMode
+            ? getReceiptContractQuantity(log, selectedSubContract || matchedContract)
+            : Number(log.quantity) || 0
+        ), 0);
 
   const remainingQty = totalContractQty > 0 ? Math.max(0, totalContractQty - totalReceivedQty) : 0;
   const enteredSizeQuantity = Object.values(sizeQuantities)
@@ -452,9 +518,24 @@ export default function InventoryManager({
   const isFrameReceiptOverLimit = trackedFrameReceiptMode &&
     (Boolean(selectedSubContract) || returnSlipReceiptMode) &&
     currentReturnQuantity > remainingQty + (returnSlipReceiptMode ? 1e-8 : 0);
+  const companyReceiptInputUnit = !isSetProduct
+    ? String(companyContractsForReceipt[0]?.unit || 'Cái')
+    : unitOption === 'BO'
+      ? 'Bộ'
+      : unitOption === 'CAI'
+        ? 'Cái (Từng Size)'
+        : `Bộ (${Number(quantity) || 0} bộ) + [Từng Size]`;
+  const currentCompanyReceiptQuantity = getReceiptContractQuantity({
+    quantity: Number(quantity) || 0,
+    productCode: selectedProductCode,
+    unit: companyReceiptInputUnit,
+    sizeQuantities: Object.fromEntries(
+      Object.entries(sizeQuantities).map(([size, value]) => [size, Number(value) || 0])
+    )
+  }, companyContractsForReceipt[0] || matchedContract);
   const isCompanyReceiptOverLimit = transType === 'NK' &&
     totalContractQty > 0 &&
-    currentReturnQuantity > remainingQty;
+    currentCompanyReceiptQuantity > remainingQty;
 
   useEffect(() => {
     if (initialFrameReceiptContractId === undefined || initialFrameReceiptContractId === null) return;
@@ -483,6 +564,7 @@ export default function InventoryManager({
     setTransType('NK');
     setTransDate(getTodayISO());
     setContractNo(String(contract.contractNo || ''));
+    setSelectedCompanyContractIds([String(contract.id)]);
     setSelectedWeavingGroup('');
     setWeavingGroupQuery('');
     setSelectedSubContractId('');
@@ -570,7 +652,12 @@ export default function InventoryManager({
 
   const handleProductSelect = (code: string) => {
     setSelectedProductCode(code);
-    if (!code.trim()) return;
+    if (!code.trim()) {
+      setSelectedCompanyContractIds([]);
+      setContractNo('');
+      setProductName('');
+      return;
+    }
 
     const matchingContracts = parentContracts.filter((contract: any) =>
       String(contract.productCode || '').trim().toLowerCase() === code.trim().toLowerCase()
@@ -588,10 +675,14 @@ export default function InventoryManager({
     if (matched) {
       setProductName(matched.productName || '');
       setContractNo(matched.contractNo || '');
+      setSelectedCompanyContractIds([String(matched.id)]);
       if (matched.companyName && matched.companyName !== 'Nội bộ Tổ Đan') {
         setPartnerName(matched.companyName);
       }
     } else {
+      setSelectedCompanyContractIds([]);
+      setContractNo('');
+      setProductName('');
       const confirmJump = window.confirm(
         `⚠️ Mã hàng [${code}] chưa có trong danh sách Hợp Đồng CTY!\n\n` +
         `Bạn có muốn chuyển sang giao diện "Tạo HĐ CTY" để tạo hợp đồng trước không?`
@@ -607,12 +698,25 @@ export default function InventoryManager({
     }
   };
 
+  const handleCompanyContractToggle = (contractId: string, checked: boolean) => {
+    const nextIds = checked
+      ? [...selectedCompanyContractIds, contractId]
+      : selectedCompanyContractIds.filter(id => id !== contractId);
+    setSelectedCompanyContractIds(nextIds);
+    const primaryContract = parentContracts.find((contract: any) =>
+      String(contract.id) === nextIds[0]
+    );
+    setContractNo(String(primaryContract?.contractNo || ''));
+    setPartnerName(String(primaryContract?.companyName || primaryContract?.company || ''));
+  };
+
   const handleReset = () => {
     clearDraft();
     setEditingId(null);
     setIsSupplementalFrameReceipt(false);
     setSelectedReturnAllocationKey('');
     setSelectedProductCode('');
+    setSelectedCompanyContractIds([]);
     setProductName('');
     setContractNo('');
     setSelectedWeavingGroup('');
@@ -652,6 +756,22 @@ export default function InventoryManager({
     setSlipNo(item.slipNo);
     setTransDate(item.date);
     setContractNo(item.contractNo || '');
+    const savedCompanyContractIds = Array.isArray(item.contractIds) && item.contractIds.length > 0
+      ? item.contractIds
+      : item.contractId !== undefined
+        ? [item.contractId]
+        : Array.isArray(item.contractAllocations)
+          ? item.contractAllocations.map(allocation => allocation.contractId)
+          : (() => {
+            const legacyContract = parentContracts.find((contract: any) =>
+              String(contract.contractNo || '').trim().toLowerCase() ===
+                String(item.contractNo || '').trim().toLowerCase() &&
+              String(contract.productCode || '').trim().toLowerCase() ===
+                String(item.productCode || '').trim().toLowerCase()
+            );
+            return legacyContract ? [legacyContract.id] : [];
+          })();
+    setSelectedCompanyContractIds(savedCompanyContractIds.map(String));
     setSelectedProductCode(item.productCode || '');
     setProductName(item.productName || '');
     setQuantity(String(item.quantity || 1));
@@ -698,6 +818,15 @@ const handleSaveTransaction = (e: React.FormEvent) => {
       alert('Vui lòng chọn hoặc nhập Mã Hàng!');
       return;
     }
+    const companyContractsForCode = parentContracts.filter((contract: any) =>
+      String(contract.productCode || '').trim().toLocaleLowerCase('vi') ===
+        selectedProductCode.trim().toLocaleLowerCase('vi')
+    );
+    if (transType === 'NK' && companyContractsForCode.length > 0 &&
+      companyContractsForReceipt.length === 0) {
+      alert('Vui lòng tích chọn ít nhất một HĐ CTY để phân bổ phiếu nhập khung.');
+      return;
+    }
     if (transType === 'NK_KHUNG' && !isSupplementalFrameReceipt && !returnSlipReceiptMode && !selectedSubContract) {
       alert('Vui lòng chọn Tên Tổ Đan và hợp đồng/mã hàng tương ứng trước khi nhập khung.');
       return;
@@ -714,7 +843,9 @@ const handleSaveTransaction = (e: React.FormEvent) => {
     }
 
     let totalQtyNum = Number(quantity) || 0;
-    let finalUnit = 'Cái';
+    let finalUnit = transType === 'NK'
+      ? String(companyContractsForReceipt[0]?.unit || 'Cái')
+      : 'Cái';
     const detailParts: string[] = [];
 
     if (isSetProduct) {
@@ -773,10 +904,10 @@ const handleSaveTransaction = (e: React.FormEvent) => {
       }];
     });
 
-    // Chặn số lượng nhập vượt quá số khung đã phát trong hợp đồng tương ứng.
+    // Giữ giới hạn nhận khung theo HĐ Tổ Đan; phiếu từ công ty chỉ cảnh báo khi vượt phần còn nhận.
     const quantityToValidate = trackedFrameReceiptMode ? currentReturnQuantity : totalQtyNum;
     const allowedMax = remainingQty;
-    if ((transType === 'NK' || transType === 'NK_KHUNG') &&
+    if (transType === 'NK_KHUNG' &&
       totalContractQty > 0 && quantityToValidate > allowedMax) {
       alert(
         `❌ KHÔNG THỂ LƯU PHIẾU!\n\n` +
@@ -789,6 +920,51 @@ const handleSaveTransaction = (e: React.FormEvent) => {
     }
 
     const finalSlipNo = slipNo || generateSlipNo(transType, partnerName);
+    const companyContractsForPayload = transType === 'NK'
+      ? companyContractsForReceipt
+      : [];
+    const companyContractIdsForPayload = companyContractsForPayload.map((contract: any) => contract.id);
+    const companyReceiptQuantityInContractUnits = companyContractsForPayload.length > 0
+      ? getReceiptContractQuantity({
+        quantity: totalQtyNum,
+        productCode: selectedProductCode,
+        unit: finalUnit,
+        sizeQuantities: Object.fromEntries(
+          Object.entries(sizeQuantities).map(([size, value]) => [size, Number(value) || 0])
+        )
+      }, companyContractsForPayload[0])
+      : 0;
+    const companyContractAllocations: CompanyContractReceiptAllocation[] = [];
+    let remainingCompanyReceiptQuantity = companyReceiptQuantityInContractUnits;
+    companyContractsForPayload.forEach((contract: any) => {
+      if (remainingCompanyReceiptQuantity <= 0) return;
+      const alreadyReceived = getCompanyContractReceivedQuantity(contract);
+      const contractRemaining = Math.max(0, (Number(contract.quantity) || 0) - alreadyReceived);
+      const allocatedQuantity = Math.min(remainingCompanyReceiptQuantity, contractRemaining);
+      if (allocatedQuantity > 0) {
+        companyContractAllocations.push({
+          contractId: contract.id,
+          contractNo: String(contract.contractNo || ''),
+          quantity: allocatedQuantity
+        });
+        remainingCompanyReceiptQuantity -= allocatedQuantity;
+      }
+    });
+    if (remainingCompanyReceiptQuantity > 0 && companyContractsForPayload.length > 0) {
+      const lastContract = companyContractsForPayload[companyContractsForPayload.length - 1];
+      const lastAllocation = companyContractAllocations.find(allocation =>
+        String(allocation.contractId) === String(lastContract.id)
+      );
+      if (lastAllocation) {
+        lastAllocation.quantity += remainingCompanyReceiptQuantity;
+      } else {
+        companyContractAllocations.push({
+          contractId: lastContract.id,
+          contractNo: String(lastContract.contractNo || ''),
+          quantity: remainingCompanyReceiptQuantity
+        });
+      }
+    }
     submissionLock.current = true;
     setIsSubmitting(true);
 
@@ -798,6 +974,9 @@ const handleSaveTransaction = (e: React.FormEvent) => {
       slipNo: finalSlipNo,
       date: transDate,
       contractNo,
+      contractId: companyContractsForPayload[0]?.id,
+      contractIds: companyContractIdsForPayload.length > 0 ? companyContractIdsForPayload : undefined,
+      contractAllocations: companyContractAllocations.length > 0 ? companyContractAllocations : undefined,
       sourceContractId: transType === 'NK_KHUNG' && frameReceiptMode
         ? selectedSubContract?.id
         : undefined,
@@ -1021,7 +1200,9 @@ const handleSaveTransaction = (e: React.FormEvent) => {
     remainingQty: number;
     isComplete: boolean;
   }> = parentContracts.map((contract: any) => {
-    const receiptLogs = getContractFrameLogs(contract);
+    const receiptLogs = getContractFrameLogs(contract).filter((log: StockTransaction) =>
+      editingId === null || String(log.id) !== String(editingId)
+    );
     const receivedQty = receiptLogs.reduce(
       (sum: number, log: any) => sum + getReceiptContractQuantity(log, contract),
       0
@@ -1036,6 +1217,19 @@ const handleSaveTransaction = (e: React.FormEvent) => {
       isComplete: contractQty > 0 && receivedQty >= contractQty
     };
   });
+  const companyReceiptContractsForCode = selectedProductCode.trim()
+    ? frameContractProgress.filter(progress =>
+      String(progress.contract.productCode || '').trim().toLocaleLowerCase('vi') ===
+        selectedProductCode.trim().toLocaleLowerCase('vi')
+    )
+    : [];
+  const selectedCompanyReceiptProgress = companyReceiptContractsForCode.filter(progress =>
+    selectedCompanyContractIds.includes(String(progress.contract.id))
+  );
+  const selectedCompanyReceiptAvailable = selectedCompanyReceiptProgress.reduce(
+    (sum, progress) => sum + progress.remainingQty,
+    0
+  );
   const incompleteFrameContracts = frameContractProgress.filter(progress => progress.remainingQty > 0);
   const companyProductCodes = Array.from(new Set(
     incompleteFrameContracts
@@ -1053,6 +1247,7 @@ const handleSaveTransaction = (e: React.FormEvent) => {
     setTransType('NK');
     setTransDate(getTodayISO());
     setContractNo(String(contract.contractNo || ''));
+    setSelectedCompanyContractIds([String(contract.id)]);
     setSelectedProductCode(String(contract.productCode || ''));
     setProductName(String(contract.productName || ''));
     setPartnerName(String(contract.companyName || contract.company || contract.partner || ''));
@@ -1175,9 +1370,15 @@ const handleSaveTransaction = (e: React.FormEvent) => {
               <select
                 value={transType}
                 onChange={e => {
-                  setTransType(e.target.value as any);
+                  const nextType = e.target.value as 'NK' | 'NK_KHUNG';
+                  setTransType(nextType);
                   setSelectedReturnAllocationKey('');
                   setIsSupplementalFrameReceipt(false);
+                  if (nextType === 'NK' && selectedProductCode) {
+                    handleProductSelect(selectedProductCode);
+                  } else {
+                    setSelectedCompanyContractIds([]);
+                  }
                 }}
                 disabled={isSupplementalFrameReceipt}
                 style={{ width: '100%', padding: '9px', borderRadius: '6px', border: '2px solid #0284c7', fontWeight: 'bold', fontSize: '13px', backgroundColor: '#fff', boxSizing: 'border-box' }}
@@ -1295,7 +1496,8 @@ const handleSaveTransaction = (e: React.FormEvent) => {
               <label style={{ display: 'block', fontSize: '13px', fontWeight: 'bold', marginBottom: '6px' }}>{frameReceiptMode ? 'Số Hợp Đồng Đan:' : 'Mã Hợp Đồng CTY:'}</label>
               <input
                 type="text"
-                readOnly={frameReceiptMode || returnSlipReceiptMode || isSupplementalFrameReceipt}
+                readOnly={frameReceiptMode || returnSlipReceiptMode || isSupplementalFrameReceipt ||
+                  (transType === 'NK' && companyContractsForReceipt.length > 0)}
                 placeholder={frameReceiptMode ? 'Tự động theo Tổ Đan và Mã Hàng' : 'VD: HĐ-03-ARTEX-26'}
                 value={contractNo}
                 onChange={e => setContractNo(e.target.value)}
@@ -1369,6 +1571,42 @@ const handleSaveTransaction = (e: React.FormEvent) => {
               />
             </div>
 
+            {transType === 'NK' && companyReceiptContractsForCode.length > 0 && (
+              <div style={{ gridColumn: '1 / -1', padding: '12px', border: '1px solid #93c5fd', borderRadius: '8px', backgroundColor: '#eff6ff' }}>
+                <strong style={{ display: 'block', marginBottom: '8px', color: '#1e40af', fontSize: '13px' }}>
+                  Chọn HĐ CTY phân bổ nhận khung theo thứ tự tích:
+                </strong>
+                <div style={{ display: 'grid', gap: '6px' }}>
+                  {companyReceiptContractsForCode.map(({ contract, receivedQty, contractQty, remainingQty }) => {
+                    const id = String(contract.id);
+                    const unit = String(contract.unit || (getMaxSizesFromCode(String(contract.productCode || '')) > 1 ? 'Bộ' : 'Cái'));
+                    return (
+                      <label key={id} style={{ display: 'flex', alignItems: 'flex-start', gap: '9px', padding: '8px 10px', borderRadius: '6px', backgroundColor: selectedCompanyContractIds.includes(id) ? '#dbeafe' : '#fff', cursor: 'pointer' }}>
+                        <input
+                          type="checkbox"
+                          checked={selectedCompanyContractIds.includes(id)}
+                          onChange={event => handleCompanyContractToggle(id, event.target.checked)}
+                          aria-label={`Phân bổ phiếu nhập vào HĐ CTY ${contract.contractNo}`}
+                          style={{ marginTop: '3px', accentColor: '#2563eb' }}
+                        />
+                        <span style={{ display: 'grid', gap: '3px', minWidth: 0 }}>
+                          <strong style={{ color: '#1e293b', fontSize: '12px' }}>
+                            {contract.contractNo || `HĐ ${id}`} · {contract.companyName || contract.company || 'Công ty'}
+                          </strong>
+                          <small style={{ color: '#475569', fontSize: '11px' }}>
+                            Tổng HĐ: {contractQty.toLocaleString('vi-VN')} {unit} · Đã nhận: {receivedQty.toLocaleString('vi-VN')} {unit} · Chưa nhận: {remainingQty.toLocaleString('vi-VN')} {unit}
+                          </small>
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+                <small style={{ display: 'block', marginTop: '8px', color: '#1d4ed8', fontWeight: 700 }}>
+                  Tổng khả dụng của các HĐ đã chọn: {selectedCompanyReceiptAvailable.toLocaleString('vi-VN')} {companyReceiptContractsForCode[0]?.contract.unit || (getMaxSizesFromCode(selectedProductCode) > 1 ? 'Bộ' : 'Cái')}
+                </small>
+              </div>
+            )}
+
             <div>
               <label style={{ display: 'block', fontSize: '13px', fontWeight: 'bold', marginBottom: '6px' }}>{frameReceiptMode ? 'Tổ Đan:' : 'Cty Đối Tác / Tổ Đan:'}</label>
               <input
@@ -1411,8 +1649,13 @@ const handleSaveTransaction = (e: React.FormEvent) => {
                   <span>Đã nhận: <b>{totalReceivedQty}</b></span>
                 </div>
                 <div style={{ fontSize: '12px', fontWeight: 'bold', color: '#dc2626', marginTop: '4px' }}>
-                  Chưa nhận: <b>{remainingQty}</b> bộ
+                  Chưa nhận: <b>{remainingQty}</b> {companyReceiptContractsForCode[0]?.contract.unit || (getMaxSizesFromCode(selectedProductCode) > 1 ? 'Bộ' : 'Cái')}
                 </div>
+                {isCompanyReceiptOverLimit && (
+                  <div role="status" style={{ marginTop: '7px', color: '#b45309', fontSize: '12px', fontWeight: 700 }}>
+                    Số lượng nhận vượt tổng phần chưa nhận của các HĐ đã chọn; phiếu vẫn được lưu và phần vượt sẽ ghi vào HĐ cuối theo thứ tự tích.
+                  </div>
+                )}
               </div>
             )}
 
@@ -1427,14 +1670,14 @@ const handleSaveTransaction = (e: React.FormEvent) => {
                 required={!(trackedFrameReceiptMode && unitOption === 'CA_HAI')}
                 min={trackedFrameReceiptMode && unitOption === 'CA_HAI' ? '0' : '1'}
                 step={trackedFrameReceiptMode ? 'any' : undefined}
-                max={totalContractQty > 0
+                max={transType !== 'NK' && totalContractQty > 0
                   ? Math.max(0, remainingQty - (trackedFrameReceiptMode && unitOption === 'CA_HAI' ? enteredSizeQuantity / maxAllowedSizes : 0))
                   : undefined}
                 inputMode="numeric"
                 pattern="[0-9]*"
                 value={quantity}
                 onChange={e => setQuantity(e.target.value)}
-                style={{ width: '100%', padding: '9px', borderRadius: '6px', border: `1px solid ${isFrameReceiptOverLimit ? '#dc2626' : '#cbd5e1'}`, fontWeight: 'bold', fontSize: '14px', boxSizing: 'border-box' }}
+                style={{ width: '100%', padding: '9px', borderRadius: '6px', border: `1px solid ${isFrameReceiptOverLimit || isCompanyReceiptOverLimit ? '#dc2626' : '#cbd5e1'}`, fontWeight: 'bold', fontSize: '14px', boxSizing: 'border-box' }}
               />
             </div>}
           </div>
@@ -1640,7 +1883,7 @@ const handleSaveTransaction = (e: React.FormEvent) => {
           </div>
 
           <div style={{ display: 'flex', gap: '10px' }}>
-            <button type="submit" disabled={isSubmitting || isFrameReceiptOverLimit || isCompanyReceiptOverLimit} style={{ padding: '10px 24px', backgroundColor: isSubmitting || isFrameReceiptOverLimit || isCompanyReceiptOverLimit ? '#94a3b8' : editingId ? '#d97706' : '#0284c7', color: '#fff', fontWeight: 'bold', borderRadius: '6px', border: 'none', cursor: isSubmitting || isFrameReceiptOverLimit || isCompanyReceiptOverLimit ? 'not-allowed' : 'pointer', fontSize: '13px' }}>
+            <button type="submit" disabled={isSubmitting || isFrameReceiptOverLimit} style={{ padding: '10px 24px', backgroundColor: isSubmitting || isFrameReceiptOverLimit ? '#94a3b8' : editingId ? '#d97706' : '#0284c7', color: '#fff', fontWeight: 'bold', borderRadius: '6px', border: 'none', cursor: isSubmitting || isFrameReceiptOverLimit ? 'not-allowed' : 'pointer', fontSize: '13px' }}>
               {isSubmitting ? '⏳ Đang lưu...' : editingId ? '💾 Lưu Cập Nhật Phiếu' : transType === 'NK_KHUNG' ? '💾 Lưu Phiếu' : '💾 Lưu Phiếu Kho'}
             </button>
             <button type="button" onClick={handleReset} style={{ padding: '10px 20px', backgroundColor: '#64748b', color: '#fff', fontWeight: 'bold', borderRadius: '6px', border: 'none', cursor: 'pointer', fontSize: '13px' }}>
@@ -1864,13 +2107,18 @@ const handleSaveTransaction = (e: React.FormEvent) => {
                     <tr><td className="whitespace-nowrap" colSpan={7} style={{ padding: '18px', textAlign: 'center', color: '#64748b' }}>Chưa có đợt nhập khung nào được ghi nhận.</td></tr>
                   ) : getContractFrameLogs(historyContract).map((log: any, index: number) => {
                     const proofImage = log.image || log.imageProof;
+                    const allocation = Array.isArray(log.contractAllocations)
+                      ? log.contractAllocations.find((item: CompanyContractReceiptAllocation) =>
+                        String(item.contractId) === String(historyContract.id)
+                      )
+                      : undefined;
                     return (
                       <tr key={log.id || log.slipNo || index} style={{ borderTop: '1px solid #e2e8f0' }}>
                         <td className="whitespace-nowrap" style={{ padding: '9px', fontWeight: 'bold' }}>Lần {index + 1}</td>
                         <td className="whitespace-nowrap" style={{ padding: '9px' }}>{formatDateVN(log.date)}</td>
                         <td className="whitespace-nowrap" style={{ padding: '9px', color: '#7c3aed', fontWeight: 'bold' }}>{log.productCode || historyContract.productCode}</td>
-                        <td className="whitespace-nowrap" style={{ padding: '9px', color: '#1e40af', fontWeight: 'bold' }}>{log.contractNo || historyContract.contractNo || '—'}</td>
-                        <td className="whitespace-nowrap" style={{ padding: '9px', textAlign: 'right', fontWeight: 'bold' }}>{Number(log.quantity || 0).toLocaleString()} {log.unit || 'bộ'}</td>
+                        <td className="whitespace-nowrap" style={{ padding: '9px', color: '#1e40af', fontWeight: 'bold' }}>{allocation?.contractNo || log.contractNo || historyContract.contractNo || '—'}</td>
+                        <td className="whitespace-nowrap" style={{ padding: '9px', textAlign: 'right', fontWeight: 'bold' }}>{getReceiptContractQuantity(log, historyContract).toLocaleString()} {historyContract.unit || log.unit || 'bộ'}</td>
                         <td className="whitespace-nowrap" style={{ padding: '9px', color: '#475569' }}>{log.note || '—'}</td>
                         <td className="whitespace-nowrap" style={{ padding: '9px' }}>
                           {proofImage ? (

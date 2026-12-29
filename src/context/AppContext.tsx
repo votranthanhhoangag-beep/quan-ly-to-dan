@@ -62,12 +62,21 @@ export interface VehicleCategoryItem {
   }>;
 }
 
+export interface CompanyContractReceiptAllocation {
+  contractId: number | string;
+  contractNo: string;
+  quantity: number;
+}
+
 export interface SlipItem {
   id: number | string;
   type: 'NHAP' | 'XUAT' | 'NK' | 'NK_KHUNG' | string;
   slipNo: string;
   date: string;
   contractNo: string;
+  contractId?: number | string;
+  contractIds?: Array<number | string>;
+  contractAllocations?: CompanyContractReceiptAllocation[];
   sourceContractId?: number | string;
   sourceReturnSlipId?: number | string;
   sourceReturnLineId?: string;
