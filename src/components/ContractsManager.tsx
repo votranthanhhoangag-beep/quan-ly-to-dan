@@ -2416,7 +2416,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
   const openSettlementDialog = (contract: ContractItem) => {
     const savedSettlement = contract.completionSettlement;
     setSettlementContract(contract);
-    setSettlementAmount(savedSettlement ? String(savedSettlement.settlementAmount) : '');
+    setSettlementAmount(String(savedSettlement?.settlementAmount ?? '').replace(/\D/g, ''));
     setSettlementDate(savedSettlement?.settledAt || minDateString);
     setSettlementNote(savedSettlement?.note || '');
   };
@@ -5912,11 +5912,11 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                 <label style={{ display: 'grid', gap: '5px', color: '#334155', fontSize: '13px', fontWeight: 700 }}>
                   Số tiền thanh lý hợp đồng từ Cty
                   <input
-                    type="number"
-                    min="0"
-                    step="1"
-                    value={settlementAmount}
-                    onChange={event => setSettlementAmount(event.target.value)}
+                    type="text"
+                    inputMode="numeric"
+                    value={settlementAmount.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}
+                    onChange={event => setSettlementAmount(event.target.value.replace(/\D/g, ''))}
+                    onBlur={event => setSettlementAmount(event.currentTarget.value.replace(/\D/g, ''))}
                     disabled={Boolean(settlementContract.completionSettlement) || isSettlementSaving}
                     style={{ width: '100%', boxSizing: 'border-box', padding: '9px', border: '1px solid #cbd5e1', borderRadius: '6px' }}
                   />

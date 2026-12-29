@@ -2425,7 +2425,6 @@ export default function DashboardView({
                         >
                           {contract.contractNo || '—'}
                         </button>
-                        <div style={{ color: '#64748b', fontSize: '12px' }}>{contract.companyName || contract.company || contract.partner || '—'}</div>
                       </td>
                       <td className="whitespace-nowrap" style={{ padding: '9px 10px' }}>
                         <button
