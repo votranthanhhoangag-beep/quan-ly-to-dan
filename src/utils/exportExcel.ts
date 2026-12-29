@@ -4,6 +4,7 @@ interface ExcelExportOptions {
   table: HTMLTableElement;
   filters?: Readonly<Record<string, string | undefined>>;
   rows?: ReadonlyArray<ReadonlyArray<string | number>>;
+  additionalRows?: ReadonlyArray<ReadonlyArray<string | number>>;
 }
 
 interface ExcelRowsExportOptions {
@@ -128,7 +129,8 @@ export const exportTableToExcel = async ({
   sheetName,
   table,
   filters = {},
-  rows: dataRows
+  rows: dataRows,
+  additionalRows = []
 }: ExcelExportOptions) => {
   try {
     const XLSX = normalizeXlsxModule(await import('xlsx-js-style'));
@@ -200,6 +202,14 @@ export const exportTableToExcel = async ({
       });
       if (headerRows.size === 0 && rows.length > 0) headerRows.add(0);
     }
+
+    additionalRows.forEach(row => {
+      const rowIndex = values.length;
+      values[rowIndex] = row.map(value => normalizeExportText(String(value)));
+      alignments[rowIndex] = row.map((_, columnIndex) =>
+        columnIndex === row.length - 1 ? 'right' : 'left'
+      );
+    });
 
     const columnCount = Math.max(0, ...values.map(row => row.length));
     const normalizedValues = values.map(row =>

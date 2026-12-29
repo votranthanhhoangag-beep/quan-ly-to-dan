@@ -6,6 +6,7 @@ type ExcelExportTableProps = TableHTMLAttributes<HTMLTableElement> & {
   exportSheetName?: string;
   exportFilters?: Readonly<Record<string, string | undefined>>;
   exportRows?: ReadonlyArray<ReadonlyArray<string | number>>;
+  exportAdditionalRows?: ReadonlyArray<ReadonlyArray<string | number>>;
   showExportButton?: boolean;
   toolbarContent?: ReactNode;
 };
@@ -36,6 +37,7 @@ const ExcelExportTable = forwardRef<HTMLTableElement, ExcelExportTableProps>(
     exportSheetName,
     exportFilters,
     exportRows,
+    exportAdditionalRows,
     showExportButton = true,
     toolbarContent,
     children,
@@ -66,7 +68,8 @@ const ExcelExportTable = forwardRef<HTMLTableElement, ExcelExportTableProps>(
         sheetName: exportSheetName || title,
         table,
         filters: exportFilters,
-        rows: exportRows
+        rows: exportRows,
+        additionalRows: exportAdditionalRows
       });
     };
 

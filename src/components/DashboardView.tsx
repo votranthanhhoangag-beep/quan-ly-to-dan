@@ -2371,6 +2371,17 @@ export default function DashboardView({
                 Tim_kiem: revenueProductSearch.trim() || 'Tat_ca',
                 Thang: revenueMonth ? `${revenueMonth.slice(5, 7)}-${revenueMonth.slice(0, 4)}` : 'Tat_ca_thang'
               }}
+              exportAdditionalRows={[[
+                'CP tổ đan dự kiến (80%):',
+                '',
+                '',
+                '',
+                '',
+                '',
+                '',
+                '',
+                formatCurrency(filteredRevenueTotals.estimatedKnittingCost80)
+              ]]}
               style={{ borderCollapse: 'collapse' }}
               className="min-w-[950px] divide-y divide-gray-200 text-sm"
             >
@@ -2483,10 +2494,6 @@ export default function DashboardView({
                   </td>
                   <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right', color: '#166534', fontSize: '15px' }}>{formatCurrency(filteredRevenueTotals.realizedRevenue)}</td>
                   <td className="whitespace-nowrap" style={{ padding: '10px' }}>—</td>
-                </tr>
-                <tr style={{ backgroundColor: '#f8fafc', fontWeight: 700, borderTop: '1px solid #e2e8f0' }}>
-                  <td colSpan={7} className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right', color: '#92400e' }}>CP tổ đan dự kiến (80%):</td>
-                  <td colSpan={2} className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right', color: '#92400e' }}>{formatCurrency(filteredRevenueTotals.estimatedKnittingCost80)}</td>
                 </tr>
               </tfoot>
             </ExcelExportTable>
