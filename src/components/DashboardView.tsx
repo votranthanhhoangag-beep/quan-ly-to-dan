@@ -972,12 +972,17 @@ export default function DashboardView({
       .filter(Boolean)
   )).sort((first, second) => second.localeCompare(first)), [unsettledRevenueContracts]);
   const filteredUnsettledRevenueContracts = useMemo(() => {
-    const search = normalizeFilterText(revenueProductSearch);
+    const search = normalizeProductNameSearch(revenueProductSearch);
     return unsettledRevenueContracts.filter(({ contract }) => {
-      const matchesProduct = !search ||
-        normalizeFilterText(contract.productCode).includes(search) ||
-        matchesProductNameSearch(contract.productName, revenueProductSearch);
-      return matchesProduct && matchesMonthFilter(contract.dueDate, revenueMonth);
+      const matchesSearch = !search || [
+        contract.productCode,
+        contract.productName,
+        contract.contractNo,
+        contract.companyName,
+        contract.company,
+        contract.partner
+      ].some(value => normalizeProductNameSearch(value).includes(search));
+      return matchesSearch && matchesMonthFilter(contract.dueDate, revenueMonth);
     });
   }, [unsettledRevenueContracts, revenueProductSearch, revenueMonth]);
   const filteredRevenueTotals = useMemo(() => {
@@ -2326,13 +2331,13 @@ export default function DashboardView({
           </h4>
           <div style={{ display: 'flex', alignItems: 'end', flexWrap: 'wrap', gap: '10px', margin: '8px 0' }}>
             <label style={{ display: 'grid', gap: '4px', flex: '1 1 210px', minWidth: '180px' }}>
-              <span style={{ color: '#475569', fontSize: '12px', fontWeight: 700 }}>Tìm mã hàng / tên hàng</span>
+              <span style={{ color: '#475569', fontSize: '12px', fontWeight: 700 }}>Tìm mã hàng / số hợp đồng</span>
               <input
                 type="search"
                 value={revenueProductSearch}
                 onChange={event => setRevenueProductSearch(event.target.value)}
-                placeholder="Nhập mã SD... hoặc tên hàng"
-                aria-label="Tìm mã hàng hoặc tên hàng trong bảng doanh thu"
+                placeholder="Nhập mã SD..., tên hàng hoặc số HĐ..."
+                aria-label="Tìm mã hàng, tên hàng, số hợp đồng hoặc đối tác trong bảng doanh thu"
                 style={{ width: '100%', minHeight: '38px', boxSizing: 'border-box', padding: '8px 10px', border: '1px solid #cbd5e1', borderRadius: '6px' }}
               />
             </label>
@@ -2354,13 +2359,13 @@ export default function DashboardView({
               <span><strong>{formatNumber(filteredRevenueTotals.productCodeCount)}</strong> mã hàng · <strong>{formatNumber(filteredRevenueTotals.contractCount)}</strong> HĐ</span>
               <span>Trị giá HĐ: <strong>{formatCurrency(filteredRevenueTotals.contractValue)}</strong></span>
               <span>Tiền cọc: <strong>{formatCurrency(filteredRevenueTotals.receivedDeposits)}</strong></span>
-              <span>Doanh thu thực tế (Đạt): <strong>{formatCurrency(filteredRevenueTotals.realizedRevenue)}</strong></span>
+              <span>Trị giá hàng Đạt: <strong>{formatCurrency(filteredRevenueTotals.realizedRevenue)}</strong></span>
             </div>
           </div>
           <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-2 shadow-sm rounded-lg border border-gray-100 erp-table-scroll" style={{ overflowX: 'auto' }}>
             <ExcelExportTable
               exportFilters={{
-                Ma_hang: revenueProductSearch.trim() || 'Tat_ca_ma_hang',
+                Tim_kiem: revenueProductSearch.trim() || 'Tat_ca',
                 Thang: revenueMonth ? `${revenueMonth.slice(5, 7)}-${revenueMonth.slice(0, 4)}` : 'Tat_ca_thang'
               }}
               style={{ borderCollapse: 'collapse' }}
@@ -2368,8 +2373,8 @@ export default function DashboardView({
             >
               <thead>
                 <tr style={{ backgroundColor: '#f8fafc' }}>
-                  {['Hợp Đồng / Đối Tác', 'Mã Hàng / Tên Hàng', 'Khung Nhận HĐ Cty', 'Tổng HĐ (Dự kiến)', 'Tiền Cọc', 'Đơn Giá HĐ', 'Tổng Xuất Cty (Đạt / Loại)', 'Doanh Thu Thực Tế (Đạt)', 'Tiến Độ Giao Hàng Thành Phẩm Đan'].map(header => (
-                    <th key={header} className="whitespace-nowrap" style={{ padding: '9px 10px', color: '#475569', textAlign: header.includes('Giá') || header.includes('Tổng HĐ') || header.includes('Tiền Cọc') || header.includes('Xuất Cty') || header.includes('Doanh Thu') || header.includes('Khung') ? 'right' : 'left', fontSize: '12px' }}>
+                  {['Hợp Đồng / Đối Tác', 'Mã Hàng / Tên Hàng', 'Khung Nhận HĐ Cty', 'Tổng HĐ (Dự kiến)', 'Tiền Cọc', 'Đơn Giá HĐ', 'Tổng Xuất Cty (Đạt / Loại)', 'Trị giá hàng Đạt', 'Tiến Độ Giao Hàng Thành Phẩm Đan'].map(header => (
+                    <th key={header} className="whitespace-nowrap" style={{ padding: '9px 10px', color: '#475569', textAlign: header.includes('Giá') || header.includes('trị giá') || header.includes('Tổng HĐ') || header.includes('Tiền Cọc') || header.includes('Xuất Cty') || header.includes('Khung') ? 'right' : 'left', fontSize: '12px' }}>
                       {header}
                     </th>
                   ))}
