@@ -397,6 +397,7 @@ export default function CategoryManager({
   // Modal / Form States
   const [showModal, setShowModal] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
+  const editFormRef = useRef<HTMLFormElement>(null);
   const [newProductId, setNewProductId] = useState<number | null>(null);
   const [productImageUrl, setProductImageUrl] = useState('');
   const [productImageHdUrl, setProductImageHdUrl] = useState('');
@@ -486,6 +487,33 @@ export default function CategoryManager({
         : '';
   const hasInvalidVehicleExpiry = Boolean(insuranceExpiryError || registrationExpiryError);
 
+  const scrollToEditForm = () => {
+    const form = editFormRef.current;
+    if (!form) return;
+
+    let scrollContainer = form.parentElement;
+    while (scrollContainer && scrollContainer !== document.body) {
+      const { overflowY } = window.getComputedStyle(scrollContainer);
+      if (
+        /(auto|scroll|overlay)/.test(overflowY) &&
+        scrollContainer.scrollHeight > scrollContainer.clientHeight
+      ) break;
+      scrollContainer = scrollContainer.parentElement;
+    }
+
+    if (scrollContainer && scrollContainer !== document.body) {
+      const scrollMarginTop = Number.parseFloat(window.getComputedStyle(form).scrollMarginTop) || 0;
+      const top = scrollContainer.scrollTop +
+        form.getBoundingClientRect().top -
+        scrollContainer.getBoundingClientRect().top -
+        scrollMarginTop;
+      scrollContainer.scrollTo({ top, behavior: 'smooth' });
+      return;
+    }
+
+    form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
   const handleOpenForm = (item?: CategoryItem | VehicleCategoryItem, productId?: number, tabOverride?: CatalogCategoryTab) => {
     const formTab = tabOverride || activeTab;
     if (formTab !== activeTab) {
@@ -558,6 +586,7 @@ export default function CategoryManager({
       setMaintenanceIntervalKm('');
     }
     setShowModal(true);
+    if (item) window.requestAnimationFrame(scrollToEditForm);
   };
 
   const handleProductImageFile = async (file?: File) => {
@@ -1157,7 +1186,7 @@ export default function CategoryManager({
 
       {/* Form Modal */}
       {showModal && (
-        <form onSubmit={handleSave} style={{ background: '#f8fafc', padding: '16px', borderRadius: '8px', marginBottom: '16px', border: '1px solid #cbd5e1' }}>
+        <form ref={editFormRef} onSubmit={handleSave} className="scroll-mt-24" style={{ background: '#f8fafc', padding: '16px', borderRadius: '8px', marginBottom: '16px', border: '1px solid #cbd5e1' }}>
           <h3 style={{ fontSize: '14px', fontWeight: 'bold', marginBottom: '12px', color: '#1e293b' }}>
             {editingId ? '✏️ Chỉnh Sửa' : '➕ Thêm Mới'} {activeTab === 'xe' ? 'Xe 4 Bánh' : 'Danh Mục'}
           </h3>
