@@ -240,11 +240,15 @@ interface SubContractSlipData {
 interface ContractsManagerProps {
   requestedEditContractId?: string | number | null;
   onEditRequestHandled?: () => void;
+  requestedSettlementContractId?: string | number | null;
+  onSettlementRequestHandled?: () => void;
 }
 
 export const ContractsManager: React.FC<ContractsManagerProps> = ({
   requestedEditContractId,
-  onEditRequestHandled
+  onEditRequestHandled,
+  requestedSettlementContractId,
+  onSettlementRequestHandled
 }) => {
   const { user, hasPermission } = useAuth();
   const isWarehouseUser = user?.role === 'kho_to_dan';
@@ -2416,6 +2420,27 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
     setSettlementDate(savedSettlement?.settledAt || minDateString);
     setSettlementNote(savedSettlement?.note || '');
   };
+
+  const handleRequestedSettlement = useEffectEvent(() => {
+    if (requestedSettlementContractId === undefined || requestedSettlementContractId === null) return;
+    const contract = contractItems.find(item =>
+      String(item.id) === String(requestedSettlementContractId) &&
+      (item.contractType === 'PARENT' || !item.contractType)
+    );
+    if (!contract) {
+      window.alert(`Không tìm thấy HĐ Công ty (${requestedSettlementContractId}) để mở hoàn thành.`);
+      onSettlementRequestHandled?.();
+      return;
+    }
+
+    openSettlementDialog(contract);
+    onSettlementRequestHandled?.();
+  });
+
+  useEffect(() => {
+    if (requestedSettlementContractId === undefined || requestedSettlementContractId === null || !isDataLoaded) return;
+    handleRequestedSettlement();
+  }, [requestedSettlementContractId, isDataLoaded, contractItems]);
 
   const settlementAcceptedQuantity = settlementContract
     ? parentContractExportSummaries.get(String(settlementContract.id))?.good || 0

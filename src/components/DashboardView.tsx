@@ -163,10 +163,12 @@ const createEvidenceAttachment = (
 
 export default function DashboardView({
   onNavigate,
+  onOpenSettlementContract,
   onOpenCatalogProduct,
   canNavigate
 }: {
   onNavigate: (destination: DashboardDestination) => void;
+  onOpenSettlementContract: (contractId: string | number) => void;
   onOpenCatalogProduct: (productCode: string) => void;
   canNavigate: (destination: DashboardDestination) => boolean;
 }) {
@@ -2380,11 +2382,29 @@ export default function DashboardView({
                   return (
                     <tr key={String(contract.id)} style={{ borderTop: '1px solid #e2e8f0' }}>
                       <td className="whitespace-nowrap" style={{ padding: '9px 10px' }}>
-                        <strong style={{ color: '#1e293b' }}>{contract.contractNo || '—'}</strong>
+                        <button
+                          type="button"
+                          disabled={!canNavigate('contracts')}
+                          onClick={() => onOpenSettlementContract(contract.id)}
+                          aria-label={`Mở Hoàn thành HĐ ${contract.contractNo || ''}`}
+                          title="Mở Hoàn thành HĐ"
+                          style={{ display: 'inline-flex', alignItems: 'center', minHeight: '32px', padding: '0 2px', border: 0, background: 'transparent', color: '#1e293b', font: 'inherit', fontWeight: 700, textAlign: 'left', textDecoration: 'underline', textUnderlineOffset: '2px', cursor: canNavigate('contracts') ? 'pointer' : 'default', touchAction: 'manipulation' }}
+                        >
+                          {contract.contractNo || '—'}
+                        </button>
                         <div style={{ color: '#64748b', fontSize: '12px' }}>{contract.companyName || contract.company || contract.partner || '—'}</div>
                       </td>
                       <td className="whitespace-nowrap" style={{ padding: '9px 10px' }}>
-                        <strong style={{ color: '#1d4ed8' }}>{contract.productCode || '—'}</strong>
+                        <button
+                          type="button"
+                          disabled={!canNavigate('contracts')}
+                          onClick={() => onOpenSettlementContract(contract.id)}
+                          aria-label={`Mở Hoàn thành HĐ ${contract.contractNo || ''} từ mã hàng ${contract.productCode || ''}`}
+                          title="Mở Hoàn thành HĐ"
+                          style={{ display: 'inline-flex', alignItems: 'center', minHeight: '32px', padding: '0 2px', border: 0, background: 'transparent', color: '#1d4ed8', font: 'inherit', fontWeight: 700, textAlign: 'left', textDecoration: 'underline', textUnderlineOffset: '2px', cursor: canNavigate('contracts') ? 'pointer' : 'default', touchAction: 'manipulation' }}
+                        >
+                          {contract.productCode || '—'}
+                        </button>
                         <div style={{ color: '#475569', fontSize: '12px' }}>{contract.productName || '—'}</div>
                       </td>
                       <td className="whitespace-nowrap" style={{ padding: '9px 10px', textAlign: 'right' }}>

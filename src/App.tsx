@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { AppProvider, useApp } from './context/AppContext';
 import CategoryManager from './components/CategoryManager';
@@ -45,6 +45,7 @@ const routeByTab: Record<string, string> = {
   expenses: '/phieu-chi',
   userManagement: '/quan-ly-user'
 };
+const dashboardSettlementStorageKey = 'erp.dashboard.settlementContractId';
 
 function VehicleExpiryBadge() {
   const { vehicles = [] } = useApp();
@@ -301,6 +302,18 @@ function AppContent({ initialTab }: { initialTab: string }) {
   const submitAssistantCommand = useAssistantCommand();
   const { user, hasPermission, signOut } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  const locationState = location.state && typeof location.state === 'object'
+    ? location.state as { settlementContractId?: unknown }
+    : null;
+  const settlementContractIdFromQuery = new URLSearchParams(location.search).get('settleContract');
+  const settlementContractIdFromState = locationState?.settlementContractId;
+  const requestedSettlementContractId =
+    settlementContractIdFromQuery ||
+    (typeof settlementContractIdFromState === 'string' || typeof settlementContractIdFromState === 'number'
+      ? settlementContractIdFromState
+      : null) ||
+    sessionStorage.getItem(dashboardSettlementStorageKey);
   const [syncNotice, setSyncNotice] = useState<{ status: string; message: string } | null>(
     () => navigator.onLine ? null : {
       status: 'offline',
@@ -350,6 +363,33 @@ function AppContent({ initialTab }: { initialTab: string }) {
     const route = routeByTab[tabId];
     if (route) navigate(route);
   };
+
+  const openContractSettlementFromDashboard = (contractId: string | number) => {
+    if (!visibleMenuItems.some(item => item.id === 'contracts')) return;
+    const id = String(contractId).trim();
+    if (!id) return;
+    sessionStorage.setItem(dashboardSettlementStorageKey, id);
+    setSelectedTab('contracts');
+    setIsMobileSidebarOpen(false);
+    navigate(`${routeByTab.contracts}?settleContract=${encodeURIComponent(id)}`, {
+      state: { settlementContractId: id }
+    });
+  };
+
+  const handleSettlementRequestHandled = useCallback(() => {
+    sessionStorage.removeItem(dashboardSettlementStorageKey);
+    const search = new URLSearchParams(location.search);
+    search.delete('settleContract');
+    const nextState = location.state && typeof location.state === 'object'
+      ? { ...(location.state as Record<string, unknown>) }
+      : {};
+    delete nextState.settlementContractId;
+    const nextLocation = `${location.pathname}${search.toString() ? `?${search.toString()}` : ''}`;
+    navigate(nextLocation, {
+      replace: true,
+      state: Object.keys(nextState).length > 0 ? nextState : null
+    });
+  }, [location.pathname, location.search, location.state, navigate]);
 
   useEffect(() => {
     const handleVoiceNavigation = (event: Event) => {
@@ -587,6 +627,7 @@ function AppContent({ initialTab }: { initialTab: string }) {
                 <div style={{ backgroundColor: '#ffffff', padding: '24px', borderRadius: '12px', boxShadow: '0 1px 3px rgba(0,0,0,0.1)', border: '1px solid #e2e8f0' }}>
                   <DashboardView
                     onNavigate={navigateToTab}
+                    onOpenSettlementContract={openContractSettlementFromDashboard}
                     onOpenCatalogProduct={productCode => {
                       setCatalogSearchCode(productCode);
                       navigateToTab('categories');
@@ -623,6 +664,8 @@ function AppContent({ initialTab }: { initialTab: string }) {
                     setDepositEditContractId(null);
                     setAssistantEditContractId(null);
                   }}
+                  requestedSettlementContractId={requestedSettlementContractId}
+                  onSettlementRequestHandled={handleSettlementRequestHandled}
                 />
               </ErrorBoundary>
             )}
