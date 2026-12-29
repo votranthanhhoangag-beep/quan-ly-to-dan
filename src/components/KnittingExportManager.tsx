@@ -1,5 +1,5 @@
 import ExcelExportTable from './ExcelExportTable';
-import { useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useMemo, useRef, useState, type ChangeEvent } from 'react';
 import type {
   KnittingExportSlip,
   ContractItem,
@@ -299,6 +299,15 @@ const getProductName = (contract: ContractItem) => {
 };
 
 const formatNumber = (value: number) => value.toLocaleString('vi-VN', { maximumFractionDigits: 2 });
+const parseQuantityInput = (value: string) => {
+  const parsed = Number(value.replace(/[,\s]/g, ''));
+  return Number.isFinite(parsed) ? parsed : 0;
+};
+const formatQuantityInput = (value: string) => {
+  const normalized = value.replace(/[,\s]/g, '');
+  if (!normalized || !Number.isFinite(Number(normalized))) return value;
+  return Number(normalized).toLocaleString('en-US', { maximumFractionDigits: 2 });
+};
 const formatDate = (value: string) => value ? new Date(`${value}T00:00:00`).toLocaleDateString('vi-VN') : '—';
 const getSlipExportedPieces = (slip: KnittingExportSlip) =>
   Number(slip.totalExportedPieces) ||
@@ -337,11 +346,13 @@ export default function KnittingExportManager() {
     knittingExportSlips,
     slips,
     defectiveGoodsImportSlips,
-    addKnittingExportSlip,
+    addKnittingExportSlips,
     updateKnittingExportSlip,
     deleteKnittingExportSlip
   } = useApp();
   const [selectedSourceKeys, setSelectedSourceKeys] = useState<string[]>([]);
+  const [pendingBatchLines, setPendingBatchLines] = useState<KnittingExportSlip[]>([]);
+  const [sourceCodeSearch, setSourceCodeSearch] = useState('');
   const [date, setDate] = useState(getToday());
   const [companyBContractNo, setCompanyBContractNo] = useState('');
   const [companyBContractId, setCompanyBContractId] = useState('');
@@ -358,12 +369,25 @@ export default function KnittingExportManager() {
   const [showQuantities, setShowQuantities] = useState(false);
   const [editingId, setEditingId] = useState<number | string | null>(null);
   const [error, setError] = useState('');
+  const [successMessage, setSuccessMessage] = useState('');
   const [printSlip, setPrintSlip] = useState<KnittingExportSlip | null>(null);
   const [actionError, setActionError] = useState('');
   const [filterProductCode, setFilterProductCode] = useState('');
   const [filterFromDate, setFilterFromDate] = useState('');
   const [filterToDate, setFilterToDate] = useState('');
   const printAreaRef = useRef<HTMLDivElement>(null);
+  const sourceSearchRef = useRef<HTMLInputElement>(null);
+
+  const knittingExportSlipsWithPending = useMemo(
+    () => {
+      const savedIds = new Set(knittingExportSlips.map(slip => String(slip.id)));
+      return [
+        ...knittingExportSlips,
+        ...pendingBatchLines.filter(slip => !savedIds.has(String(slip.id)))
+      ];
+    },
+    [knittingExportSlips, pendingBatchLines]
+  );
 
   const receiptSources = useMemo<ReceiptSource[]>(() => {
     const activeEditingSlip = knittingExportSlips.find(slip => String(slip.id) === String(editingId));
@@ -508,7 +532,7 @@ export default function KnittingExportManager() {
         const remainingPieces = getSourcePhysicalQuantity(source) -
           getExportedPhysicalPieces(
             source,
-            knittingExportSlips,
+            knittingExportSlipsWithPending,
             getPiecesPerSet(source.contract.productCode),
             editingId ?? undefined
           );
@@ -519,13 +543,15 @@ export default function KnittingExportManager() {
         };
       })
       .sort((first, second) => second.receipt.receivedDate.localeCompare(first.receipt.receivedDate));
-  }, [contracts, knittingExportSlips, slips, defectiveGoodsImportSlips, editingId]);
+  }, [contracts, knittingExportSlips, knittingExportSlipsWithPending, slips, defectiveGoodsImportSlips, editingId]);
 
   const selectedSources = selectedSourceKeys
     .map(key => receiptSources.find(source => source.key === key))
     .filter((source): source is ReceiptSource => Boolean(source));
   const visibleReceiptSources = receiptSources.filter(source =>
-    source.selectable || selectedSourceKeys.includes(source.key)
+    (source.selectable || selectedSourceKeys.includes(source.key)) &&
+    (selectedSourceKeys.includes(source.key) ||
+      normalizeFilterText(source.contract.productCode).includes(normalizeFilterText(sourceCodeSearch)))
   );
   const selectedSource = selectedSources[0];
   const selectedContract = selectedSource?.contract;
@@ -544,16 +570,16 @@ export default function KnittingExportManager() {
     : undefined;
   const sizeNames = selectedContract ? getSizeNames(selectedContract) : [];
   const goodCarryForward = selectedContract
-    ? getCarryForward(knittingExportSlips, selectedContract.id, sizeNames, 'good', editingId ?? undefined)
+    ? getCarryForward(knittingExportSlipsWithPending, selectedContract.id, sizeNames, 'good', editingId ?? undefined)
     : {};
   const defectiveCarryForward = selectedContract
-    ? getCarryForward(knittingExportSlips, selectedContract.id, sizeNames, 'defective', editingId ?? undefined)
+    ? getCarryForward(knittingExportSlipsWithPending, selectedContract.id, sizeNames, 'defective', editingId ?? undefined)
     : {};
   const goodPreviousSizeTotals = selectedContract
-    ? getPreviousSizeCounts(knittingExportSlips, selectedContract.id, sizeNames, 'good', editingId ?? undefined)
+    ? getPreviousSizeCounts(knittingExportSlipsWithPending, selectedContract.id, sizeNames, 'good', editingId ?? undefined)
     : {};
   const defectivePreviousSizeTotals = selectedContract
-    ? getPreviousSizeCounts(knittingExportSlips, selectedContract.id, sizeNames, 'defective', editingId ?? undefined)
+    ? getPreviousSizeCounts(knittingExportSlipsWithPending, selectedContract.id, sizeNames, 'defective', editingId ?? undefined)
     : {};
   const getAcceptedQuantityForCompanyContract = (
     companyContractId: number | string | Array<number | string>,
@@ -563,7 +589,7 @@ export default function KnittingExportManager() {
     const companyContractIds = new Set(
       (Array.isArray(companyContractId) ? companyContractId : [companyContractId]).map(String)
     );
-    const linkedSlips = knittingExportSlips.filter(slip =>
+    const linkedSlips = knittingExportSlipsWithPending.filter(slip =>
       (slip.companyBContractId !== undefined
         ? companyContractIds.has(String(slip.companyBContractId))
         : slip.companyBContractNo === contractNo) &&
@@ -612,7 +638,7 @@ export default function KnittingExportManager() {
     : [];
 
   const acceptedByParent = (contractNo: string, productCode: string, excludingId?: number | string) =>
-    Array.from(new Set(knittingExportSlips
+    Array.from(new Set(knittingExportSlipsWithPending
       .filter(slip =>
         String(slip.id) !== String(excludingId ?? '') &&
         slip.parentContractNo === contractNo &&
@@ -621,7 +647,7 @@ export default function KnittingExportManager() {
       .map(slip => String(slip.sourceContractId))))
       .reduce((total, sourceContractId) => {
         const sourceContract = contracts.find(contract => String(contract.id) === sourceContractId);
-        const sourceSlips = knittingExportSlips.filter(slip =>
+        const sourceSlips = knittingExportSlipsWithPending.filter(slip =>
           String(slip.id) !== String(excludingId ?? '') &&
           String(slip.sourceContractId) === sourceContractId
         );
@@ -637,6 +663,8 @@ export default function KnittingExportManager() {
   const resetForm = () => {
     clearDraft();
     setSelectedSourceKeys([]);
+    setPendingBatchLines([]);
+    setSourceCodeSearch('');
     setDate(getToday());
     setCompanyBContractNo('');
     setCompanyBContractId('');
@@ -652,6 +680,7 @@ export default function KnittingExportManager() {
     setShowQuantities(false);
     setEditingId(null);
     setError('');
+    setSuccessMessage('');
   };
 
   const handleSourceToggle = (key: string, checked: boolean) => {
@@ -703,6 +732,10 @@ export default function KnittingExportManager() {
   };
 
   const startEdit = (slipId: number | string) => {
+    if (pendingBatchLines.length > 0) {
+      setActionError('Hãy lưu hoặc xóa các mã trong phiếu nháp trước khi sửa phiếu đã lưu.');
+      return;
+    }
     const slip = knittingExportSlips.find(item => String(item.id) === String(slipId));
     if (!slip) {
       setActionError('Không tìm thấy phiếu xuất hàng đan cần sửa. Vui lòng tải lại lịch sử và thử lại.');
@@ -768,8 +801,63 @@ export default function KnittingExportManager() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+  const saveBatchLines = async (lines: KnittingExportSlip[]) => {
+    if (lines.length === 0) {
+      setError('Hãy thêm ít nhất một mã hàng vào phiếu xuất.');
+      return;
+    }
+    if (!date) {
+      setError('Vui lòng chọn ngày xuất.');
+      return;
+    }
+    if (!hasPermission('manage_knitting_exports')) {
+      setError('Bạn không có quyền tạo phiếu xuất hàng đan.');
+      return;
+    }
+    const sharedSlipNo = `XHD-${date.replaceAll('-', '')}-${crypto.randomUUID().slice(0, 8)}`;
+    const sharedFields = {
+      slipNo: sharedSlipNo,
+      date,
+      receivingDriver: receivingDriver.trim(),
+      note: note.trim(),
+      attachments
+    };
+    const savedLines = lines.map(line => ({ ...line, ...sharedFields }));
+    try {
+      await addKnittingExportSlips(savedLines);
+    } catch (saveError) {
+      console.error('Không thể lưu phiếu xuất hàng đan:', saveError);
+      setError(saveError instanceof Error
+        ? `Không thể đồng bộ phiếu xuất lên Supabase: ${saveError.message}`
+        : 'Không thể đồng bộ phiếu xuất lên Supabase. Phiếu nháp vẫn được giữ để thử lại.');
+      return;
+    }
+    void logDailyAction({
+      actionType: 'CREATE_EXPORT',
+      title: `Tạo phiếu xuất ${sharedSlipNo}`,
+      description: savedLines.map(line =>
+        `${line.productName} (${line.productCode}): đạt ${line.goodContractQuantity}, loại ${line.defectiveContractQuantity}`
+      ).join('; ') + (note.trim() ? `. Ghi chú: ${note.trim()}` : ''),
+      referenceId: savedLines[0].id
+    }).catch(error => console.error('Đã lưu phiếu xuất nhưng không thể ghi nhật ký:', error));
+    resetForm();
+  };
+
+  const handleSubmit = async (
+    event: { preventDefault: () => void },
+    mode: 'queue' | 'save' = 'save'
+  ) => {
     event.preventDefault();
+    setError('');
+    setSuccessMessage('');
+    if (editingId === null && mode === 'save' && selectedSources.length === 0) {
+      await saveBatchLines(pendingBatchLines);
+      return;
+    }
+    if (editingId !== null && mode === 'queue') {
+      setError('Không thể thêm phiếu đang sửa vào phiếu mới. Hãy lưu hoặc hủy sửa trước.');
+      return;
+    }
     if (selectedSources.length === 0 || !selectedContract) {
       setError('Vui lòng chọn ít nhất một phiếu nhận hàng đan làm nguồn xuất.');
       return;
@@ -785,7 +873,7 @@ export default function KnittingExportManager() {
       setError('Số lượng Đạt/Loại phải là số hợp lệ, không được âm.');
       return;
     }
-    const ungradedQuantity = totalExportedPieces.trim() ? Number(totalExportedPieces) : 0;
+    const ungradedQuantity = totalExportedPieces.trim() ? parseQuantityInput(totalExportedPieces) : 0;
     if (!isGraded && (!Number.isFinite(ungradedQuantity) || ungradedQuantity <= 0)) {
       setError(`Vui lòng nhập tổng số ${isBundleOnlyFlow ? 'bộ' : 'cái'} thực tế đã giao khi chưa có kết quả kiểm định.`);
       return;
@@ -818,7 +906,7 @@ export default function KnittingExportManager() {
       0
     );
     const alreadyExportedPieces = selectedSources.reduce(
-      (sum, source) => sum + getExportedPhysicalPieces(source, knittingExportSlips, setSizeCount, editingId ?? undefined),
+      (sum, source) => sum + getExportedPhysicalPieces(source, knittingExportSlipsWithPending, setSizeCount, editingId ?? undefined),
       0
     );
     const gradedPhysicalPieces = (goodBundleCount + defectiveBundleCount) * setSizeCount + goodPieceCount + defectivePieceCount;
@@ -838,7 +926,7 @@ export default function KnittingExportManager() {
       const sourceAvailablePieces = getSourcePhysicalQuantity(source);
       const sourceExportedPieces = getExportedPhysicalPieces(
         source,
-        knittingExportSlips,
+        knittingExportSlipsWithPending,
         setSizeCount,
         editingId ?? undefined
       );
@@ -863,7 +951,7 @@ export default function KnittingExportManager() {
       id: editingId ?? newSlipId,
       slipNo: editingId
         ? knittingExportSlips.find(item => String(item.id) === String(editingId))?.slipNo || newSlipId
-        : `XHD-${date.replaceAll('-', '')}-${crypto.randomUUID().slice(0, 8)}`,
+        : '',
       date,
       sourceContractId: selectedContract.id,
       sourceContractNo: selectedContract.contractNo,
@@ -901,16 +989,28 @@ export default function KnittingExportManager() {
 
     if (editingId !== null) {
       await updateKnittingExportSlip(slip);
+      resetForm();
+    } else if (mode === 'queue') {
+      setPendingBatchLines(current => [...current, slip]);
+      setSelectedSourceKeys([]);
+      setCompanyBContractId('');
+      setCompanyBContractNo('');
+      setIsGraded(false);
+      setTotalExportedPieces('');
+      setGoodBundles('');
+      setGoodSizeQuantities({});
+      setDefectiveBundles('');
+      setDefectiveSizeQuantities({});
+      setShowQuantities(false);
+      setSourceCodeSearch('');
+      setSuccessMessage(`Đã thêm ${slip.productCode} vào phiếu nháp. Bạn có thể chọn mã tiếp theo.`);
+      requestAnimationFrame(() => {
+        sourceSearchRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        sourceSearchRef.current?.focus({ preventScroll: true });
+      });
     } else {
-      await addKnittingExportSlip(slip);
-      void logDailyAction({
-        actionType: 'CREATE_EXPORT',
-        title: `Tạo phiếu xuất ${slip.slipNo}`,
-        description: `${slip.productName} (${slip.productCode}), số lượng đạt ${slip.goodContractQuantity}, hàng lỗi ${slip.defectiveContractQuantity}${slip.note ? `. Ghi chú: ${slip.note}` : ''}`,
-        referenceId: slip.id
-      }).catch(error => console.error('Đã lưu phiếu xuất nhưng không thể ghi nhật ký:', error));
+      await saveBatchLines([...pendingBatchLines, slip]);
     }
-    resetForm();
   };
 
   const handleAttachmentChange = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -1066,14 +1166,14 @@ export default function KnittingExportManager() {
     0
   );
   const sourceExportedPieces = selectedSources.reduce(
-    (sum, source) => sum + getExportedPhysicalPieces(source, knittingExportSlips, isSetProduct ? piecesPerSet : 1, editingId ?? undefined),
+    (sum, source) => sum + getExportedPhysicalPieces(source, knittingExportSlipsWithPending, isSetProduct ? piecesPerSet : 1, editingId ?? undefined),
     0
   );
   const draftPhysicalPieces = isGraded
     ? (currentGoodBundleCount + currentDefectiveBundleCount) * (isSetProduct ? piecesPerSet : 1) +
       Object.values(currentGoodSizeCounts).reduce((sum, value) => sum + value, 0) +
       Object.values(currentDefectiveSizeCounts).reduce((sum, value) => sum + value, 0)
-    : (Number(totalExportedPieces) || 0) * (isBundleOnlyFlow ? piecesPerSet : 1);
+    : parseQuantityInput(totalExportedPieces) * (isBundleOnlyFlow ? piecesPerSet : 1);
   const sourceRemainingPieces = Math.max(0, sourceAvailablePieces - sourceExportedPieces);
   const sourceOverage = selectedSources.length > 0 &&
     draftPhysicalPieces > sourceRemainingPieces + Number.EPSILON;
@@ -1369,7 +1469,7 @@ export default function KnittingExportManager() {
             setCompanyBContractNo(selectedCompanyContract?.contractNo || source.contract.parentContractNo || '');
             setDate(values.date);
             setReceivingDriver(values.receivingDriver);
-            setTotalExportedPieces(values.quantity);
+            setTotalExportedPieces(String(parseQuantityInput(values.quantity)));
             setNote(values.note);
             setIsGraded(false);
             setShowQuantities(false);
@@ -1382,6 +1482,15 @@ export default function KnittingExportManager() {
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))', gap: '12px' }}>
           <label style={{ display: 'grid', gap: '5px', fontSize: '12px', fontWeight: 700 }}>
             Nguồn hàng · có thể chọn nhiều phiếu nhận hàng đan hoặc nhận sửa khoán
+            <input
+              ref={sourceSearchRef}
+              type="search"
+              value={sourceCodeSearch}
+              onChange={event => setSourceCodeSearch(event.target.value)}
+              placeholder="Tìm mã SD..."
+              aria-label="Tìm mã hàng nguồn xuất"
+              style={inputStyle}
+            />
             <div role="group" aria-label="Chọn nguồn xuất hàng cho Công ty" style={{ display: 'grid', gap: '6px', maxHeight: '220px', overflowY: 'auto', padding: '9px', border: '1px solid #cbd5e1', borderRadius: '6px', backgroundColor: '#fff' }}>
               {visibleReceiptSources.map(source => (
                 <label key={source.key} style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', padding: '5px', borderRadius: '5px', backgroundColor: selectedSourceKeys.includes(source.key) ? '#eff6ff' : '#fff', fontWeight: 500 }}>
@@ -1424,7 +1533,10 @@ export default function KnittingExportManager() {
                 </label>
               ))}
             </div>
-            <small style={{ fontWeight: 400, color: '#64748b' }}>Chỉ gộp các phiếu cùng mã hàng và cùng hợp đồng Công ty A.</small>
+            {visibleReceiptSources.length === 0 && (
+              <small style={{ fontWeight: 400, color: '#64748b' }}>Không có nguồn khả dụng khớp mã hàng đang tìm.</small>
+            )}
+            <small style={{ fontWeight: 400, color: '#64748b' }}>Mỗi dòng chỉ chọn nguồn cùng mã hàng và cùng hợp đồng Công ty A.</small>
           </label>
           <label style={{ display: 'grid', gap: '5px', fontSize: '12px', fontWeight: 700 }}>
             Ngày xuất
@@ -1477,7 +1589,7 @@ export default function KnittingExportManager() {
           </label>
           <label style={{ display: 'grid', gap: '5px', fontSize: '12px', fontWeight: 700 }}>
             Số HĐ đối chiếu B - A
-            <input required value={companyBContractNo} onChange={event => {
+            <input required={selectedSources.length > 0} value={companyBContractNo} onChange={event => {
               const value = event.target.value;
               setCompanyBContractNo(value);
               const matching = companyBContracts.find(item => item.contract.contractNo === value);
@@ -1491,7 +1603,7 @@ export default function KnittingExportManager() {
             <div><strong>Mã hàng:</strong> {selectedContract.productCode}<br /><strong>Tên hàng:</strong> {getProductName(selectedContract) || selectedContract.productName}</div>
             <div><strong>Số tổ/phiếu nguồn đã chọn:</strong> {formatNumber(selectedSources.length)}<br /><strong>Tổ Đan:</strong> {Array.from(new Set(selectedSources.map(source => source.contract.craftGroupLeader || 'Tổ Đan'))).join(', ') || '—'}</div>
             <div><strong>HĐ Công ty A:</strong> {parentContract?.contractNo || selectedContract.parentContractNo || '—'}<br /><strong>Công ty:</strong> {parentContract?.companyName || parentContract?.company || '—'}</div>
-            <div><strong>Số lượng đã nhận:</strong> {formatNumber(issuedQuantity)} {isSetProduct ? 'Bộ' : 'Cái'}<br /><strong>ĐVT xuất:</strong> {isSetProduct ? 'Bộ + Cái theo size' : 'Cái'}</div>
+            <div><strong>Số lượng đã nhận:</strong> {formatNumber(issuedQuantity)} {isSetProduct ? 'Bộ' : 'Cái'}<br /><strong>Tồn khả dụng:</strong> {formatNumber(sourceRemainingPieces / (isBundleOnlyFlow ? piecesPerSet : 1))} {isBundleOnlyFlow ? 'Bộ' : selectedItemTypeOption === 'CA_HAI' ? 'Bộ/Cái' : 'Cái'}<br /><strong>ĐVT xuất:</strong> {isSetProduct ? 'Bộ + Cái theo size' : 'Cái'}</div>
           </div>
         )}
 
@@ -1518,13 +1630,13 @@ export default function KnittingExportManager() {
           <label style={{ display: 'grid', maxWidth: '360px', gap: '5px', fontSize: '12px', fontWeight: 700 }}>
             Tổng số {isBundleOnlyFlow ? 'bộ' : 'cái'} đã giao thực tế (chưa kiểm định)
             <input
-              type="number"
-              min="0"
-              max={sourceRemainingPieces / (isBundleOnlyFlow ? piecesPerSet : 1)}
-              step="any"
-              required
+              type="text"
+              inputMode="decimal"
+              required={selectedSources.length > 0}
               value={totalExportedPieces}
+              onFocus={() => setTotalExportedPieces(current => current.replace(/,/g, ''))}
               onChange={event => setTotalExportedPieces(event.target.value)}
+              onBlur={() => setTotalExportedPieces(current => formatQuantityInput(current))}
               style={inputStyle}
             />
             <small style={{ color: '#64748b', fontWeight: 400 }}>
@@ -1647,9 +1759,50 @@ export default function KnittingExportManager() {
           </div>
         )}
         {error && <div role="alert" style={{ color: '#b91c1c', fontSize: '13px', fontWeight: 700 }}>{error}</div>}
-        <button type="submit" disabled={isSubmitting || selectedSources.length === 0 || sourceOverage} style={{ justifySelf: 'start', padding: '10px 16px', border: 0, borderRadius: '7px', backgroundColor: isSubmitting || selectedSources.length === 0 || sourceOverage ? '#94a3b8' : '#1d4ed8', color: '#fff', fontWeight: 800, cursor: isSubmitting ? 'wait' : selectedSources.length > 0 && !sourceOverage ? 'pointer' : 'not-allowed' }}>
-          {isSubmitting ? '⏳ Đang lưu...' : editingId ? 'Lưu Phiếu' : 'Lưu Phiếu Xuất'}
-        </button>
+        {successMessage && <div role="status" style={{ color: '#166534', fontSize: '13px', fontWeight: 700 }}>{successMessage}</div>}
+        {!editingId && pendingBatchLines.length > 0 && (
+          <section aria-label="Các mã hàng đã thêm vào phiếu xuất" style={{ display: 'grid', gap: '8px', padding: '12px', border: '1px solid #bfdbfe', borderRadius: '8px', backgroundColor: '#fff' }}>
+            <strong>Phiếu nháp · {pendingBatchLines.length} mã hàng</strong>
+            {pendingBatchLines.map(line => {
+              const { quantity, unit } = getSlipDisplayedQuantity(line);
+              return (
+                <article key={line.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', padding: '9px', border: '1px solid #e2e8f0', borderRadius: '7px' }}>
+                  <div style={{ minWidth: 0 }}>
+                    <strong>{line.productCode}</strong> · {line.productName}<br />
+                    <small>HĐ A {line.parentContractNo || '—'} · HĐ B {line.companyBContractNo || '—'} · {formatNumber(quantity)} {unit}</small><br />
+                    {line.is_graded === false
+                      ? <small style={{ color: '#a16207' }}>Chưa có kết quả kiểm định</small>
+                      : <small style={{ color: '#166534' }}>Đạt {formatNumber(line.goodContractQuantity)} {line.unit} · Loại {formatNumber(line.defectiveContractQuantity)} {line.unit}</small>}
+                  </div>
+                  <button type="button" onClick={() => setPendingBatchLines(current => current.filter(item => String(item.id) !== String(line.id)))} style={{ minHeight: '38px', padding: '7px 10px', border: '1px solid #fecaca', borderRadius: '6px', color: '#b91c1c', backgroundColor: '#fff', fontWeight: 700 }}>
+                    Xóa mã
+                  </button>
+                </article>
+              );
+            })}
+          </section>
+        )}
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+          {!editingId && (
+            <button
+              type="button"
+              disabled={isSubmitting || selectedSources.length === 0 || sourceOverage}
+              onClick={event => {
+                if (event.currentTarget.form?.reportValidity()) void handleSubmit(event, 'queue');
+              }}
+              style={{ minHeight: '42px', padding: '10px 14px', border: '1px solid #1d4ed8', borderRadius: '7px', backgroundColor: isSubmitting || selectedSources.length === 0 || sourceOverage ? '#94a3b8' : '#fff', color: isSubmitting || selectedSources.length === 0 || sourceOverage ? '#fff' : '#1d4ed8', fontWeight: 800, cursor: isSubmitting || selectedSources.length === 0 || sourceOverage ? 'not-allowed' : 'pointer' }}
+            >
+              + Thêm mã hàng vào phiếu
+            </button>
+          )}
+          <button
+            type="submit"
+            disabled={isSubmitting || (selectedSources.length === 0 && pendingBatchLines.length === 0) || sourceOverage}
+            style={{ minHeight: '42px', padding: '10px 16px', border: 0, borderRadius: '7px', backgroundColor: isSubmitting || (selectedSources.length === 0 && pendingBatchLines.length === 0) || sourceOverage ? '#94a3b8' : '#1d4ed8', color: '#fff', fontWeight: 800, cursor: isSubmitting ? 'wait' : 'pointer' }}
+          >
+            {isSubmitting ? '⏳ Đang lưu...' : editingId ? 'Lưu Phiếu' : `Lưu Phiếu Xuất${pendingBatchLines.length > 0 ? ` · ${pendingBatchLines.length + (selectedSources.length > 0 ? 1 : 0)} mã` : ''}`}
+          </button>
+        </div>
       </form>
 
       <section style={{ overflowX: 'auto', border: '1px solid #e2e8f0', borderRadius: '10px', backgroundColor: '#fff' }}>
@@ -1700,7 +1853,7 @@ export default function KnittingExportManager() {
                   : '—'}</td>
                 <td className="whitespace-nowrap" style={{ padding: '10px' }}>
                   <div className="slip-action-buttons">
-                    <button type="button" className="slip-action-button slip-action-edit" onClick={() => startEdit(slip.id)}>{slip.is_graded === false ? '✏️ Cập nhật Đạt/Loại' : '✏️ Sửa'}</button>
+                    <button type="button" className="slip-action-button slip-action-edit" onClick={() => startEdit(slip.id)}>{slip.is_graded === false ? '✏️ Cập nhật Đạt/Loại' : '✏️ Sửa / cập nhật Đạt-Loại'}</button>
                     {hasPermission('delete_knitting_exports') && <button type="button" className="slip-action-button slip-action-delete" onClick={() => handleDelete(slip)}>🗑️ Xóa</button>}
                     <button type="button" className="slip-action-button slip-action-files" onClick={() => { setAttachmentSlip(slip); setActionError(''); }}>📎 Mở tệp / Đính kèm chứng từ</button>
                     <button type="button" className="slip-action-button slip-action-print" onClick={() => { setPrintSlip(slip); setActionError(''); }}>🖨️ In Phiếu / Lưu PDF</button>

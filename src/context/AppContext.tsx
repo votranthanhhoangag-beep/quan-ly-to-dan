@@ -595,6 +595,7 @@ interface AppContextType {
     nextContracts?: ContractItem[]
   ) => Promise<unknown> | void;
   addKnittingExportSlip: (slip: KnittingExportSlip) => Promise<unknown> | void;
+  addKnittingExportSlips: (slips: KnittingExportSlip[]) => Promise<unknown> | void;
   updateKnittingExportSlip: (slip: KnittingExportSlip) => Promise<unknown> | void;
   deleteKnittingExportSlip: (id: number | string) => Promise<unknown> | void;
   addDefectiveGoodsImportSlip: (slip: DefectiveGoodsImportSlip) => Promise<unknown> | void;
@@ -1552,13 +1553,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (existing && user) logAction(user, 'DELETE', getContractModule(existing), `Xóa hợp đồng ${existing.contractNo}`, id);
     return await persistDirectly('contracts', next);
   };
-  const addKnittingExportSlip = async (slip: KnittingExportSlip) => {
+  const addKnittingExportSlips = async (newSlips: KnittingExportSlip[]) => {
     if (!canWrite('manage_knitting_exports')) return;
-    const next = [slip, ...knittingExportSlips.filter(s => String(s.id) !== String(slip.id))];
+    if (newSlips.length === 0) return;
+    const newIds = new Set(newSlips.map(slip => String(slip.id)));
+    const next = [...newSlips, ...knittingExportSlips.filter(slip => !newIds.has(String(slip.id)))];
     setKnittingExportSlips(next);
-    if (user) logAction(user, 'CREATE', 'Xuất Hàng Đan', `Tạo phiếu ${slip.slipNo}`, slip.id);
+    if (user) {
+      const slipNo = newSlips[0].slipNo;
+      const productCodes = Array.from(new Set(newSlips.map(slip => slip.productCode))).join(', ');
+      logAction(
+        user,
+        'CREATE',
+        'Xuất Hàng Đan',
+        `Tạo phiếu ${slipNo} gồm ${newSlips.length} mã hàng: ${productCodes}`,
+        newSlips[0].id
+      );
+    }
     return await persistDirectly('knittingExportSlips', next);
   };
+  const addKnittingExportSlip = async (slip: KnittingExportSlip) =>
+    addKnittingExportSlips([slip]);
   const updateKnittingExportSlip = async (slip: KnittingExportSlip) => {
     if (!canWrite('manage_knitting_exports')) return;
     const existing = knittingExportSlips.find(item => String(item.id) === String(slip.id));
@@ -1627,7 +1642,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         deleteInventoryLog: deleteSlip,   // CHÍNH XÁC: Liên kết deleteInventoryLog
         addExpense, updateExpense, deleteExpense, saveExpenseAllocation, addMileageLog, updateMileageLog, deleteMileageLog, addDepositSlip,
         addContract, updateContract, saveContractGroup, completeParentContract, deleteContract, addKnittingExportSlip, updateKnittingExportSlip,
-        deleteKnittingExportSlip, addDefectiveGoodsImportSlip, updateDefectiveGoodsImportSlip,
+        deleteKnittingExportSlip, addKnittingExportSlips, addDefectiveGoodsImportSlip, updateDefectiveGoodsImportSlip,
         deleteDefectiveGoodsImportSlip, saveSystemConfiguration, deleteSystemConfiguration
       }}
     >
