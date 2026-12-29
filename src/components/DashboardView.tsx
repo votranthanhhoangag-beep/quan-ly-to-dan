@@ -193,6 +193,8 @@ export default function DashboardView({
   const materials = Array.isArray(loadedMaterials) ? loadedMaterials : EMPTY_ARRAY;
   const expenses = Array.isArray(loadedExpenses) ? loadedExpenses : EMPTY_ARRAY;
   const investmentEntries = Array.isArray(loadedInvestmentEntries) ? loadedInvestmentEntries : EMPTY_ARRAY;
+  const [revenueProductSearch, setRevenueProductSearch] = useState('');
+  const [revenueMonth, setRevenueMonth] = useState('');
   const [productSearchTerm, setProductSearchTerm] = useState('');
   const [selectedProductCode, setSelectedProductCode] = useState('');
   const [activeProductSuggestion, setActiveProductSuggestion] = useState(0);
@@ -962,9 +964,24 @@ export default function DashboardView({
     () => realizedRevenueContracts.filter(({ contract }) => !isParentContractSettled(contract)),
     [realizedRevenueContracts]
   );
-  const unsettledRevenueTotals = useMemo(() => {
+  const revenueMonthOptions = useMemo(() => Array.from(new Set(
+    unsettledRevenueContracts
+      .map(({ contract }) => normalizeFilterDate(contract.dueDate).slice(0, 7))
+      .filter(Boolean)
+  )).sort((first, second) => second.localeCompare(first)), [unsettledRevenueContracts]);
+  const filteredUnsettledRevenueContracts = useMemo(() => {
+    const search = normalizeFilterText(revenueProductSearch);
+    return unsettledRevenueContracts.filter(({ contract }) => {
+      const matchesProduct = !search ||
+        normalizeFilterText(contract.productCode).includes(search) ||
+        matchesProductNameSearch(contract.productName, revenueProductSearch);
+      return matchesProduct && matchesMonthFilter(contract.dueDate, revenueMonth);
+    });
+  }, [unsettledRevenueContracts, revenueProductSearch, revenueMonth]);
+  const filteredRevenueTotals = useMemo(() => {
     const totalsByUnit = new Map<string, { unit: string; good: number; defective: number; total: number }>();
-    unsettledRevenueContracts.forEach(item => {
+    const productCodes = new Set<string>();
+    filteredUnsettledRevenueContracts.forEach(item => {
       const unit = item.contract.unit || 'sản phẩm';
       const key = unit.trim().toLocaleLowerCase('vi');
       const totals = totalsByUnit.get(key) || { unit, good: 0, defective: 0, total: 0 };
@@ -972,18 +989,22 @@ export default function DashboardView({
       totals.defective += item.defectiveQuantity;
       totals.total += item.totalExportQuantity;
       totalsByUnit.set(key, totals);
+      const productCode = normalizeFilterText(item.contract.productCode);
+      if (productCode) productCodes.add(productCode);
     });
 
     return {
-      contractValue: unsettledRevenueContracts.reduce((sum, item) => sum + item.contractTotalAmount, 0),
-      realizedRevenue: unsettledRevenueContracts.reduce((sum, item) => sum + item.realizedRevenue, 0),
-      receivedDeposits: unsettledRevenueContracts.reduce(
+      productCodeCount: productCodes.size,
+      contractCount: filteredUnsettledRevenueContracts.length,
+      contractValue: filteredUnsettledRevenueContracts.reduce((sum, item) => sum + item.contractTotalAmount, 0),
+      realizedRevenue: filteredUnsettledRevenueContracts.reduce((sum, item) => sum + item.realizedRevenue, 0),
+      receivedDeposits: filteredUnsettledRevenueContracts.reduce(
         (sum, item) => sum + getContractReceivedDeposit(item.contract),
         0
       ),
       totalExportByUnit: Array.from(totalsByUnit.values())
     };
-  }, [unsettledRevenueContracts]);
+  }, [filteredUnsettledRevenueContracts]);
   const settledParentContracts = useMemo(
     () => parentContracts.filter(isParentContractSettled),
     [parentContracts]
@@ -2301,19 +2322,59 @@ export default function DashboardView({
           <h4 style={{ margin: '8px 0 6px', color: '#0f172a', fontSize: '15px', fontWeight: 700 }}>
             📋 Bảng Chi Tiết Doanh Thu Thực Tế Theo Từng Hợp Đồng
           </h4>
+          <div style={{ display: 'flex', alignItems: 'end', flexWrap: 'wrap', gap: '10px', margin: '8px 0' }}>
+            <label style={{ display: 'grid', gap: '4px', flex: '1 1 210px', minWidth: '180px' }}>
+              <span style={{ color: '#475569', fontSize: '12px', fontWeight: 700 }}>Tìm mã hàng / tên hàng</span>
+              <input
+                type="search"
+                value={revenueProductSearch}
+                onChange={event => setRevenueProductSearch(event.target.value)}
+                placeholder="Nhập mã SD... hoặc tên hàng"
+                aria-label="Tìm mã hàng hoặc tên hàng trong bảng doanh thu"
+                style={{ width: '100%', minHeight: '38px', boxSizing: 'border-box', padding: '8px 10px', border: '1px solid #cbd5e1', borderRadius: '6px' }}
+              />
+            </label>
+            <label style={{ display: 'grid', gap: '4px', flex: '0 1 160px', minWidth: '150px' }}>
+              <span style={{ color: '#475569', fontSize: '12px', fontWeight: 700 }}>Tháng hợp đồng</span>
+              <select
+                value={revenueMonth}
+                onChange={event => setRevenueMonth(event.target.value)}
+                aria-label="Lọc hợp đồng theo tháng hạn giao"
+                style={{ width: '100%', minHeight: '38px', boxSizing: 'border-box', padding: '8px 10px', border: '1px solid #cbd5e1', borderRadius: '6px', backgroundColor: '#fff' }}
+              >
+                <option value="">Tất cả tháng</option>
+                {revenueMonthOptions.map(month => (
+                  <option key={month} value={month}>{`${month.slice(5, 7)}/${month.slice(0, 4)}`}</option>
+                ))}
+              </select>
+            </label>
+            <div aria-live="polite" style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '5px 12px', flex: '2 1 440px', minHeight: '38px', padding: '7px 10px', border: '1px solid #e2e8f0', borderRadius: '6px', backgroundColor: '#f8fafc', color: '#334155', fontSize: '12px' }}>
+              <span><strong>{formatNumber(filteredRevenueTotals.productCodeCount)}</strong> mã hàng · <strong>{formatNumber(filteredRevenueTotals.contractCount)}</strong> HĐ</span>
+              <span>Trị giá HĐ: <strong>{formatCurrency(filteredRevenueTotals.contractValue)}</strong></span>
+              <span>Tiền cọc: <strong>{formatCurrency(filteredRevenueTotals.receivedDeposits)}</strong></span>
+              <span>Doanh thu thực tế (Đạt): <strong>{formatCurrency(filteredRevenueTotals.realizedRevenue)}</strong></span>
+            </div>
+          </div>
           <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-2 shadow-sm rounded-lg border border-gray-100 erp-table-scroll" style={{ overflowX: 'auto' }}>
-            <ExcelExportTable style={{ borderCollapse: 'collapse' }} className="min-w-[950px] divide-y divide-gray-200 text-sm">
+            <ExcelExportTable
+              exportFilters={{
+                Ma_hang: revenueProductSearch.trim() || 'Tat_ca_ma_hang',
+                Thang: revenueMonth ? `${revenueMonth.slice(5, 7)}-${revenueMonth.slice(0, 4)}` : 'Tat_ca_thang'
+              }}
+              style={{ borderCollapse: 'collapse' }}
+              className="min-w-[950px] divide-y divide-gray-200 text-sm"
+            >
               <thead>
                 <tr style={{ backgroundColor: '#f8fafc' }}>
-                  {['Hợp Đồng / Đối Tác', 'Mã Hàng / Tên Hàng', 'Khung Nhận HĐ Cty', 'Tổng HĐ (Dự kiến)', 'Tiền Cọc', 'Đơn Giá HĐ', 'Tổng Xuất Cty (Đạt / Loại)', 'Trị giá hàng Đạt', 'Tiến Độ Giao Hàng Thành Phẩm Đan'].map(header => (
-                    <th key={header} className="whitespace-nowrap" style={{ padding: '9px 10px', color: '#475569', textAlign: header.includes('Giá') || header.includes('Tổng HĐ') || header.includes('Tiền Cọc') || header.includes('Xuất Cty') || header.includes('Khung') ? 'right' : 'left', fontSize: '12px' }}>
+                  {['Hợp Đồng / Đối Tác', 'Mã Hàng / Tên Hàng', 'Khung Nhận HĐ Cty', 'Tổng HĐ (Dự kiến)', 'Tiền Cọc', 'Đơn Giá HĐ', 'Tổng Xuất Cty (Đạt / Loại)', 'Doanh Thu Thực Tế (Đạt)', 'Tiến Độ Giao Hàng Thành Phẩm Đan'].map(header => (
+                    <th key={header} className="whitespace-nowrap" style={{ padding: '9px 10px', color: '#475569', textAlign: header.includes('Giá') || header.includes('Tổng HĐ') || header.includes('Tiền Cọc') || header.includes('Xuất Cty') || header.includes('Doanh Thu') || header.includes('Khung') ? 'right' : 'left', fontSize: '12px' }}>
                       {header}
                     </th>
                   ))}
                 </tr>
               </thead>
               <tbody>
-                {unsettledRevenueContracts.map(({ contract, contractQuantity, unitPrice, contractTotalAmount, goodQuantity, defectiveQuantity, totalExportQuantity, realizedRevenue, receivedFrames, fulfillmentPercent, exportCount }) => {
+                {filteredUnsettledRevenueContracts.map(({ contract, contractQuantity, unitPrice, contractTotalAmount, goodQuantity, defectiveQuantity, totalExportQuantity, realizedRevenue, receivedFrames, fulfillmentPercent, exportCount }) => {
                   const unit = contract.unit || 'sản phẩm';
                   const receivedDeposit = getContractReceivedDeposit(contract);
                   return (
@@ -2363,25 +2424,27 @@ export default function DashboardView({
                     </tr>
                   );
                 })}
-                {unsettledRevenueContracts.length === 0 && (
+                {filteredUnsettledRevenueContracts.length === 0 && (
                   <tr>
                     <td colSpan={9} className="whitespace-nowrap" style={{ padding: '20px', textAlign: 'center', color: '#64748b' }}>
-                      {parentContracts.length > 0 ? 'Tất cả HĐ đã được thanh lý.' : 'Chưa có hợp đồng công ty để hiển thị.'}
+                      {unsettledRevenueContracts.length === 0
+                        ? parentContracts.length > 0 ? 'Tất cả HĐ đã được thanh lý.' : 'Chưa có hợp đồng công ty để hiển thị.'
+                        : 'Không có HĐ chưa thanh lý khớp bộ lọc.'}
                     </td>
                   </tr>
                 )}
               </tbody>
-              {unsettledRevenueContracts.length > 0 && (
+              {filteredUnsettledRevenueContracts.length > 0 && (
                 <tfoot>
                   <tr style={{ backgroundColor: '#f1f5f9', fontWeight: 800, borderTop: '2px solid #cbd5e1' }}>
-                    <td colSpan={3} className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right', color: '#1e293b' }}>Tổng HĐ chưa thanh lý:</td>
-                    <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right', color: '#1e40af' }}>{formatCurrency(unsettledRevenueTotals.contractValue)}</td>
-                    <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right', color: unsettledRevenueTotals.receivedDeposits > 0 ? '#166534' : '#64748b' }}>
-                      {unsettledRevenueTotals.receivedDeposits > 0 ? formatCurrency(unsettledRevenueTotals.receivedDeposits) : '—'}
+                    <td colSpan={3} className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right', color: '#1e293b' }}>Tổng theo bộ lọc:</td>
+                    <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right', color: '#1e40af' }}>{formatCurrency(filteredRevenueTotals.contractValue)}</td>
+                    <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right', color: filteredRevenueTotals.receivedDeposits > 0 ? '#166534' : '#64748b' }}>
+                      {filteredRevenueTotals.receivedDeposits > 0 ? formatCurrency(filteredRevenueTotals.receivedDeposits) : '—'}
                     </td>
                     <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right' }}>—</td>
                     <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right', color: '#1e293b' }}>
-                      {unsettledRevenueTotals.totalExportByUnit.map(({ unit, good, defective, total }) => (
+                      {filteredRevenueTotals.totalExportByUnit.map(({ unit, good, defective, total }) => (
                         <div key={unit} style={{ color: '#475569' }}>
                           <span style={{ color: '#166534' }}>{formatNumber(good)} đạt</span>
                           {' / '}
@@ -2391,7 +2454,7 @@ export default function DashboardView({
                         </div>
                       ))}
                     </td>
-                    <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right', color: '#166534', fontSize: '15px' }}>{formatCurrency(unsettledRevenueTotals.realizedRevenue)}</td>
+                    <td className="whitespace-nowrap" style={{ padding: '10px', textAlign: 'right', color: '#166534', fontSize: '15px' }}>{formatCurrency(filteredRevenueTotals.realizedRevenue)}</td>
                     <td className="whitespace-nowrap" style={{ padding: '10px' }}>—</td>
                   </tr>
                 </tfoot>
