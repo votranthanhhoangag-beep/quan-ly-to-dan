@@ -1,5 +1,5 @@
 import ExcelExportTable from './ExcelExportTable';
-import { useCallback, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ProductImageLightbox } from './CategoryManager';
 import { useApp, type ContractItem } from '../context/AppContext';
 import { exportRowsToExcel } from '../utils/exportExcel';
@@ -197,6 +197,7 @@ export default function DashboardView({
   const investmentEntries = Array.isArray(loadedInvestmentEntries) ? loadedInvestmentEntries : EMPTY_ARRAY;
   const [revenueProductSearch, setRevenueProductSearch] = useState('');
   const [revenueMonth, setRevenueMonth] = useState('');
+  const [revenueCurrentPage, setRevenueCurrentPage] = useState(1);
   const [productSearchTerm, setProductSearchTerm] = useState('');
   const [selectedProductCode, setSelectedProductCode] = useState('');
   const [activeProductSuggestion, setActiveProductSuggestion] = useState(0);
@@ -1041,6 +1042,71 @@ export default function DashboardView({
       totalExportByUnit: Array.from(totalsByUnit.values())
     };
   }, [filteredUnsettledRevenueContracts]);
+  const revenuePageSize = 5;
+  const revenuePageCount = Math.max(1, Math.ceil(filteredUnsettledRevenueContracts.length / revenuePageSize));
+  const currentRevenuePage = Math.min(revenueCurrentPage, revenuePageCount);
+  const revenuePageStart = filteredUnsettledRevenueContracts.length > 0
+    ? (currentRevenuePage - 1) * revenuePageSize + 1
+    : 0;
+  const revenuePageEnd = Math.min(currentRevenuePage * revenuePageSize, filteredUnsettledRevenueContracts.length);
+  const visibleRevenueContracts = filteredUnsettledRevenueContracts.slice(
+    (currentRevenuePage - 1) * revenuePageSize,
+    currentRevenuePage * revenuePageSize
+  );
+
+  useEffect(() => {
+    setRevenueCurrentPage(page => Math.min(page, revenuePageCount));
+  }, [revenuePageCount]);
+
+  const revenueExportRows = useMemo(() => {
+    const detailRows = filteredUnsettledRevenueContracts.map(({
+      contract,
+      contractQuantity,
+      unitPrice,
+      contractTotalAmount,
+      goodQuantity,
+      defectiveQuantity,
+      totalExportQuantity,
+      realizedRevenue,
+      receivedFrames,
+      fulfillmentPercent,
+      exportCount
+    }) => {
+      const unit = contract.unit || 'sản phẩm';
+      return [
+        contract.contractNo || '—',
+        `${contract.productCode || '—'}\n${contract.productName || '—'}`,
+        `${formatNumber(receivedFrames)} / ${formatNumber(contractQuantity)} = ${contractQuantity > 0 ? `${Math.min(100, Math.round(receivedFrames / contractQuantity * 100))}%` : '—'} ${unit}`,
+        `${formatNumber(contractQuantity)} ${unit}\n${formatCurrency(contractTotalAmount)}`,
+        getContractReceivedDeposit(contract) > 0 ? formatCurrency(getContractReceivedDeposit(contract)) : '—',
+        formatCurrency(unitPrice),
+        `${formatNumber(goodQuantity)} đạt / ${formatNumber(defectiveQuantity)} loại = ${formatNumber(totalExportQuantity)} ${unit}${exportCount > 0 ? `\n${exportCount} đợt xuất` : ''}`,
+        formatCurrency(realizedRevenue),
+        `${formatNumber(goodQuantity)} / ${formatNumber(contractQuantity)} = ${fulfillmentPercent}%`
+      ];
+    });
+    const totalExportText = filteredRevenueTotals.totalExportByUnit
+      .map(({ unit, good, defective, total }) =>
+        `${formatNumber(good)} đạt / ${formatNumber(defective)} loại = ${formatNumber(total)} ${unit}`
+      )
+      .join('\n');
+
+    return [
+      ...detailRows,
+      [
+        'Tổng theo bộ lọc:',
+        '',
+        '',
+        formatCurrency(filteredRevenueTotals.contractValue),
+        filteredRevenueTotals.receivedDeposits > 0 ? formatCurrency(filteredRevenueTotals.receivedDeposits) : '—',
+        '—',
+        totalExportText,
+        formatCurrency(filteredRevenueTotals.realizedRevenue),
+        '—'
+      ]
+    ];
+  }, [filteredRevenueTotals, filteredUnsettledRevenueContracts]);
+
   const settledParentContracts = useMemo(
     () => parentContracts.filter(isParentContractSettled),
     [parentContracts]
@@ -2378,7 +2444,10 @@ export default function DashboardView({
               <input
                 type="search"
                 value={revenueProductSearch}
-                onChange={event => setRevenueProductSearch(event.target.value)}
+                onChange={event => {
+                  setRevenueProductSearch(event.target.value);
+                  setRevenueCurrentPage(1);
+                }}
                 placeholder="Nhập mã SD..., tên hàng hoặc số HĐ..."
                 aria-label="Tìm mã hàng, tên hàng, số hợp đồng hoặc đối tác trong bảng doanh thu"
                 style={{ width: '100%', minHeight: '38px', boxSizing: 'border-box', padding: '8px 10px', border: '1px solid #cbd5e1', borderRadius: '6px' }}
@@ -2388,7 +2457,10 @@ export default function DashboardView({
               <span style={{ color: '#475569', fontSize: '12px', fontWeight: 700 }}>Tháng hợp đồng</span>
               <select
                 value={revenueMonth}
-                onChange={event => setRevenueMonth(event.target.value)}
+                onChange={event => {
+                  setRevenueMonth(event.target.value);
+                  setRevenueCurrentPage(1);
+                }}
                 aria-label="Lọc hợp đồng theo tháng hạn giao"
                 style={{ width: '100%', minHeight: '38px', boxSizing: 'border-box', padding: '8px 10px', border: '1px solid #cbd5e1', borderRadius: '6px', backgroundColor: '#fff' }}
               >
@@ -2408,6 +2480,7 @@ export default function DashboardView({
           </div>
           <div className="w-full overflow-x-auto -webkit-overflow-scrolling-touch my-2 shadow-sm rounded-lg border border-gray-100 erp-table-scroll" style={{ overflowX: 'auto' }}>
             <ExcelExportTable
+              exportRows={revenueExportRows}
               exportFilters={{
                 Tim_kiem: revenueProductSearch.trim() || 'Tat_ca',
                 Thang: revenueMonth ? `${revenueMonth.slice(5, 7)}-${revenueMonth.slice(0, 4)}` : 'Tat_ca_thang'
@@ -2436,7 +2509,7 @@ export default function DashboardView({
                 </tr>
               </thead>
               <tbody>
-                {filteredUnsettledRevenueContracts.map(({ contract, contractQuantity, unitPrice, contractTotalAmount, goodQuantity, defectiveQuantity, totalExportQuantity, realizedRevenue, receivedFrames, fulfillmentPercent, exportCount }) => {
+                {visibleRevenueContracts.map(({ contract, contractQuantity, unitPrice, contractTotalAmount, goodQuantity, defectiveQuantity, totalExportQuantity, realizedRevenue, receivedFrames, fulfillmentPercent, exportCount }) => {
                   const unit = contract.unit || 'sản phẩm';
                   const receivedDeposit = getContractReceivedDeposit(contract);
                   return (
@@ -2538,6 +2611,47 @@ export default function DashboardView({
               </tfoot>
             </ExcelExportTable>
           </div>
+          <nav
+            aria-label="Phân trang bảng doanh thu theo hợp đồng"
+            style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', marginTop: '10px' }}
+          >
+            <span aria-live="polite" style={{ color: '#475569', fontSize: '12px', fontWeight: 700 }}>
+              Trang {currentRevenuePage} / {revenuePageCount} · Hiển thị {revenuePageStart}-{revenuePageEnd} / {filteredUnsettledRevenueContracts.length} HĐ
+            </span>
+            <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '5px' }}>
+              <button
+                type="button"
+                onClick={() => setRevenueCurrentPage(page => Math.max(1, page - 1))}
+                disabled={currentRevenuePage <= 1}
+                aria-label="Trang trước"
+                style={{ minHeight: '36px', padding: '6px 10px', border: '1px solid #cbd5e1', borderRadius: '6px', backgroundColor: '#fff', color: '#334155', fontWeight: 700, cursor: currentRevenuePage <= 1 ? 'not-allowed' : 'pointer', opacity: currentRevenuePage <= 1 ? 0.55 : 1 }}
+              >
+                Trước
+              </button>
+              {Array.from({ length: revenuePageCount }, (_, index) => index + 1).map(page => (
+                <button
+                  key={page}
+                  type="button"
+                  onClick={() => setRevenueCurrentPage(page)}
+                  aria-label={`Trang ${page}`}
+                  aria-current={currentRevenuePage === page ? 'page' : undefined}
+                  disabled={currentRevenuePage === page}
+                  style={{ minWidth: '36px', minHeight: '36px', padding: '6px 9px', border: '1px solid #cbd5e1', borderRadius: '6px', backgroundColor: currentRevenuePage === page ? '#2563eb' : '#fff', color: currentRevenuePage === page ? '#fff' : '#334155', fontWeight: 700, cursor: currentRevenuePage === page ? 'default' : 'pointer' }}
+                >
+                  {page}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => setRevenueCurrentPage(page => Math.min(revenuePageCount, page + 1))}
+                disabled={currentRevenuePage >= revenuePageCount}
+                aria-label="Trang sau"
+                style={{ minHeight: '36px', padding: '6px 10px', border: '1px solid #cbd5e1', borderRadius: '6px', backgroundColor: '#fff', color: '#334155', fontWeight: 700, cursor: currentRevenuePage >= revenuePageCount ? 'not-allowed' : 'pointer', opacity: currentRevenuePage >= revenuePageCount ? 0.55 : 1 }}
+              >
+                Sau
+              </button>
+            </div>
+          </nav>
         </div>
       </section>
       <section
