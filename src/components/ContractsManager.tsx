@@ -1,6 +1,5 @@
 import ExcelExportTable from './ExcelExportTable';
 import React, { useCallback, useEffectEvent, useMemo, useState, useEffect, useRef } from 'react';
-import { createPortal } from 'react-dom';
 import { useApp, type CategoryItem, type ContractItem, type ContractSettlement, type InvestmentEntry } from '../context/AppContext';
 import { filterPhoneDigits, isValidVietnamMobileNumber } from '../utils/vietnamPhone';
 import { getHighestMaterialUnitPrice, getLatestMaterialUnitPrice, matchesMaterialIdentity, matchesMaterialNameSearch } from '../utils/materialSearch';
@@ -238,18 +237,30 @@ interface SubContractSlipData {
   createdAt: Date;
 }
 
+export type ContractManagerTab =
+  | 'PARENT'
+  | 'SUB'
+  | 'REVISION'
+  | 'FRAME_MGMT'
+  | 'DEPOSIT_TRACKING'
+  | 'INVESTMENT';
+
 interface ContractsManagerProps {
   requestedEditContractId?: string | number | null;
   onEditRequestHandled?: () => void;
   requestedSettlementContractId?: string | number | null;
   onSettlementRequestHandled?: () => void;
+  requestedMobileTab?: ContractManagerTab | null;
+  onMobileTabHandled?: () => void;
 }
 
 export const ContractsManager: React.FC<ContractsManagerProps> = ({
   requestedEditContractId,
   onEditRequestHandled,
   requestedSettlementContractId,
-  onSettlementRequestHandled
+  onSettlementRequestHandled,
+  requestedMobileTab,
+  onMobileTabHandled
 }) => {
   const { user, hasPermission } = useAuth();
   const isWarehouseUser = user?.role === 'kho_to_dan';
@@ -476,8 +487,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
     setRequiredDeposit(rawVal);
   };
 
-  const [activeTab, setActiveTab] = useState<'PARENT' | 'SUB' | 'REVISION' | 'FRAME_MGMT' | 'DEPOSIT_TRACKING' | 'INVESTMENT'>(isWarehouseUser ? 'SUB' : 'PARENT');
-  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<ContractManagerTab>(isWarehouseUser ? 'SUB' : 'PARENT');
   const contractsManagerRef = useRef<HTMLDivElement>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const submissionLock = useRef(false);
@@ -1523,11 +1533,21 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
   const selectMobileTab = (tab: typeof activeTab) => {
     if (tab !== 'INVESTMENT') resetForm();
     setActiveTab(tab);
-    setIsMobileMenuOpen(false);
     requestAnimationFrame(() => {
       contractsManagerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
   };
+
+  const handleRequestedMobileTab = useEffectEvent(() => {
+    if (!requestedMobileTab || isWarehouseUser) return;
+    selectMobileTab(requestedMobileTab);
+    onMobileTabHandled?.();
+  });
+
+  useEffect(() => {
+    if (!requestedMobileTab) return;
+    handleRequestedMobileTab();
+  }, [requestedMobileTab]);
 
   const openFrameExportModal = (item: any) => {
     setFrameExportContract(item);
@@ -2703,60 +2723,6 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
 
   return (
     <div ref={contractsManagerRef} className="contracts-manager-root" style={{ padding: '16px', backgroundColor: '#ffffff', borderRadius: '12px', boxShadow: '0 1px 3px rgba(0,0,0,0.1)', border: '1px solid #e2e8f0', width: '100%', boxSizing: 'border-box' }}>
-      {!isWarehouseUser && createPortal(
-        <>
-          <button
-            type="button"
-            className="contracts-mobile-menu-trigger fixed z-50"
-            aria-label={isMobileMenuOpen ? 'Đóng menu hợp đồng' : 'Mở menu hợp đồng'}
-            aria-expanded={isMobileMenuOpen}
-            aria-controls="contracts-mobile-menu"
-            onClick={() => setIsMobileMenuOpen(open => !open)}
-          >
-            ⋮
-          </button>
-          {isMobileMenuOpen && (
-            <div id="contracts-mobile-menu" className="contracts-mobile-menu fixed z-50" role="menu" aria-label="Các chức năng hợp đồng">
-              {[
-                { id: 'PARENT', label: '🏢 1. Tạo HĐ CTY', color: '#2563eb' },
-                { id: 'SUB', label: '🧺 2. Tạo HĐ TỔ ĐAN', color: '#7c3aed' },
-                { id: 'REVISION', label: '🔄 3. Phụ Lục Giá & SL', color: '#d97706' },
-                { id: 'FRAME_MGMT', label: '📦 4. Quản Lý Khung Tổ Đan', color: '#0284c7' },
-                { id: 'DEPOSIT_TRACKING', label: '💰 5. Bảng Theo Dõi Nhận & Chi Cọc', color: '#059669' },
-                { id: 'INVESTMENT', label: '💵 6. Vốn Đầu Tư', color: '#b45309' }
-              ].map(tab => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="menuitem"
-                  className="contracts-mobile-menu-item"
-                  aria-current={activeTab === tab.id ? 'page' : undefined}
-                  style={{
-                    backgroundColor: activeTab === tab.id ? tab.color : '#fff',
-                    color: activeTab === tab.id ? '#fff' : '#334155'
-                  }}
-                  onClick={() => selectMobileTab(tab.id as typeof activeTab)}
-                >
-                  {tab.label}
-                </button>
-              ))}
-              <button
-                type="button"
-                role="menuitem"
-                className="contracts-mobile-menu-item contracts-mobile-menu-refresh"
-                disabled={isRefreshing}
-                onClick={() => {
-                  setIsMobileMenuOpen(false);
-                  reloadData();
-                }}
-              >
-                {isRefreshing ? 'Đang tải...' : '🔄 Làm mới'}
-              </button>
-            </div>
-          )}
-        </>,
-        document.body
-      )}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap', marginBottom: '16px' }}>
         <h2 style={{ fontSize: '20px', fontWeight: 'bold', color: '#1e293b', margin: 0 }}>
           {isWarehouseUser ? '🧺 Danh Sách Hợp Đồng Tổ Đan' : '📋 Quản Lý HĐ CTY & HĐ TỔ ĐAN (Truy Vết Theo Mã Hàng)'}

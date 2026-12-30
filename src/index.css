@@ -14,99 +14,6 @@ body {
   color: #0f172a;
 }
 
-.contracts-mobile-menu-trigger,
-.contracts-mobile-menu {
-  display: none;
-}
-
-.contracts-mobile-menu-trigger {
-  position: fixed !important;
-  z-index: 50 !important;
-}
-
-.contracts-mobile-menu {
-  position: fixed !important;
-  z-index: 50 !important;
-}
-
-.contracts-mobile-menu-item {
-  display: block;
-  width: 100%;
-  min-height: 44px;
-  padding: 10px 12px;
-  border: 0;
-  border-radius: 6px;
-  background: #fff;
-  color: #334155;
-  font: inherit;
-  font-size: 14px;
-  font-weight: 700;
-  line-height: 1.35;
-  text-align: left;
-  cursor: pointer;
-  touch-action: manipulation;
-}
-
-.contracts-mobile-menu-item:disabled {
-  cursor: wait;
-  opacity: 0.65;
-}
-
-.contracts-mobile-menu-refresh {
-  border-top: 1px solid #e2e8f0;
-  border-radius: 0;
-  margin-top: 4px;
-  padding-top: 12px;
-}
-
-@media (max-width: 640px) {
-  .contracts-manager-root {
-    padding-top: calc(76px + env(safe-area-inset-top, 0px)) !important;
-  }
-
-  .contracts-desktop-tabs {
-    display: none !important;
-  }
-
-  .contracts-mobile-menu-trigger {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    top: max(10px, env(safe-area-inset-top, 0px));
-    right: 12px;
-    width: 44px;
-    height: 44px;
-    padding: 0 0 6px;
-    border: 1px solid #cbd5e1;
-    border-radius: 12px;
-    background: #fff;
-    color: #1e293b;
-    box-shadow: 0 3px 12px rgb(15 23 42 / 18%);
-    font: inherit;
-    font-size: 30px;
-    font-weight: 700;
-    line-height: 1;
-    cursor: pointer;
-    touch-action: manipulation;
-  }
-
-  .contracts-mobile-menu {
-    display: grid;
-    top: calc(max(10px, env(safe-area-inset-top, 0px)) + 52px);
-    right: 12px;
-    width: min(340px, calc(100vw - 24px));
-    max-height: calc(100dvh - max(10px, env(safe-area-inset-top, 0px)) - 64px);
-    gap: 4px;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    padding: 8px;
-    border: 1px solid #cbd5e1;
-    border-radius: 12px;
-    background: #fff;
-    box-shadow: 0 8px 28px rgb(15 23 42 / 22%);
-  }
-}
-
 .category-code-image-group {
   display: inline-flex;
   align-items: center;
@@ -866,6 +773,11 @@ main textarea {
     display: none;
   }
 
+.erp-sidebar-contract-tabs,
+.erp-sidebar-refresh {
+  display: none;
+}
+
 .erp-mobile-account-menu {
     display: none;
   }
@@ -1204,6 +1116,7 @@ main textarea {
       width: min(85vw, 300px) !important;
       height: 100dvh !important;
       max-height: 100dvh;
+      padding-top: env(safe-area-inset-top, 0px);
       transform: translateX(-105%);
       visibility: hidden;
       transition: transform 180ms ease, visibility 180ms ease;
@@ -1242,16 +1155,91 @@ main textarea {
     }
 
     .erp-mobile-menu-button {
+      position: fixed !important;
+      top: max(10px, env(safe-area-inset-top, 0px));
+      left: 12px;
+      z-index: 50 !important;
       display: inline-grid;
       flex: 0 0 40px;
-      width: 40px;
-      height: 40px;
+      width: 44px;
+      height: 44px;
       place-items: center;
       border: 1px solid #cbd5e1;
-      border-radius: 8px;
+      border-radius: 12px;
       background: #fff;
       color: #1e293b;
-      font-size: 19px;
+      box-shadow: 0 3px 12px rgb(15 23 42 / 18%);
+      font: inherit;
+      font-size: 30px;
+      font-weight: 700;
+      line-height: 1;
+      cursor: pointer;
+      touch-action: manipulation;
+    }
+
+    .erp-sidebar-contract-tabs {
+      display: grid;
+      gap: 5px;
+      margin-top: 8px;
+      padding-top: 12px;
+      border-top: 1px solid #334155;
+    }
+
+    .erp-sidebar-contract-tabs > span {
+      padding: 2px 8px 5px;
+      color: #94a3b8;
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+    }
+
+    .erp-sidebar-contract-tabs > button,
+    .erp-sidebar-refresh {
+      min-height: 44px;
+      padding: 10px 12px;
+      border: 0;
+      border-radius: 7px;
+      background: transparent;
+      color: #cbd5e1;
+      font: inherit;
+      font-size: 13px;
+      font-weight: 700;
+      text-align: left;
+      cursor: pointer;
+      touch-action: manipulation;
+    }
+
+    .erp-sidebar-contract-tabs > button:hover,
+    .erp-sidebar-refresh:hover {
+      background: #1e293b;
+      color: #fff;
+    }
+
+    .erp-sidebar-refresh {
+      display: block;
+      flex: 0 0 auto;
+      width: calc(100% - 24px);
+      margin: 0 12px 12px;
+      border-top: 1px solid #334155;
+      border-radius: 0;
+      color: #fff;
+    }
+
+    .erp-sidebar-refresh:disabled {
+      cursor: wait;
+      opacity: 0.65;
+    }
+
+    .contracts-desktop-tabs {
+      display: none !important;
+    }
+
+    .erp-main {
+      padding-top: calc(76px + env(safe-area-inset-top, 0px)) !important;
+    }
+
+    .contracts-manager-root {
+      scroll-margin-top: calc(76px + env(safe-area-inset-top, 0px));
     }
 
     .erp-topbar {
@@ -1398,6 +1386,7 @@ main textarea {
 
     .erp-main {
       padding: 8px !important;
+      padding-top: calc(76px + env(safe-area-inset-top, 0px)) !important;
     }
 }
 

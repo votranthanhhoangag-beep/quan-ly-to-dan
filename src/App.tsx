@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { AppProvider, useApp } from './context/AppContext';
 import CategoryManager from './components/CategoryManager';
-import { ContractsManager } from './components/ContractsManager';
+import { ContractsManager, type ContractManagerTab } from './components/ContractsManager';
 import InventoryReportManager from './components/InventoryReportManager';
 import InventoryStockReport from './components/InventoryStockReport';
 import MaterialStockReport from './components/MaterialStockReport';
@@ -46,6 +46,14 @@ const routeByTab: Record<string, string> = {
   userManagement: '/quan-ly-user'
 };
 const dashboardSettlementStorageKey = 'erp.dashboard.settlementContractId';
+const mobileContractTabs: Array<{ id: ContractManagerTab; label: string }> = [
+  { id: 'PARENT', label: '🏢 1. Tạo HĐ CTY' },
+  { id: 'SUB', label: '🧺 2. Tạo HĐ TỔ ĐAN' },
+  { id: 'REVISION', label: '🔄 3. Phụ Lục Giá & SL' },
+  { id: 'FRAME_MGMT', label: '📦 4. Quản Lý Khung Tổ Đan' },
+  { id: 'DEPOSIT_TRACKING', label: '💰 5. Bảng Theo Dõi Nhận & Chi Cọc' },
+  { id: 'INVESTMENT', label: '💵 6. Vốn Đầu Tư' }
+];
 
 function VehicleExpiryBadge() {
   const { vehicles = [] } = useApp();
@@ -329,6 +337,7 @@ function AppContent({ initialTab }: { initialTab: string }) {
   const [isAssistantOpen, setIsAssistantOpen] = useState(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [isMobileAccountMenuOpen, setIsMobileAccountMenuOpen] = useState(false);
+  const [requestedContractsMobileTab, setRequestedContractsMobileTab] = useState<ContractManagerTab | null>(null);
   const assistantReminders = useMemo(
     () => analyzeAiAssistant({ contracts, slips, depositSlips, knittingExportSlips }),
     [contracts, depositSlips, knittingExportSlips, slips]
@@ -357,11 +366,17 @@ function AppContent({ initialTab }: { initialTab: string }) {
     : visibleMenuItems[0]?.id || 'auditLogs';
 
   const navigateToTab = (tabId: string) => {
+    if (tabId !== 'contracts') setRequestedContractsMobileTab(null);
     if (tabId === 'inventory') setInventoryInitialTab('FRAME_STOCK');
     setSelectedTab(tabId);
     setIsMobileSidebarOpen(false);
     const route = routeByTab[tabId];
     if (route) navigate(route);
+  };
+
+  const navigateToContractTab = (tab: ContractManagerTab) => {
+    setRequestedContractsMobileTab(tab);
+    navigateToTab('contracts');
   };
 
   const openContractSettlementFromDashboard = (contractId: string | number) => {
@@ -523,7 +538,7 @@ function AppContent({ initialTab }: { initialTab: string }) {
             onClick={() => setIsMobileSidebarOpen(false)}
           />
         )}
-        <aside className={`erp-sidebar${isMobileSidebarOpen ? ' is-open' : ''}`} aria-label="Menu điều hướng" style={{ width: '260px', backgroundColor: '#0f172a', color: '#ffffff', display: 'flex', flexDirection: 'column', position: 'sticky', top: 0, height: '100vh', flexShrink: 0, borderRight: '1px solid #e5e7eb', boxShadow: '4px 0 12px rgba(0,0,0,0.15)', zIndex: 10 }}>
+        <aside id="erp-sidebar-navigation" className={`erp-sidebar${isMobileSidebarOpen ? ' is-open' : ''}`} aria-label="Menu điều hướng" style={{ width: '260px', backgroundColor: '#0f172a', color: '#ffffff', display: 'flex', flexDirection: 'column', position: 'sticky', top: 0, height: '100vh', flexShrink: 0, borderRight: '1px solid #e5e7eb', boxShadow: '4px 0 12px rgba(0,0,0,0.15)', zIndex: 10 }}>
           <SystemBranding />
 
           {/* Danh Sách Nút Bấm Menu Dọc */}
@@ -557,7 +572,33 @@ function AppContent({ initialTab }: { initialTab: string }) {
                 </button>
               );
             })}
+            {visibleMenuItems.some(item => item.id === 'contracts') && user?.role !== 'kho_to_dan' && (
+              <div className="erp-sidebar-contract-tabs" aria-label="Các tab hợp đồng">
+                <span>HỢP ĐỒNG · TAB 1–6</span>
+                {mobileContractTabs.map(tab => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => navigateToContractTab(tab.id)}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            )}
           </nav>
+          <button
+            type="button"
+            className="erp-sidebar-refresh"
+            onClick={() => {
+              setIsMobileSidebarOpen(false);
+              reloadData();
+            }}
+            disabled={isRefreshing}
+            aria-busy={isRefreshing}
+          >
+            {isRefreshing ? 'Đang tải...' : '🔄 Làm mới'}
+          </button>
 
           {/* Footer Sidebar */}
           <div className="erp-sidebar-footer" style={{ padding: '16px', borderTop: '1px solid #1e293b', backgroundColor: '#020617', textAlign: 'center', fontSize: '11px', color: '#64748b', fontWeight: '600' }}>
@@ -573,12 +614,13 @@ function AppContent({ initialTab }: { initialTab: string }) {
             <header className="erp-topbar">
               <button
                 type="button"
-                className="erp-mobile-menu-button"
+                className="erp-mobile-menu-button fixed z-50"
                 onClick={() => setIsMobileSidebarOpen(true)}
                 aria-label="Mở menu điều hướng"
                 aria-expanded={isMobileSidebarOpen}
+                aria-controls="erp-sidebar-navigation"
               >
-                ☰
+                ≡
               </button>
               <strong className="erp-page-title" style={{ color: '#334155', fontSize: '14px' }}>
                 {visibleMenuItems.find(item => item.id === activeTab)?.label.replace(/^[^ ]+ /u, '') || 'ERP Lục Bình'}
@@ -666,6 +708,8 @@ function AppContent({ initialTab }: { initialTab: string }) {
                   }}
                   requestedSettlementContractId={requestedSettlementContractId}
                   onSettlementRequestHandled={handleSettlementRequestHandled}
+                  requestedMobileTab={requestedContractsMobileTab}
+                  onMobileTabHandled={() => setRequestedContractsMobileTab(null)}
                 />
               </ErrorBoundary>
             )}
