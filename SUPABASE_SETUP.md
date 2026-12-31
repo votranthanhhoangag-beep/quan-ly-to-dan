@@ -126,4 +126,57 @@ using (
 
 Storage cần được cấu hình bucket và policy này trước khi tải/xem/xóa tệp thanh lý. Không cấp quyền `UPDATE` vì ứng dụng tạo đường dẫn duy nhất cho mỗi tệp; khi xóa, ứng dụng gỡ metadata khỏi HĐ CTY rồi xóa object khỏi Storage.
 
+### Chứng từ phiếu kho
+
+Ảnh/PDF đính kèm phiếu kho được lưu trong bucket riêng tư `inventory-attachments`. Ảnh được nén thành thumbnail và bản HD; PDF giữ nguyên nội dung, tối đa 20 MB. Bản ghi phiếu kho chỉ lưu tên tệp, MIME type và đường dẫn Storage; xem tệp bằng URL ký tạm thời. Chạy SQL sau trong Supabase SQL Editor trước khi dùng chức năng đính kèm:
+
+```sql
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values (
+  'inventory-attachments',
+  'inventory-attachments',
+  false,
+  20971520,
+  array['image/jpeg', 'image/webp', 'application/pdf']::text[]
+)
+on conflict (id) do update
+set name = excluded.name,
+    public = false,
+    file_size_limit = excluded.file_size_limit,
+    allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists "Authenticated users upload inventory attachments" on storage.objects;
+drop policy if exists "Authenticated users read inventory attachments" on storage.objects;
+drop policy if exists "Authenticated users delete inventory attachments" on storage.objects;
+
+create policy "Authenticated users upload inventory attachments"
+on storage.objects
+for insert
+to authenticated
+with check (
+  bucket_id = 'inventory-attachments'
+  and (storage.foldername(name))[1] = (select auth.uid()::text)
+);
+
+create policy "Authenticated users read inventory attachments"
+on storage.objects
+for select
+to authenticated
+using (
+  bucket_id = 'inventory-attachments'
+  and (storage.foldername(name))[1] = (select auth.uid()::text)
+);
+
+create policy "Authenticated users delete inventory attachments"
+on storage.objects
+for delete
+to authenticated
+using (
+  bucket_id = 'inventory-attachments'
+  and (storage.foldername(name))[1] = (select auth.uid()::text)
+);
+```
+
+Tệp được lưu dưới thư mục `<user-id>/inventory-slips/`; policy chỉ cho phép người dùng đã đăng nhập tải/xem/xóa tệp trong thư mục của chính họ. Ảnh được nén tối đa 2 MB mỗi biến thể; không cấp quyền `UPDATE` vì mỗi lần tải dùng đường dẫn duy nhất.
+
 Audit events are written directly through the `write_audit_log` RPC and read from `audit_logs` in Supabase. The RPC derives the actor and role from the authenticated Supabase user/profile. Admins can read their server-side audit events; events are append-only for application clients.

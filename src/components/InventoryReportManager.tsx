@@ -1,7 +1,7 @@
 import ExcelExportTable from './ExcelExportTable';
 import React, { useCallback, useMemo, useRef, useState, useEffect } from 'react';
-import { useApp, type CategoryItem, type CompanyContractReceiptAllocation, type SlipItem } from '../context/AppContext';
-import { ImageCaptureInput } from './ImageCaptureInput';
+import { useApp, type CategoryItem, type CompanyContractReceiptAllocation, type ContractSettlementAttachment, type SlipItem } from '../context/AppContext';
+import { SlipAttachmentInput } from './SlipAttachmentInput';
 import FrameStockReport from './FrameStockReport';
 import { getLatestMaterialUnitPrice, matchesMaterialNameSearch } from '../utils/materialSearch';
 import { usePersistentFormDraft } from '../hooks/usePersistentFormDraft';
@@ -9,8 +9,12 @@ import { useAuth } from '../context/AuthContext';
 import { logDailyAction } from '../utils/logger';
 import { matchesMonthFilter, normalizeFilterText } from '../utils/listFilters';
 import ExcelImportPanel from './ExcelImportPanel';
+import { supabase } from '../services/supabaseClient';
+import { compressProductImage } from '../utils/productImage';
 
 type MaterialUnit = string;
+const INVENTORY_ATTACHMENT_BUCKET = 'inventory-attachments';
+const MAX_INVENTORY_PDF_SIZE_BYTES = 20 * 1024 * 1024;
 
 interface AccompanyingMaterial {
   materialId: number;
@@ -78,9 +82,11 @@ interface StockTransaction {
   unit: string;
   partnerName: string;
   partner?: string;
+  driverName?: string;
   note: string;
   image?: string;
   imageProof?: string;
+  attachments?: ContractSettlementAttachment[];
   sizeQuantities?: { [key: string]: number | string };
   accompanyingMaterials?: AccompanyingMaterial[];
   companyReturnLines?: SlipItem['companyReturnLines'];
@@ -154,13 +160,15 @@ export default function InventoryManager({
     : [], [materials]);
 
   const handleAdd = (payload: any) => {
-    if (addInventoryLog) addInventoryLog(payload);
-    else if (addSlip) addSlip(payload);
+    if (addInventoryLog) return addInventoryLog(payload);
+    if (addSlip) return addSlip(payload);
+    throw new Error('Không tìm thấy thao tác lưu phiếu kho.');
   };
 
   const handleUpdate = (payload: any) => {
-    if (updateInventoryLog) updateInventoryLog(payload);
-    else if (updateSlip) updateSlip(payload);
+    if (updateInventoryLog) return updateInventoryLog(payload);
+    if (updateSlip) return updateSlip(payload);
+    throw new Error('Không tìm thấy thao tác cập nhật phiếu kho.');
   };
 
   // HÀM XÓA ĐÃ ĐƯỢC CHUẨN HÓA ĐỂ ĐẢM BẢO XÓA THÀNH CÔNG TỪ MỌI NGUỒN CONTEXT
@@ -198,8 +206,11 @@ export default function InventoryManager({
   const [productName, setProductName] = useState<string>('');
   const [quantity, setQuantity] = useState<string>('1');
   const [partnerName, setPartnerName] = useState<string>('');
+  const [driverName, setDriverName] = useState<string>('');
   const [note, setNote] = useState<string>('');
   const [transactionImage, setTransactionImage] = useState<string>('');
+  const [attachmentFile, setAttachmentFile] = useState<File | null>(null);
+  const [existingAttachments, setExistingAttachments] = useState<ContractSettlementAttachment[]>([]);
 
   const [unitOption, setUnitOption] = useState<'BO' | 'CAI' | 'CA_HAI'>('BO');
   const [sizeQuantities, setSizeQuantities] = useState<{ [key: string]: string }>({});
@@ -224,6 +235,7 @@ export default function InventoryManager({
   const [isSupplementalFrameReceipt, setIsSupplementalFrameReceipt] = useState(false);
   const [historyContract, setHistoryContract] = useState<any | null>(null);
   const [enlargedProofImage, setEnlargedProofImage] = useState<string>('');
+  const [viewedSlipAttachment, setViewedSlipAttachment] = useState<{ attachment: ContractSettlementAttachment; url: string } | null>(null);
   const [frameReceiptPreview, setFrameReceiptPreview] = useState<FrameReceiptPreview | null>(null);
   const frameReceiptPrintAreaRef = useRef<HTMLDivElement>(null);
 
@@ -575,9 +587,12 @@ export default function InventoryManager({
     setSelectedProductCode(String(contract.productCode || ''));
     setProductName(String(contract.productName || ''));
     setPartnerName(getCompanyContractLabel(contract));
+    setDriverName('');
     setQuantity(String(remaining || ''));
     setNote('');
     setTransactionImage('');
+    setAttachmentFile(null);
+    setExistingAttachments([]);
     setSizeQuantities({});
     setAccompanyingMaterials([createAccompanyingMaterialRow()]);
     setShowForm(true);
@@ -763,6 +778,9 @@ export default function InventoryManager({
     setQuantity('1');
     setNote('');
     setTransactionImage('');
+    setDriverName('');
+    setAttachmentFile(null);
+    setExistingAttachments([]);
     setPartnerName('');
     setSizeQuantities({});
     setAccompanyingMaterials([createAccompanyingMaterialRow()]);
@@ -814,8 +832,11 @@ export default function InventoryManager({
     setProductName(item.productName || '');
     setQuantity(String(item.quantity || 1));
     setPartnerName(item.partnerName || item.partner || '');
+    setDriverName(item.driverName || '');
     setNote(item.note || '');
     setTransactionImage(item.image || item.imageProof || '');
+    setAttachmentFile(null);
+    setExistingAttachments(Array.isArray(item.attachments) ? item.attachments : []);
     setAccompanyingMaterials(Array.isArray(item.accompanyingMaterials) && item.accompanyingMaterials.length
       ? item.accompanyingMaterials.filter(Boolean).map((material, index) => ({
       id: `${item.id}-material-${index}`,
@@ -849,7 +870,7 @@ export default function InventoryManager({
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-const handleSaveTransaction = (e: React.FormEvent) => {
+const handleSaveTransaction = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submissionLock.current) return;
     if (!selectedProductCode) {
@@ -1033,22 +1054,108 @@ const handleSaveTransaction = (e: React.FormEvent) => {
       unit: finalUnit,
       partnerName,
       partner: partnerName,
+      driverName: driverName.trim(),
       note,
       image: transactionImage,
       imageProof: transactionImage,
+      attachments: existingAttachments.length > 0 ? existingAttachments : undefined,
       sizeQuantities: (isSetProduct && (unitOption === 'CAI' || unitOption === 'CA_HAI')) ? sizeQuantities : undefined,
       accompanyingMaterials: savedAccompanyingMaterials
     };
 
     const savedAsFrameReturn = frameReceiptMode && Boolean(selectedSubContract);
-    if (editingId) {
-      handleUpdate(payload);
-    } else {
-      handleAdd(payload);
+    const uploadedPaths: string[] = [];
+    try {
+      if (attachmentFile) {
+        if (!supabase || !user?.id) {
+          throw new Error('Chưa có phiên Supabase đang đăng nhập để lưu chứng từ.');
+        }
+
+        const isPdf = attachmentFile.type === 'application/pdf' || /\.pdf$/i.test(attachmentFile.name);
+        if (!isPdf && !attachmentFile.type.startsWith('image/')) {
+          throw new Error('Chỉ hỗ trợ ảnh hoặc tệp PDF.');
+        }
+
+        const storage = supabase.storage.from(INVENTORY_ATTACHMENT_BUCKET);
+        const attachmentId = crypto.randomUUID();
+        const safeSlipId = String(payload.id).replace(/[^a-zA-Z0-9_-]/g, '_');
+        const basePath = `${user.id}/inventory-slips/${safeSlipId}/${attachmentId}`;
+        let uploadedAttachment: ContractSettlementAttachment;
+
+        if (isPdf) {
+          if (attachmentFile.size > MAX_INVENTORY_PDF_SIZE_BYTES) {
+            throw new Error('Tệp PDF vượt giới hạn 20 MB.');
+          }
+          const storagePath = `${basePath}.pdf`;
+          const { error } = await storage.upload(storagePath, attachmentFile, {
+            contentType: 'application/pdf',
+            cacheControl: '3600'
+          });
+          if (error) throw error;
+          uploadedPaths.push(storagePath);
+          uploadedAttachment = {
+            id: attachmentId,
+            name: attachmentFile.name,
+            mimeType: 'application/pdf',
+            fileSizeBytes: attachmentFile.size,
+            storagePath,
+            rotation: 0
+          };
+        } else {
+          const variants = await compressProductImage(attachmentFile);
+          const thumbnailPath = `${basePath}-thumb.${variants.thumbnail.type === 'image/webp' ? 'webp' : 'jpg'}`;
+          const highResolutionPath = `${basePath}-hd.${variants.highResolution.type === 'image/webp' ? 'webp' : 'jpg'}`;
+          const { error: thumbnailError } = await storage.upload(thumbnailPath, variants.thumbnail, {
+            contentType: variants.thumbnail.type,
+            cacheControl: '31536000'
+          });
+          if (thumbnailError) throw thumbnailError;
+          uploadedPaths.push(thumbnailPath);
+          const { error: imageError } = await storage.upload(highResolutionPath, variants.highResolution, {
+            contentType: variants.highResolution.type,
+            cacheControl: '31536000'
+          });
+          if (imageError) throw imageError;
+          uploadedPaths.push(highResolutionPath);
+          uploadedAttachment = {
+            id: attachmentId,
+            name: attachmentFile.name,
+            mimeType: variants.highResolution.type,
+            fileSizeBytes: attachmentFile.size,
+            storagePath: highResolutionPath,
+            thumbnailPath,
+            highResolutionPath,
+            rotation: 0
+          };
+        }
+
+        payload.attachments = [...existingAttachments, uploadedAttachment];
+      }
+
+      const saved = editingId ? await handleUpdate(payload) : await handleAdd(payload);
+      if (saved === undefined) throw new Error('Hệ thống chưa xác nhận đã lưu phiếu kho.');
+    } catch (error) {
+      let cleanupWarning = '';
+      if (uploadedPaths.length && supabase) {
+        const { error: cleanupError } = await supabase.storage.from(INVENTORY_ATTACHMENT_BUCKET).remove(uploadedPaths);
+        if (cleanupError) {
+          console.error('Không thể dọn tệp phiếu kho chưa được gắn vào bản ghi:', cleanupError);
+          cleanupWarning = ' Một số tệp tải dở có thể còn trong Storage.';
+        }
+      }
+      console.error('Không thể lưu phiếu kho hoặc tải chứng từ:', error);
+      const message = error instanceof Error ? error.message : 'Lỗi không xác định khi lưu phiếu kho.';
+      alert(`❌ Không thể lưu phiếu kho. ${message}${cleanupWarning}`);
+      submissionLock.current = false;
+      setIsSubmitting(false);
+      return;
+    }
+
+    if (!editingId) {
       void logDailyAction({
         actionType: 'CREATE_IMPORT',
         title: `Tạo phiếu nhập ${finalSlipNo}`,
-        description: `${payload.productName} (${payload.productCode}), số lượng ${payload.quantity} ${payload.unit}${payload.partnerName ? `, đối tác ${payload.partnerName}` : ''}${payload.note ? `. Ghi chú: ${payload.note}` : ''}`,
+        description: `${payload.productName} (${payload.productCode}), số lượng ${payload.quantity} ${payload.unit}${payload.partnerName ? `, đối tác ${payload.partnerName}` : ''}${payload.driverName ? `, tài xế ${payload.driverName}` : ''}${payload.note ? `. Ghi chú: ${payload.note}` : ''}`,
         referenceId: payload.id
       }).catch(error => console.error('Đã lưu phiếu nhập nhưng không thể ghi nhật ký:', error));
     }
@@ -1069,10 +1176,8 @@ const handleSaveTransaction = (e: React.FormEvent) => {
       handleReset();
       setActiveTab(isSupplementalFrameReceipt ? 'KS_INCOMPLETE' : transType === 'NK_KHUNG' ? 'NK_KHUNG' : transType);
     }
-    window.setTimeout(() => {
-      submissionLock.current = false;
-      setIsSubmitting(false);
-    }, 700);
+    submissionLock.current = false;
+    setIsSubmitting(false);
   };
 
   const formatDateVN = (dateStr: string) => {
@@ -1081,6 +1186,23 @@ const handleSaveTransaction = (e: React.FormEvent) => {
     const parts = normalizedDate.split('T')[0].split('-');
     if (parts.length === 3) return `${parts[2]}/${parts[1]}/${parts[0]}`;
     return normalizedDate;
+  };
+
+  const openSlipAttachment = async (attachment: ContractSettlementAttachment) => {
+    if (!supabase) {
+      alert('Không thể mở chứng từ: chưa kết nối Supabase.');
+      return;
+    }
+    try {
+      const { data, error } = await supabase.storage
+        .from(INVENTORY_ATTACHMENT_BUCKET)
+        .createSignedUrl(attachment.storagePath, 60 * 60);
+      if (error) throw error;
+      setViewedSlipAttachment({ attachment, url: data.signedUrl });
+    } catch (error) {
+      console.error(`Không thể mở chứng từ phiếu kho ${attachment.name}:`, error);
+      alert(`Không thể mở chứng từ. ${error instanceof Error ? error.message : 'Lỗi không xác định từ Supabase Storage.'}`);
+    }
   };
 
   const isKhungItem = (i: any) => {
@@ -1298,6 +1420,7 @@ const handleSaveTransaction = (e: React.FormEvent) => {
     setSelectedProductCode(String(contract.productCode || ''));
     setProductName(String(contract.productName || ''));
     setPartnerName(getCompanyContractLabel(contract));
+    setDriverName('');
     const remaining = Math.max(
       0,
       (Number(contract.quantity) || 0) - getCompanyContractReceivedQuantity(contract, null)
@@ -1305,6 +1428,8 @@ const handleSaveTransaction = (e: React.FormEvent) => {
     setQuantity(String(remaining || '1'));
     setNote('');
     setTransactionImage('');
+    setAttachmentFile(null);
+    setExistingAttachments([]);
     setSizeQuantities({});
     setShowForm(true);
     setActiveTab('KS_INCOMPLETE');
@@ -1405,6 +1530,9 @@ const handleSaveTransaction = (e: React.FormEvent) => {
               setProductName(String(selected.productName || ''));
               setContractNo(String(selected.contractNo || ''));
               setPartnerName(String(selected.craftGroupLeader || ''));
+              setDriverName('');
+              setAttachmentFile(null);
+              setExistingAttachments([]);
               const option = selected.itemTypeOption || 'BO';
               setUnitOption(option === 'CAI' || option === 'CA_HAI' ? option : 'BO');
               setSizeQuantities(Object.fromEntries(
@@ -1687,6 +1815,17 @@ const handleSaveTransaction = (e: React.FormEvent) => {
               />
             </div>
 
+            <div>
+              <label style={{ display: 'block', fontSize: '13px', fontWeight: 'bold', marginBottom: '6px' }}>Tên tài xế:</label>
+              <input
+                type="text"
+                placeholder="VD: Anh Minh / 66C-..."
+                value={driverName}
+                onChange={event => setDriverName(event.target.value)}
+                style={{ width: '100%', padding: '9px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }}
+              />
+            </div>
+
             {trackedFrameReceiptMode ? (
               <div style={{ gridColumn: '1 / -1', padding: '12px', borderRadius: '8px', border: `1px solid ${isFrameReceiptOverLimit ? '#fca5a5' : '#bbf7d0'}`, backgroundColor: isFrameReceiptOverLimit ? '#fef2f2' : '#f0fdf4' }}>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(145px, 1fr))', gap: '8px' }}>
@@ -1946,7 +2085,16 @@ const handleSaveTransaction = (e: React.FormEvent) => {
 
             <div>
               <label style={{ display: 'block', fontSize: '13px', fontWeight: 'bold', marginBottom: '6px' }}>📷 Chứng Từ / Hình Ảnh Đính Kèm:</label>
-              <ImageCaptureInput onImageCaptured={url => setTransactionImage(url)} />
+              <SlipAttachmentInput
+                file={attachmentFile}
+                disabled={isSubmitting}
+                onFileChange={setAttachmentFile}
+              />
+              {existingAttachments.length > 0 && (
+                <small style={{ display: 'block', marginTop: '6px', color: '#475569' }}>
+                  Đã lưu: {existingAttachments.map(attachment => attachment.name).join(', ')}
+                </small>
+              )}
             </div>
           </div>
 
@@ -2065,6 +2213,7 @@ const handleSaveTransaction = (e: React.FormEvent) => {
               <th className="whitespace-nowrap" style={{ padding: '8px' }}>Nguyên Phụ Liệu Kèm Theo</th>
               <th className="whitespace-nowrap" style={{ padding: '8px' }}>ĐVT</th>
               <th className="whitespace-nowrap" style={{ padding: '8px' }}>Đối Tác / Tổ Đan</th>
+              <th className="whitespace-nowrap" style={{ padding: '8px' }}>Tên tài xế</th>
               <th className="whitespace-nowrap" style={{ padding: '8px' }}>Ghi Chú</th>
               <th className="whitespace-nowrap" style={{ padding: '8px', textAlign: 'center' }}>Thao tác</th>
               </tr>
@@ -2072,7 +2221,7 @@ const handleSaveTransaction = (e: React.FormEvent) => {
             <tbody>
               {filteredLogs.length === 0 ? (
                 <tr>
-                  <td className="whitespace-nowrap" colSpan={10} style={{ padding: '16px', textAlign: 'center', color: '#64748b', fontStyle: 'italic' }}>
+                  <td className="whitespace-nowrap" colSpan={11} style={{ padding: '16px', textAlign: 'center', color: '#64748b', fontStyle: 'italic' }}>
                     Chưa có phiếu kho nào phát sinh!
                   </td>
                 </tr>
@@ -2103,6 +2252,7 @@ const handleSaveTransaction = (e: React.FormEvent) => {
                       </td>
                       <td className="whitespace-nowrap" style={{ padding: '8px', fontSize: '12px', fontWeight: '600' }}>{item.unit}</td>
                       <td className="whitespace-nowrap" style={{ padding: '8px', fontWeight: 'bold', color: '#334155' }}>{item.partnerName || item.partner || '—'}</td>
+                      <td className="whitespace-nowrap" style={{ padding: '8px', color: '#334155' }}>{item.driverName || '—'}</td>
                       <td className="whitespace-nowrap" style={{ padding: '8px', color: '#64748b', fontSize: '12px' }}>{item.note || '—'}</td>
                       <td className="whitespace-nowrap" style={{ padding: '8px', textAlign: 'center' }}>
                         <div className="slip-action-buttons">
@@ -2165,6 +2315,7 @@ const handleSaveTransaction = (e: React.FormEvent) => {
                     <th className="whitespace-nowrap" style={{ padding: '9px' }}>Ngày Tháng</th>
                     <th className="whitespace-nowrap" style={{ padding: '9px' }}>Mã Hàng</th>
                     <th className="whitespace-nowrap" style={{ padding: '9px' }}>Số HĐ</th>
+                    <th className="whitespace-nowrap" style={{ padding: '9px' }}>Tên tài xế</th>
                     <th className="whitespace-nowrap" style={{ padding: '9px', textAlign: 'right' }}>Số Lượng</th>
                     <th className="whitespace-nowrap" style={{ padding: '9px' }}>Ghi Chú</th>
                     <th className="whitespace-nowrap" style={{ padding: '9px' }}>Chứng Từ / Hình Ảnh</th>
@@ -2172,7 +2323,7 @@ const handleSaveTransaction = (e: React.FormEvent) => {
                 </thead>
                 <tbody>
                   {getContractFrameLogs(historyContract).length === 0 ? (
-                    <tr><td className="whitespace-nowrap" colSpan={7} style={{ padding: '18px', textAlign: 'center', color: '#64748b' }}>Chưa có đợt nhập khung nào được ghi nhận.</td></tr>
+                    <tr><td className="whitespace-nowrap" colSpan={8} style={{ padding: '18px', textAlign: 'center', color: '#64748b' }}>Chưa có đợt nhập khung nào được ghi nhận.</td></tr>
                   ) : getContractFrameLogs(historyContract).map((log: any, index: number) => {
                     const proofImage = log.image || log.imageProof;
                     const allocation = Array.isArray(log.contractAllocations)
@@ -2186,14 +2337,30 @@ const handleSaveTransaction = (e: React.FormEvent) => {
                         <td className="whitespace-nowrap" style={{ padding: '9px' }}>{formatDateVN(log.date)}</td>
                         <td className="whitespace-nowrap" style={{ padding: '9px', color: '#7c3aed', fontWeight: 'bold' }}>{log.productCode || historyContract.productCode}</td>
                         <td className="whitespace-nowrap" style={{ padding: '9px', color: '#1e40af', fontWeight: 'bold' }}>{allocation?.contractNo || log.contractNo || historyContract.contractNo || '—'}</td>
+                        <td className="whitespace-nowrap" style={{ padding: '9px' }}>{log.driverName || '—'}</td>
                         <td className="whitespace-nowrap" style={{ padding: '9px', textAlign: 'right', fontWeight: 'bold' }}>{getReceiptContractQuantity(log, historyContract).toLocaleString()} {historyContract.unit || log.unit || 'bộ'}</td>
                         <td className="whitespace-nowrap" style={{ padding: '9px', color: '#475569' }}>{log.note || '—'}</td>
                         <td className="whitespace-nowrap" style={{ padding: '9px' }}>
-                          {proofImage ? (
-                            <button type="button" onClick={() => setEnlargedProofImage(proofImage)} style={{ padding: 0, border: 0, background: 'none', cursor: 'zoom-in' }} title="Bấm để phóng to ảnh chứng từ">
-                              <img src={proofImage} alt={`Chứng từ nhập khung lần ${index + 1}`} style={{ display: 'block', width: '72px', height: '56px', objectFit: 'cover', borderRadius: '4px', border: '1px solid #cbd5e1' }} />
-                            </button>
-                          ) : <span style={{ color: '#94a3b8' }}>Không có ảnh</span>}
+                          <div style={{ display: 'grid', gap: '6px' }}>
+                            {proofImage && (
+                              <button type="button" onClick={() => setEnlargedProofImage(proofImage)} style={{ padding: 0, border: 0, background: 'none', cursor: 'zoom-in' }} title="Bấm để phóng to ảnh chứng từ">
+                                <img src={proofImage} alt={`Chứng từ nhập khung lần ${index + 1}`} style={{ display: 'block', width: '72px', height: '56px', objectFit: 'cover', borderRadius: '4px', border: '1px solid #cbd5e1' }} />
+                              </button>
+                            )}
+                            {(Array.isArray(log.attachments) ? log.attachments : []).map((attachment: ContractSettlementAttachment) => (
+                              <button
+                                key={attachment.id}
+                                type="button"
+                                onClick={() => { void openSlipAttachment(attachment); }}
+                                style={{ padding: '4px 7px', border: '1px solid #bfdbfe', borderRadius: '4px', backgroundColor: '#eff6ff', color: '#1d4ed8', textAlign: 'left', cursor: 'pointer', fontSize: '11px' }}
+                              >
+                                📎 {attachment.name}
+                              </button>
+                            ))}
+                            {!proofImage && (!Array.isArray(log.attachments) || log.attachments.length === 0) && (
+                              <span style={{ color: '#94a3b8' }}>Không có chứng từ</span>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -2315,6 +2482,28 @@ const handleSaveTransaction = (e: React.FormEvent) => {
         <div onClick={() => setEnlargedProofImage('')} style={{ position: 'fixed', inset: 0, zIndex: 1200, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px', backgroundColor: 'rgba(0, 0, 0, 0.85)' }}>
           <button type="button" onClick={() => setEnlargedProofImage('')} style={{ position: 'absolute', top: '18px', right: '18px', padding: '8px 12px', border: 0, borderRadius: '6px', backgroundColor: '#fff', color: '#111827', fontWeight: 'bold', cursor: 'pointer' }}>✕ Đóng</button>
           <img src={enlargedProofImage} alt="Ảnh chứng từ được phóng to" onClick={event => event.stopPropagation()} style={{ maxWidth: '95vw', maxHeight: '90vh', objectFit: 'contain', borderRadius: '6px' }} />
+        </div>
+      )}
+
+      {viewedSlipAttachment && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Chứng từ ${viewedSlipAttachment.attachment.name}`}
+          onClick={() => setViewedSlipAttachment(null)}
+          style={{ position: 'fixed', inset: 0, zIndex: 1250, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px', backgroundColor: 'rgba(15, 23, 42, 0.85)' }}
+        >
+          <button type="button" onClick={() => setViewedSlipAttachment(null)} style={{ position: 'absolute', top: '18px', right: '18px', padding: '8px 12px', border: 0, borderRadius: '6px', backgroundColor: '#fff', color: '#111827', fontWeight: 'bold', cursor: 'pointer' }}>✕ Đóng</button>
+          {viewedSlipAttachment.attachment.mimeType.startsWith('image/') ? (
+            <img src={viewedSlipAttachment.url} alt={viewedSlipAttachment.attachment.name} onClick={event => event.stopPropagation()} style={{ maxWidth: '95vw', maxHeight: '90vh', objectFit: 'contain', borderRadius: '6px' }} />
+          ) : (
+            <iframe
+              src={viewedSlipAttachment.url}
+              title={viewedSlipAttachment.attachment.name}
+              onClick={event => event.stopPropagation()}
+              style={{ width: 'min(1000px, 95vw)', height: '85vh', border: 0, borderRadius: '6px', backgroundColor: '#fff' }}
+            />
+          )}
         </div>
       )}
     </div>

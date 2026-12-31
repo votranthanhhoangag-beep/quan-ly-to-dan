@@ -89,9 +89,11 @@ export interface SlipItem {
   unit?: string;
   partner?: string;
   partnerName?: string;
+  driverName?: string;
   note: string;
   imageProof?: string;
   image?: string;
+  attachments?: ContractSettlementAttachment[];
   sizeQuantities?: { [key: string]: number | string };
   repairLines?: Array<{
     id: string;
@@ -287,6 +289,8 @@ export interface ContractItem {
   totalAmount: number;
   requiredDeposit: number;
   noDeposit?: boolean;
+  contractDate?: string;
+  dueDateManuallyEdited?: boolean;
   depositDate?: string;
   depositReceivedAt?: string;
   dueDate?: string;

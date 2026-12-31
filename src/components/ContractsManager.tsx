@@ -356,6 +356,27 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
   
   const today = new Date();
   const minDateString = today.toISOString().split('T')[0];
+  const localTodayString = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+  const addDaysToLocalDate = (dateValue: string, days: number) => {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateValue);
+    if (!match) return '';
+    const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+    if (
+      date.getFullYear() !== Number(match[1]) ||
+      date.getMonth() !== Number(match[2]) - 1 ||
+      date.getDate() !== Number(match[3])
+    ) return '';
+    date.setDate(date.getDate() + days);
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+  };
+  const getSuggestedParentDueDate = (
+    contractDate: string,
+    depositDate: string,
+    noDeposit: boolean
+  ) => addDaysToLocalDate(
+    contractDate || (!noDeposit && depositDate) || localTodayString,
+    20
+  );
 
   // Hàm chuyển đổi ngày an toàn cho thẻ input type="date" (luôn trả về YYYY-MM-DD)
   const formatInputDate = (dateVal: unknown) => {
@@ -522,7 +543,8 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
   // State HĐ CTY
   const [companyName, setCompanyName] = useState<string>('');
   const [parentContractNo, setParentContractNo] = useState<string>('');
-  const [depositDateParent, setDepositDateParent] = useState<string>(minDateString);
+  const [contractDateParent, setContractDateParent] = useState<string>('');
+  const [depositDateParent, setDepositDateParent] = useState<string>(localTodayString);
   const [noDepositParent, setNoDepositParent] = useState(false);
   const [companyVatRatePercent, setCompanyVatRatePercent] = useState('');
   const [parentAdditionalLines, setParentAdditionalLines] = useState<AdditionalProductLineDraft[]>([]);
@@ -587,7 +609,8 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
   const [unit, setUnit] = useState<string>('Bộ');
   const [quantity, setQuantity] = useState<string>('');
   const [unitPrice, setUnitPrice] = useState<string>('');
-  const [dueDate, setDueDate] = useState<string>(minDateString);
+  const [dueDate, setDueDate] = useState<string>(getSuggestedParentDueDate('', localTodayString, false));
+  const [isDueDateManuallyEdited, setIsDueDateManuallyEdited] = useState(false);
   const [contractImage, setContractImage] = useState<string>('');
   const [contractImageHdUrl, setContractImageHdUrl] = useState('');
   const [contractImagePath, setContractImagePath] = useState('');
@@ -1054,9 +1077,9 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
       const matchedParent = parentContractsList.find((p: any) => p && String(p.productCode || '').trim().toLowerCase() === cleanCode);
       if (matchedParent) {
         setSelectedParentNo(String(matchedParent?.contractNo || ''));
-        if (matchedParent?.dueDate) {
-          setDueDate(subtractDaysFromDate(formatInputDate(matchedParent.dueDate), 4) || minDateString);
-        } else setDueDate(minDateString);
+        if (!isDueDateManuallyEdited) {
+          setDueDate(getSuggestedParentDueDate(contractDateParent, depositDateParent, noDepositParent));
+        }
         if (matchedParent?.unitPrice) setUnitPrice(String(matchedParent.unitPrice));
       }
     } catch (error) {
@@ -1504,7 +1527,8 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
     setRequiredDeposit('');
     setNoDepositParent(false);
     setDepositMethod('TIEN_MAT');
-    setDepositDateParent(minDateString);
+    setContractDateParent('');
+    setDepositDateParent(localTodayString);
     setCompanyVatRatePercent('');
     setItemTypeOption('BO');
     setSizeQuantities({});
@@ -1520,7 +1544,8 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
     setExportLogs([]);
     setNewQty('');
     setNewNote('');
-    setDueDate(minDateString);
+    setDueDate(getSuggestedParentDueDate('', localTodayString, false));
+    setIsDueDateManuallyEdited(false);
     setContractImage('');
     setContractImageHdUrl('');
     setContractImagePath('');
@@ -2021,6 +2046,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
     } else {
       setActiveTab('PARENT');
       setNoDepositParent(groupItems.some((contract: any) => contract.noDeposit === true));
+      setContractDateParent(item.contractDate ? formatInputDate(item.contractDate) : '');
       setCompanyName(item.companyName || item.company || '');
       setParentContractNo(item.contractNo);
       setParentAdditionalLines(additionalLines);
@@ -2055,6 +2081,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
     setQuantity(String(item.quantity || 0));
     setUnitPrice(String(item.unitPrice || 0));
     setDueDate(formatInputDate(item.dueDate || minDateString));
+    setIsDueDateManuallyEdited(item.dueDateManuallyEdited === true);
     setContractImage(item.contractImage || '');
     setContractImageHdUrl(item.contractImageHdUrl || '');
     setContractImagePath(item.contractImagePath || '');
@@ -2889,6 +2916,8 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
               totalAmount: lineBaseAmount,
               requiredDeposit: lineDeposit,
               noDeposit: noDepositParent,
+              contractDate: contractDateParent || undefined,
+              dueDateManuallyEdited: isDueDateManuallyEdited,
               depositReceivedAt,
               depositMethod,
               depositDate: noDepositParent ? undefined : depositDateParent,
@@ -2952,6 +2981,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
               setQuantity(values.quantity);
               setUnitPrice(values.unitPrice);
               setDueDate(values.dueDate);
+              setIsDueDateManuallyEdited(true);
             }}
           />
 
@@ -3143,6 +3173,9 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                       const noDeposit = event.target.checked;
                       setNoDepositParent(noDeposit);
                       setRequiredDeposit(noDeposit ? '0' : '');
+                      if (!contractDateParent && !isDueDateManuallyEdited) {
+                        setDueDate(getSuggestedParentDueDate('', depositDateParent, noDeposit));
+                      }
                     }}
                   />
                   Không nhận cọc
@@ -3179,19 +3212,51 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
               />
             </div>
 
+            <div>
+              <label style={{ display: 'block', fontSize: '13px', fontWeight: '600', marginBottom: '6px', color: '#334155' }}>📅 Ngày Nhập HĐ CTY:</label>
+              <input
+                type="date"
+                value={contractDateParent}
+                onChange={event => {
+                  const nextDate = event.target.value;
+                  setContractDateParent(nextDate);
+                  if (!isDueDateManuallyEdited) {
+                    setDueDate(getSuggestedParentDueDate(nextDate, depositDateParent, noDepositParent));
+                  }
+                }}
+                style={{ width: '100%', padding: '8px', border: '1px solid #cbd5e1', borderRadius: '6px', fontWeight: 'bold', boxSizing: 'border-box' }}
+              />
+            </div>
+
             {!noDepositParent && <div>
               <label style={{ display: 'block', fontSize: '13px', fontWeight: 'bold', marginBottom: '6px', color: '#047857' }}>📅 Ngày Nhận Cọc:</label>
               <input
                 type="date"
                 value={depositDateParent}
-                onChange={e => setDepositDateParent(e.target.value)}
+                onChange={event => {
+                  const nextDate = event.target.value;
+                  setDepositDateParent(nextDate);
+                  if (!contractDateParent && !isDueDateManuallyEdited) {
+                    setDueDate(getSuggestedParentDueDate('', nextDate, noDepositParent));
+                  }
+                }}
                 style={{ width: '100%', padding: '8px', border: '1px solid #10b981', borderRadius: '6px', fontWeight: 'bold', color: '#047857', backgroundColor: '#fff', boxSizing: 'border-box' }}
               />
             </div>}
 
             <div>
               <label style={{ display: 'block', fontSize: '13px', fontWeight: '600', marginBottom: '6px' }}>Hạn Đan ({formatDateVN(dueDate)}):</label>
-              <input type="date" required min={minDateString} value={dueDate} onChange={e => setDueDate(e.target.value)} style={{ width: '100%', padding: '8px', border: '1px solid #cbd5e1', borderRadius: '6px', fontWeight: 'bold' }} />
+              <input
+                type="date"
+                required
+                value={dueDate}
+                onChange={event => {
+                  setDueDate(event.target.value);
+                  setIsDueDateManuallyEdited(true);
+                }}
+                style={{ width: '100%', padding: '8px', border: '1px solid #cbd5e1', borderRadius: '6px', fontWeight: 'bold' }}
+              />
+              <small style={{ display: 'block', marginTop: '4px', color: '#64748b' }}>Mặc định là 20 ngày sau ngày nhập HĐ CTY; có thể chỉnh sửa.</small>
             </div>
 
             <div>
