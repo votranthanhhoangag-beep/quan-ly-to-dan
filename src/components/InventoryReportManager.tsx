@@ -983,6 +983,9 @@ const handleSaveTransaction = async (e: React.FormEvent) => {
       ? companyContractsForReceipt
       : [];
     const companyContractIdsForPayload = companyContractsForPayload.map((contract: any) => contract.id);
+    const companyPartnerNameForPayload = companyContractsForPayload.length > 0
+      ? companyContractsForPayload.map(getCompanyContractLabel).filter(Boolean).join(', ')
+      : partnerName;
     const companyReceiptQuantityInContractUnits = companyContractsForPayload.length > 0
       ? getReceiptContractQuantity({
         quantity: totalQtyNum,
@@ -1032,7 +1035,9 @@ const handleSaveTransaction = async (e: React.FormEvent) => {
       type: transType,
       slipNo: finalSlipNo,
       date: transDate,
-      contractNo,
+      contractNo: companyContractsForPayload.length > 0
+        ? String(companyContractsForPayload[0].contractNo || contractNo)
+        : contractNo,
       contractId: companyContractsForPayload[0]?.id,
       contractIds: companyContractIdsForPayload.length > 0 ? companyContractIdsForPayload : undefined,
       contractAllocations: companyContractAllocations.length > 0 ? companyContractAllocations : undefined,
@@ -1052,8 +1057,8 @@ const handleSaveTransaction = async (e: React.FormEvent) => {
       productName,
       quantity: totalQtyNum,
       unit: finalUnit,
-      partnerName,
-      partner: partnerName,
+      partnerName: transType === 'NK' ? companyPartnerNameForPayload : partnerName,
+      partner: transType === 'NK' ? companyPartnerNameForPayload : partnerName,
       driverName: driverName.trim(),
       note,
       image: transactionImage,
@@ -1803,17 +1808,19 @@ const handleSaveTransaction = async (e: React.FormEvent) => {
               </div>
             )}
 
-            <div>
-              <label style={{ display: 'block', fontSize: '13px', fontWeight: 'bold', marginBottom: '6px' }}>{frameReceiptMode ? 'Tổ Đan:' : 'Cty Đối Tác / Tổ Đan:'}</label>
-              <input
-                type="text"
-                readOnly={frameReceiptMode || returnSlipReceiptMode || isSupplementalFrameReceipt}
-                placeholder="VD: Cty Artex..."
-                value={partnerName}
-                onChange={e => setPartnerName(e.target.value)}
-                style={{ width: '100%', padding: '9px', borderRadius: '6px', border: '1px solid #cbd5e1', fontWeight: 'bold', color: '#047857', fontSize: '13px', backgroundColor: frameReceiptMode || returnSlipReceiptMode ? '#f0fdf4' : '#fff', boxSizing: 'border-box' }}
-              />
-            </div>
+            {transType !== 'NK' && (
+              <div>
+                <label style={{ display: 'block', fontSize: '13px', fontWeight: 'bold', marginBottom: '6px' }}>{frameReceiptMode ? 'Tổ Đan:' : 'Cty Đối Tác / Tổ Đan:'}</label>
+                <input
+                  type="text"
+                  readOnly={frameReceiptMode || returnSlipReceiptMode || isSupplementalFrameReceipt}
+                  placeholder="VD: Cty Artex..."
+                  value={partnerName}
+                  onChange={e => setPartnerName(e.target.value)}
+                  style={{ width: '100%', padding: '9px', borderRadius: '6px', border: '1px solid #cbd5e1', fontWeight: 'bold', color: '#047857', fontSize: '13px', backgroundColor: frameReceiptMode || returnSlipReceiptMode ? '#f0fdf4' : '#fff', boxSizing: 'border-box' }}
+                />
+              </div>
+            )}
 
             <div>
               <label style={{ display: 'block', fontSize: '13px', fontWeight: 'bold', marginBottom: '6px' }}>Tên tài xế:</label>

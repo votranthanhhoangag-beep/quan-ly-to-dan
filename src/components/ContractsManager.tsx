@@ -12,7 +12,7 @@ import type { ContractImageAsset } from './ContractImageInput';
 import { saveDataStore } from '../services/supabaseDataService';
 import { ErrorBoundary } from './ErrorBoundary';
 import { exportTableToExcel } from '../utils/exportExcel';
-import { generateCompanyContractNumber } from '../utils/companyContractNumber';
+import { generateContractNumber } from '../utils/companyContractNumber';
 import { matchesDateRange, normalizeFilterText } from '../utils/listFilters';
 import { areProductNamesEqual, findClosestProductName } from '../utils/productNameSearch';
 import { getKnittingDeadlineFromFirstFrameReceipt } from '../utils/knittingDeadline';
@@ -71,6 +71,66 @@ const calculateParentSettlement = (
     totalReceived,
     discrepancy: roundedSettlementAmount - contractValue
   };
+};
+
+type ContractNumberType = 'PARENT' | 'SUB';
+
+const getContractYear2Digit = (contractDate: string) => {
+  const year = /^(\d{4})-\d{2}-\d{2}$/u.exec(contractDate)?.[1] ||
+    String(new Date().getFullYear());
+  return year.slice(-2);
+};
+
+const getContractGroupKey = (contract: ContractItem) =>
+  String(contract.contractGroupId || contract.id);
+
+const getNextContractNumber = (
+  contracts: ContractItem[],
+  contractType: ContractNumberType,
+  contractDate: string,
+  excludedId?: string | number | null
+) => {
+  const year2Digit = getContractYear2Digit(contractDate);
+  const typeLabel = contractType === 'PARENT' ? 'CTY' : 'ĐAN';
+  const numberPattern = new RegExp(`^HĐ-(\\d+)-${typeLabel}-${year2Digit}$`, 'iu');
+  const excludedContract = excludedId === null || excludedId === undefined
+    ? undefined
+    : contracts.find(contract => String(contract.id) === String(excludedId));
+  const excludedGroupKey = excludedContract ? getContractGroupKey(excludedContract) : undefined;
+  const maxSequence = contracts.reduce((max, contract) => {
+    const matchesType = contractType === 'SUB'
+      ? contract.contractType === 'SUB'
+      : contract.contractType === 'PARENT' || !contract.contractType;
+    if (!matchesType || (excludedGroupKey && getContractGroupKey(contract) === excludedGroupKey)) return max;
+    const sequence = numberPattern.exec(String(contract.contractNo || '').trim())?.[1];
+    return sequence ? Math.max(max, Number(sequence)) : max;
+  }, 0);
+
+  return generateContractNumber(contractType, maxSequence + 1, year2Digit);
+};
+
+const hasDuplicateContractNumber = (
+  contracts: ContractItem[],
+  contractNo: string,
+  contractType: ContractNumberType,
+  excludedId?: string | number | null
+) => {
+  const normalizedNumber = contractNo.trim().toLocaleLowerCase('vi');
+  if (!normalizedNumber) return false;
+
+  const excludedContract = excludedId === null || excludedId === undefined
+    ? undefined
+    : contracts.find(contract => String(contract.id) === String(excludedId));
+  const excludedGroupKey = excludedContract ? getContractGroupKey(excludedContract) : undefined;
+
+  return contracts.some(contract => {
+    const matchesType = contractType === 'SUB'
+      ? contract.contractType === 'SUB'
+      : contract.contractType === 'PARENT' || !contract.contractType;
+    return matchesType &&
+      (!excludedGroupKey || getContractGroupKey(contract) !== excludedGroupKey) &&
+      String(contract.contractNo || '').trim().toLocaleLowerCase('vi') === normalizedNumber;
+  });
 };
 
 const normalizeProductSearch = (value: unknown) => String(value ?? '')
@@ -543,6 +603,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
   // State HĐ CTY
   const [companyName, setCompanyName] = useState<string>('');
   const [parentContractNo, setParentContractNo] = useState<string>('');
+  const [isParentContractNoManuallyEdited, setIsParentContractNoManuallyEdited] = useState(false);
   const [contractDateParent, setContractDateParent] = useState<string>('');
   const [depositDateParent, setDepositDateParent] = useState<string>(localTodayString);
   const [noDepositParent, setNoDepositParent] = useState(false);
@@ -558,6 +619,9 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
 
   // State HĐ TỔ ĐAN
   const [productCode, setProductCode] = useState<string>('');
+  const [subContractNo, setSubContractNo] = useState<string>('');
+  const [isSubContractNoManuallyEdited, setIsSubContractNoManuallyEdited] = useState(false);
+  const [contractDateSub, setContractDateSub] = useState<string>('');
   const contractImageReferenceProduct = productItems.find(item =>
     String(item.code || item.id).trim().toLocaleLowerCase('vi') ===
     String(productCode).trim().toLocaleLowerCase('vi')
@@ -1278,12 +1342,6 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
     subGroupTotalAmount - depositNum - subGroupMaterialTotal
   );
 
-  const generatedSubNo = () => {
-    const cleanParent = selectedParentNo ? selectedParentNo.replace(/[^a-zA-Z0-9]/g, '') : 'HDTD';
-    const cleanLeader = craftGroupLeader ? craftGroupLeader.trim().replace(/\s+/g, '').toUpperCase() : 'TO';
-    return `${cleanParent}-${cleanLeader}`;
-  };
-
   const handleOpenSubContractSlip = (contract: any) => {
     const logs = Array.isArray(contract.exportLogs) ? contract.exportLogs : [];
     const contractQuantity = Number(contract.quantity) || 0;
@@ -1488,22 +1546,46 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
         typeof name === 'string' && Boolean(name.trim()) && name !== 'Nội bộ Tổ Đan'))
   );
 
-  const parentContractCount = new Set(parentContractsList.map((contract: any) =>
-    String(contract.contractGroupId || contract.contractNo || contract.id)
-  )).size;
   const autoGenerateParentNo = useCallback((
-    compName: string = companyName,
-    sequence: number = parentContractCount + 1
+    contractDate: string = contractDateParent,
+    excludedId: string | number | null = editingId
   ): string => {
-    const yearShort = new Date().getFullYear().toString().slice(-2);
-    return generateCompanyContractNumber(compName, sequence, yearShort);
-  }, [companyName, parentContractCount]);
+    return getNextContractNumber(contractItems, 'PARENT', contractDate, excludedId);
+  }, [contractDateParent, contractItems, editingId]);
+
+  const autoGenerateSubNo = useCallback((
+    contractDate: string = contractDateSub,
+    excludedId: string | number | null = editingId
+  ): string => getNextContractNumber(contractItems, 'SUB', contractDate, excludedId), [
+    contractDateSub,
+    contractItems,
+    editingId
+  ]);
+
+  const parentContractNoDuplicate = hasDuplicateContractNumber(
+    contractItems,
+    parentContractNo,
+    'PARENT',
+    editingId
+  );
+  const subContractNoDuplicate = hasDuplicateContractNumber(
+    contractItems,
+    subContractNo,
+    'SUB',
+    editingId
+  );
 
   useEffect(() => {
-    if (!editingId && activeTab === 'PARENT') {
-      setParentContractNo(autoGenerateParentNo(companyName));
+    if (!editingId && !isParentContractNoManuallyEdited && activeTab === 'PARENT') {
+      setParentContractNo(autoGenerateParentNo());
     }
-  }, [activeTab, autoGenerateParentNo, companyName, editingId]);
+  }, [activeTab, autoGenerateParentNo, editingId, isParentContractNoManuallyEdited]);
+
+  useEffect(() => {
+    if (!editingId && !isSubContractNoManuallyEdited && activeTab === 'SUB') {
+      setSubContractNo(autoGenerateSubNo());
+    }
+  }, [activeTab, autoGenerateSubNo, editingId, isSubContractNoManuallyEdited]);
 
   const resetForm = () => {
     clearDraft();
@@ -1512,7 +1594,11 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
     setSubContractSlipData(null);
     setFrameExportContract(null);
     setCompanyName('');
-    setParentContractNo(autoGenerateParentNo(''));
+    setParentContractNo(autoGenerateParentNo('', null));
+    setIsParentContractNoManuallyEdited(false);
+    setSubContractNo(autoGenerateSubNo('', null));
+    setIsSubContractNoManuallyEdited(false);
+    setContractDateSub('');
     setParentAdditionalLines([]);
     setSelectedParentNo('');
     setProductCode('');
@@ -2013,6 +2099,9 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
       setProvince(item.province || '');
       setPhone(item.phone || '');
       setZalo(item.zalo || '');
+      setSubContractNo(item.contractNo || '');
+      setIsSubContractNoManuallyEdited(false);
+      setContractDateSub(item.contractDate ? formatInputDate(item.contractDate) : '');
       setRequiredDeposit(String(groupItems.reduce((sum: number, contract: any) =>
         sum + (Number(contract.requiredDeposit) || 0), 0)));
       setSubAdditionalLines(additionalLines);
@@ -2045,6 +2134,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
       setExportLogs(Array.isArray(item.exportLogs) ? item.exportLogs : []);
     } else {
       setActiveTab('PARENT');
+      setIsParentContractNoManuallyEdited(false);
       setNoDepositParent(groupItems.some((contract: any) => contract.noDeposit === true));
       setContractDateParent(item.contractDate ? formatInputDate(item.contractDate) : '');
       setCompanyName(item.companyName || item.company || '');
@@ -2807,6 +2897,10 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
           submissionLock.current = true;
           setIsSubmitting(true);
           try {
+          if (parentContractNoDuplicate) {
+            alert(`Số HĐ ${parentContractNo} đã tồn tại trong HĐ CTY. Vui lòng nhập số khác.`);
+            return;
+          }
           const qty = Number(quantity) || 0;
           const price = Number(unitPrice) || 0;
           const parentLines = [
@@ -2907,7 +3001,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
               contractGroupId,
               contractType: 'PARENT',
               companyName,
-              contractNo: parentContractNo || autoGenerateParentNo(companyName),
+              contractNo: parentContractNo || autoGenerateParentNo(),
               productCode: line.productCode,
               productName: line.primary ? line.productName : (line.productName || getProductDisplayName(product)),
               unit: getUnitFromProductCode(line.productCode) || (line.primary ? unit : 'Bộ'),
@@ -2988,22 +3082,19 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px' }}>
             <div>
               <label style={{ display: 'block', fontSize: '13px', fontWeight: '600', marginBottom: '6px' }}>Tên Công Ty Đối Tác:</label>
-              <input type="text" required list="companyList" placeholder="VD: CTY CP ARTEX ĐỒNG THÁP" value={companyName} onChange={e => {
-                const nextCompanyName = e.target.value;
-                const currentContractNo = contractItems.find((item: any) =>
-                  String(item.id) === String(editingId)
-                )?.contractNo;
-                const currentSequence = Number(/^HĐ-(\d+)-/u.exec(String(currentContractNo || ''))?.[1]);
-                setCompanyName(nextCompanyName);
-                setParentContractNo(autoGenerateParentNo(
-                  nextCompanyName,
-                  currentSequence > 0 ? currentSequence : parentContractCount + 1
-                ));
-              }} style={{ width: '100%', padding: '8px', borderRadius: '6px', border: '1px solid #cbd5e1', boxSizing: 'border-box' }} />
+              <input type="text" required list="companyList" placeholder="VD: CTY CP ARTEX ĐỒNG THÁP" value={companyName} onChange={e => setCompanyName(e.target.value)} style={{ width: '100%', padding: '8px', borderRadius: '6px', border: '1px solid #cbd5e1', boxSizing: 'border-box' }} />
             </div>
             <div>
               <label style={{ display: 'block', fontSize: '13px', fontWeight: '600', marginBottom: '6px' }}>Số HĐ CTY:</label>
-              <input type="text" required value={parentContractNo} onChange={e => setParentContractNo(e.target.value)} style={{ width: '100%', padding: '8px', borderRadius: '6px', border: '1px solid #cbd5e1', fontWeight: 'bold', color: '#1e40af', boxSizing: 'border-box' }} />
+              <input type="text" required value={parentContractNo} onChange={e => {
+                setParentContractNo(e.target.value);
+                setIsParentContractNoManuallyEdited(true);
+              }} style={{ width: '100%', padding: '8px', borderRadius: '6px', border: '1px solid #cbd5e1', fontWeight: 'bold', color: '#1e40af', boxSizing: 'border-box' }} />
+              {parentContractNoDuplicate && (
+                <div role="alert" style={{ marginTop: '5px', color: '#b91c1c', fontSize: '12px', fontWeight: 700 }}>
+                  Số HĐ này đã được dùng cho một HĐ CTY khác.
+                </div>
+              )}
             </div>
             <div>
               <label style={{ display: 'block', fontSize: '13px', fontWeight: '600', marginBottom: '6px' }}>Mã Hàng (Có sổ xuống) & Tên Hàng:</label>
@@ -3220,6 +3311,9 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
                 onChange={event => {
                   const nextDate = event.target.value;
                   setContractDateParent(nextDate);
+                  if (!isParentContractNoManuallyEdited) {
+                    setParentContractNo(autoGenerateParentNo(nextDate));
+                  }
                   if (!isDueDateManuallyEdited) {
                     setDueDate(getSuggestedParentDueDate(nextDate, depositDateParent, noDepositParent));
                   }
@@ -3545,6 +3639,10 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
           submissionLock.current = true;
           setIsSubmitting(true);
           try {
+          if (subContractNoDuplicate) {
+            alert(`Số HĐ ${subContractNo} đã tồn tại trong HĐ TỔ ĐAN. Vui lòng nhập số khác.`);
+            return;
+          }
           if (!productCode) { alert('Vui lòng nhập hoặc chọn Mã Hàng!'); return; }
           if (selectedSubContractCodeIsExhausted) {
             alert(`⛔ Mã hàng ${productCode} đã hết số lượng giao khoán. Không thể tạo hợp đồng mới với mã này.`);
@@ -3696,7 +3794,8 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
             sizeQuantities: !isSetItem ? {} : sizeQuantities,
             sizePrices: !isSetItem ? {} : sizePrices,
             boQuantity: !isSetItem ? '' : boQuantity,
-            contractNo: existingSubContract?.contractNo || generatedSubNo(),
+            contractNo: subContractNo || autoGenerateSubNo(),
+            contractDate: contractDateSub || undefined,
             quantity: targetContractQtyNum,
             totalActualExported: preservedReceivedTotal,
             exportLogs: updatedLogs,
@@ -3784,6 +3883,7 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
               sizePrices: {},
               boQuantity: '',
               contractNo: payload.contractNo,
+              contractDate: contractDateSub || undefined,
               quantity: line.quantity,
               totalActualExported: lineReceived,
               exportLogs: lineExportLogs,
@@ -4052,6 +4152,39 @@ export const ContractsManager: React.FC<ContractsManagerProps> = ({
           )}
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '16px' }}>
+            <div>
+              <label style={{ display: 'block', fontSize: '13px', fontWeight: '600', marginBottom: '6px' }}>Số HĐ Tổ Đan:</label>
+              <input
+                type="text"
+                required
+                value={subContractNo}
+                onChange={event => {
+                  setSubContractNo(event.target.value);
+                  setIsSubContractNoManuallyEdited(true);
+                }}
+                style={{ width: '100%', padding: '8px', borderRadius: '6px', border: '1px solid #cbd5e1', fontWeight: 'bold', color: '#6d28d9', boxSizing: 'border-box' }}
+              />
+              {subContractNoDuplicate && (
+                <div role="alert" style={{ marginTop: '5px', color: '#b91c1c', fontSize: '12px', fontWeight: 700 }}>
+                  Số HĐ này đã được dùng cho một HĐ Tổ Đan khác.
+                </div>
+              )}
+            </div>
+            <div>
+              <label style={{ display: 'block', fontSize: '13px', fontWeight: '600', marginBottom: '6px' }}>Ngày Nhập HĐ Tổ Đan:</label>
+              <input
+                type="date"
+                value={contractDateSub}
+                onChange={event => {
+                  const nextDate = event.target.value;
+                  setContractDateSub(nextDate);
+                  if (!isSubContractNoManuallyEdited) {
+                    setSubContractNo(autoGenerateSubNo(nextDate));
+                  }
+                }}
+                style={{ width: '100%', padding: '8px', border: '1px solid #cbd5e1', borderRadius: '6px', fontWeight: 'bold', boxSizing: 'border-box' }}
+              />
+            </div>
             <div>
               <label style={{ display: 'block', fontSize: '13px', fontWeight: '600', marginBottom: '6px' }}>Tên Tổ Đan:</label>
               <input type="text" required placeholder="VD: TRANG" value={craftGroupLeader} onChange={e => setCraftGroupLeader(e.target.value)} style={{ width: '100%', padding: '8px', borderRadius: '6px', border: '1px solid #cbd5e1', fontWeight: 'bold', color: '#7c3aed' }} />
